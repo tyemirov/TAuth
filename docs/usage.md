@@ -551,7 +551,7 @@ const resetProfile = await completePasswordReset({
 
 For invitation-only access, enable password authentication and configure an invitation URL on the tenant's frontend origin. Public account management and signup can remain disabled. The Pingwin server address, tenant API key, and positive connection and operation timeouts are still required. The ordinary verification, reset, and link URLs are required when account management is enabled.
 
-The tenant frontend serves the recipient page at `password_invitation_url`. TAuth appends `#token=<opaque>` to that URL. A version of the shared `mpr-password-auth` component with `mode="invitation-complete"` and `token-fragment-parameter="token"` reads the token, removes it from browser history, and posts to `/auth/password/invitation-acceptances` through its own auth controller. Configure that controller's `auth.password.invitationCompletePath` to this endpoint. Opening the link only displays the form; submission accepts the invitation.
+The tenant frontend serves the recipient page at `password_invitation_url`. TAuth appends `#token=<opaque>` to that URL. A version of the shared `mpr-password-auth` component with `mode="invitation-complete"` and `token-fragment-parameter="token"` reads the token, removes it from browser history, and posts to `/auth/password/invitation-acceptances` through its own auth controller. Configure that controller's `auth.password.invitationCompletePath` to this endpoint. The page can first post `{ "token": "<invitation_token>" }` to `/auth/password/invitation-previews` with the same tenant selection to display the verified recipient email. Preview does not consume the invitation or issue cookies; submission accepts the invitation.
 
 A custom browser page can instead call `acceptPasswordInvitation({ token, password })` from `tauth.js`. The page must consume the token from the URL fragment and remove it from browser history. The helper sends the tenant header and session credentials and updates its authenticated profile after success. These are separate client paths: the shared component does not call `tauth.js`.
 
@@ -952,6 +952,10 @@ Consumes a reset challenge, rotates the password hash, revokes existing account 
 
 - **Response**: `200 OK` with the account profile.
 - **Errors**: `401` with `error: "invalid_challenge"` for invalid reset tokens.
+
+#### `POST /auth/password/invitation-previews`
+
+Verifies one pending, unexpired invitation against its tenant and current recipient policy. The tenant must have active password authentication and an invitation URL. Send only `{ "token": "<invitation_token>" }` as JSON. Success returns exactly `{ "email": "recipient@example.com" }` with `Cache-Control: no-store` and no cookies. The invitation and account state remain unchanged. Invalid, expired, consumed, invalidated, and currently ineligible invitations return `401` with `{ "error": "invalid_challenge" }`. A separate preview [request budget](authentication-limits.md) returns `429` with `Retry-After: 60` when exhausted. The [OpenAPI contract](openapi.yaml) lists the other responses.
 
 #### `POST /auth/password/invitation-acceptances`
 

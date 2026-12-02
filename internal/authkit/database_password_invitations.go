@@ -197,6 +197,28 @@ func (store *DatabaseUserStore) ListPasswordInvitations(ctx context.Context, ten
 	return result, nil
 }
 
+// PreviewPasswordInvitation reads an eligible recipient without consuming its invitation.
+func (store *DatabaseUserStore) PreviewPasswordInvitation(ctx context.Context, tenantID, token string, allowedUsers map[string]struct{}) (string, error) {
+	if err := store.reserveAuthenticationBudget(ctx, passwordInvitationPreviewOperation, tenantID, "", 60, 30); err != nil {
+		return "", fmt.Errorf("password_invitation.preview_budget: %w", err)
+	}
+	database := store.db.WithContext(ctx)
+	record, err := validDatabasePasswordInvitation(database, tenantID, token, store.now().UTC())
+	if err != nil {
+		return "", fmt.Errorf("password_invitation.preview: %w", err)
+	}
+	if !isAllowedUser(record.Email, allowedUsers) {
+		return "", ErrAccountChallengeInvalid
+	}
+	if err := invitationAccountConflict(database, tenantID, record.Email); err != nil {
+		if errors.Is(err, ErrAccountExists) {
+			return "", ErrAccountChallengeInvalid
+		}
+		return "", fmt.Errorf("password_invitation.preview_account: %w", err)
+	}
+	return record.Email, nil
+}
+
 // CompletePasswordInvitation creates a verified credential and consumes the invitation in one transaction.
 func (store *DatabaseUserStore) CompletePasswordInvitation(ctx context.Context, tenantID, token, password string, allowedUsers map[string]struct{}) (AccountProfile, error) {
 	_, preflightErr := validDatabasePasswordInvitation(store.db.WithContext(ctx), tenantID, token, store.now().UTC())

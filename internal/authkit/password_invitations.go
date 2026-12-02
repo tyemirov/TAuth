@@ -29,6 +29,7 @@ var (
 const passwordInvitationPurpose = "password_invitation"
 const maximumPasswordInvitationListLimit = 100
 const passwordInvitationAcceptanceOperation = "password_invitation_acceptance"
+const passwordInvitationPreviewOperation = "password_invitation_preview"
 const passwordInvitationSendingTTL = time.Minute
 
 // PasswordInvitation is the owner-private metadata for a password setup link.
@@ -54,6 +55,7 @@ type PasswordInvitationStore interface {
 	RecordPasswordInvitationDelivery(context.Context, string, string, PasswordInvitationDeliveryStatus, string) (PasswordInvitation, error)
 	ListPasswordInvitations(context.Context, string, int) ([]PasswordInvitation, error)
 	GetPasswordInvitation(context.Context, string, string) (PasswordInvitation, error)
+	PreviewPasswordInvitation(context.Context, string, string, map[string]struct{}) (string, error)
 	CompletePasswordInvitation(context.Context, string, string, string, map[string]struct{}) (AccountProfile, error)
 }
 
@@ -302,6 +304,26 @@ func (store *MemoryPasswordCredentialStore) ListPasswordInvitations(ctx context.
 		result = result[:limit]
 	}
 	return result, nil
+}
+
+// PreviewPasswordInvitation returns the eligible recipient without consuming its invitation.
+func (store *MemoryPasswordCredentialStore) PreviewPasswordInvitation(ctx context.Context, tenantID, token string, allowedUsers map[string]struct{}) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := store.reserveAuthenticationBudget(ctx, passwordInvitationPreviewOperation, tenantID, "", 60, 30); err != nil {
+		return "", err
+	}
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+	record, err := store.validPasswordInvitationLocked(tenantID, token, store.now().UTC())
+	if err != nil {
+		return "", err
+	}
+	if !isAllowedUser(record.Email, allowedUsers) || store.invitationAccountExistsLocked(tenantID, record.Email) {
+		return "", ErrAccountChallengeInvalid
+	}
+	return record.Email, nil
 }
 
 // CompletePasswordInvitation consumes a link and creates its verified unmanaged account atomically.
