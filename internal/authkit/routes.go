@@ -970,7 +970,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			return
 		}
 		if config.EmailDeliveryEnabled && emailChallengeSender != nil {
-			verificationURL, verificationURLErr := buildEmailChallengeURL(config.EmailVerificationURL, challenge.Token)
+			verificationURL, verificationURLErr := BuildEmailChallengeURL(config.EmailVerificationURL, challenge.Token)
 			if verificationURLErr != nil {
 				cancelPasswordSignup(contextGin.Request.Context(), store, tenantID, challenge.AccountID)
 				logAuthError("auth.account.email_verification_url", verificationURLErr)
@@ -1086,6 +1086,44 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				return
 			}
 			logAuthError("auth.account.reset_finalize", finalizeErr)
+			contextGin.AbortWithStatus(http.StatusInternalServerError)
+		}
+	})
+
+	router.POST("/auth/password/invitation-acceptances", func(contextGin *gin.Context) {
+		tenantID, resolved := resolveTenantIDRequired(contextGin, registry)
+		if !resolved {
+			logAuthError("auth.tenant.missing", errMissingTenantContext)
+			contextGin.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		config := registry.Config(tenantID)
+		invitations, available := accountStore.(PasswordInvitationStore)
+		if !available || config.PasswordInvitationURL == "" {
+			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "password_invitation_not_configured"})
+			return
+		}
+		inbound, valid := bindPasswordResetCompleteInbound(contextGin)
+		if !valid {
+			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
+			return
+		}
+		requestContext := withRequestSource(contextGin.Request.Context(), contextGin.Request)
+		profile, acceptErr := invitations.CompletePasswordInvitation(requestContext, tenantID, inbound.Token, inbound.Password, config.AllowedUsers)
+		if errors.Is(acceptErr, ErrPasswordCredentialInvalid) {
+			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorPasswordCredentialInvalid})
+			return
+		}
+		if acceptErr != nil {
+			writeAccountError(contextGin, acceptErr)
+			return
+		}
+		if finalizeErr := finalizeAccountLogin(contextGin, users, refreshTokens, clock, config, tenantID, profile); finalizeErr != nil {
+			if errors.Is(finalizeErr, ErrTransientCapacity) {
+				contextGin.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": errorTransientCapacity})
+				return
+			}
+			logAuthError("auth.account.invitation_finalize", finalizeErr)
 			contextGin.AbortWithStatus(http.StatusInternalServerError)
 		}
 	})
@@ -1514,7 +1552,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		if config.EmailDeliveryEnabled && emailChallengeSender != nil {
 			expiresAt := time.Unix(challenge.ExpiresUnix, 0).UTC()
-			linkURL, linkURLErr := buildEmailChallengeURL(config.PasswordLinkURL, challenge.Token)
+			linkURL, linkURLErr := BuildEmailChallengeURL(config.PasswordLinkURL, challenge.Token)
 			if linkURLErr != nil {
 				cancelAccountChallenge(contextGin.Request.Context(), store, tenantID, challenge)
 				logAuthError("auth.account.password_link_url", linkURLErr)
@@ -2011,7 +2049,8 @@ func challengePayload(challenge AccountChallenge) gin.H {
 	return payload
 }
 
-func buildEmailChallengeURL(baseURL string, token string) (string, error) {
+// BuildEmailChallengeURL puts the one-time token in the client-only fragment.
+func BuildEmailChallengeURL(baseURL string, token string) (string, error) {
 	challengeURL, parseErr := url.Parse(baseURL)
 	if parseErr != nil {
 		return "", fmt.Errorf("parse email challenge URL: %w", parseErr)
@@ -2169,6 +2208,10 @@ func writeAccountError(contextGin *gin.Context, err error) {
 		contextGin.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "rate_limited"})
 	case errors.Is(err, ErrAccountExists):
 		contextGin.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": errorAccountExists})
+	case errors.Is(err, ErrPasswordInvitationInvalid):
+		contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_password_invitation"})
+	case errors.Is(err, ErrPasswordInvitationNotAllowed):
+		contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": errorUserNotAllowed})
 	case errors.Is(err, ErrAccountChallengeInvalid):
 		contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAccountChallengeInvalid})
 	case errors.Is(err, ErrAccountLastIdentity):

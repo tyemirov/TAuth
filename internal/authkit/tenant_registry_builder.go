@@ -65,6 +65,7 @@ func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSit
 		tenantServerConfig.PasswordResetTTL = accountManagement.PasswordResetTTL()
 		tenantServerConfig.PasswordResetURL = accountManagement.EmailDelivery().PasswordResetURL()
 		tenantServerConfig.PasswordLinkURL = accountManagement.EmailDelivery().PasswordLinkURL()
+		tenantServerConfig.PasswordInvitationURL = accountManagement.EmailDelivery().PasswordInvitationURL()
 		tenantServerConfig.AllowInsecureHTTP = tenant.AllowInsecureHTTP()
 		tenantServerConfig.SameSiteMode = sameSiteResolver(tenant.AllowInsecureHTTP())
 		configs[tenantServerConfig.TenantID] = tenantServerConfig

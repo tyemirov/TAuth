@@ -190,6 +190,10 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 		}
 		methods := ""
 		switch {
+		case len(parts) == 2 && parts[1] == invitationsSegment:
+			methods = "GET, HEAD, POST, OPTIONS"
+		case len(parts) == 3 && parts[1] == invitationsSegment:
+			methods = "GET, HEAD, OPTIONS"
 		case len(parts) == 2 && parts[1] == "setup-checks":
 			methods = "GET, HEAD, POST, OPTIONS"
 		case len(parts) == 3 && parts[1] == "setup-checks":
@@ -229,6 +233,10 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 		}
 		if mutation && len(parts) == 2 && parts[1] == "setup-checks" {
 			management.setupCheck(ctx, owner.ID, parts[0])
+			return
+		}
+		if len(parts) > 1 && parts[1] == invitationsSegment {
+			management.handleInvitations(ctx, owner.ID, parts)
 			return
 		}
 		if !mutation {

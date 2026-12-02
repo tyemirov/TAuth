@@ -64,6 +64,7 @@ type MemoryPasswordCredentialStore struct {
 	accounts             map[string]map[string]*accountRecord
 	identities           map[string]map[string]accountIdentityRecord
 	challenges           map[string]map[string]*accountChallengeRecord
+	invitations          map[string]*passwordInvitationRecord
 	passwordHashComparer passwordHashComparer
 }
 

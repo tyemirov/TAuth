@@ -250,19 +250,28 @@ Session lifetimes range from one minute through one hour. Refresh lifetimes cann
 
 ### Native providers and email delivery
 
-Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read the latest provider revision and configuration ETag. The resource returns effective native Google audiences, public Apple settings, and public email-delivery settings. Apple and email keys appear only as `key_configured` booleans.
+Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read the latest provider revision and configuration ETag. The resource returns effective native Google audiences and public Apple, password, and email-delivery settings. Apple and email keys appear only as `key_configured` booleans.
 
 Send `PATCH` to the same resource with `If-Match` and the fields to change. Console sessions require the exact console Origin and `X-TAuth-CSRF: 1`. Provisioning bearer credentials require the current owner, App, tenant grant, and `configure` operation; reads require `read`. Bearer requests carry their authorization header without browser Origin or cookies. Credentials are checked again inside the shared mutation transaction.
 
 - `google_native_clients` replaces the complete native Google audience list, including a standalone desktop audience previously configured through `google_native_client_id`. Omitting the list preserves it. Each entry accepts optional `acquisition_flow`, which defaults to `authorization_code` on every platform and retains configured code-flow redirects. Explicit `google_credential_manager` requires Android, a server/Web audience, and no redirects. All audiences for one normalized platform must use the same flow. Responses include the effective flow even when the input omitted it.
 - `apple` accepts partial `enabled`, `client_id` (Services ID), `native_client_ids` (App IDs), `team_id`, `key_id`, `redirect_uri`, and write-only `private_key` fields. Omitted fields preserve stored values. The current tenant schema rejects `enabled: false` while Apple settings remain, returning `422` without erasing credentials. Apple network endpoints, scopes, and server-event settings remain service-owned and unchanged.
-- `email_delivery` accepts partial `server_address`, write-only `api_key`, the three public challenge URLs, and positive `connection_timeout_seconds` / `operation_timeout_seconds`. A changed server address requires an explicit API key in the same request; this prevents forwarding a hidden stored key to a different destination. Omitting the key while retaining the address preserves it.
+- `password` accepts explicit `enabled` and `account_management_enabled` booleans. Existing signup policy and configured user records are retained.
+- `email_delivery` accepts partial `server_address`, write-only `api_key`, public challenge URLs including `password_invitation_url`, and positive `connection_timeout_seconds` and `operation_timeout_seconds`. Supply an explicit API key in the same request when changing the server address. Omit the key to retain it at the configured address.
 
-Unknown fields and explicit `null` values return `400`. Empty keys and invalid canonical tenant settings return `422`. Error responses, audit events, and retry receipts contain no key material. Account flags, password users/hashes, allowed users, signing keys, cookies, and all unrelated canonical settings remain unchanged.
+Unknown fields and explicit `null` values return `400`. Empty keys and invalid canonical tenant settings return `422`. Error responses, audit events, and retry receipts contain no key material.
 
 A successful change returns `200` with one new encrypted draft revision and its ETag. Both console and bearer mutations are draft-only. Activate the returned revision through the existing activation resource with a fresh configuration ETag and `Idempotency-Key`; bearer activation separately requires `activate`. Provider edits preserve suspension. Failed runtime construction preserves the active revision and records the failed activation.
 
 A valid no-op returns the existing revision. Missing preconditions return `428`; stale preconditions return `412`, including no-op requests. A pending draft can be edited only when the same provider resource created it. Unrelated pending drafts return `409 management.configuration_draft_conflict`. Contribution-bound tenants return `409 management.configuration_provisioning_bound`: existing credentials do not prove control of the contribution owner/ID tuple. Scoped reads remain available.
+
+### Account invitations
+
+Activate a tenant configuration with password sign-in, the invitation setup URL, and a Pingwin profile for account email. Set the setup URL to the tenant's configured frontend and use the shared invitation form. For an invitation-only tenant, disable public account management and signup.
+
+Open the active tenant's **Invitations** section, enter the recipient email, and select **Send invitation**. TAuth records the invitation before requesting delivery and creates the credential at acceptance. The owner view shows the latest invitations and the recorded Pingwin outcome. A queued or sent result is evidence of transport handoff. Check the destination inbox for receipt.
+
+The setup link expires after 48 hours and can be used once. The recipient selects a password and receives the normal application session after acceptance. For an expired invitation or a confirmed failure without a Pingwin notification ID, select **Send invitation** again to issue a fresh link. A request with the same idempotency key reads the existing invitation. A dispatch left in progress for more than one minute appears as uncertain. Use the Pingwin event log to reconcile it.
 
 ### Application origins
 

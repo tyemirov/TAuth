@@ -1162,6 +1162,17 @@ The issue notes below distinguish existing repairs, test results, and remaining 
 
 ## Features
 
+[-] [F022] (P1) Issue application tenant password invitations
+  Goal:
+  Let a tenant owner invite a recipient by email and let the recipient select a password and sign in.
+  Requirements:
+  - Select the email sender with the active tenant's Pingwin profile.
+  - Persist an expiring invitation, record delivery, and grant a session after single-use acceptance.
+  - Enforce owner and tenant scope and preserve existing application accounts.
+  Validation:
+  Verify owner routes, controlled Pingwin dispatch, retries, expiry, replay, password sign-in, and browser setup.
+  Focused HTTP, storage, race, erasure, and console browser checks passed. The independent review accepted the corrections.
+
 - [x] [F021] (P0) Verify retained authentication data during an ownership handoff.
   Goal: Supply a service-owned read-only audit for a bounded authority transfer.
   Requirements:

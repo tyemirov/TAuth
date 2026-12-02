@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,6 +107,7 @@ type EmailDelivery struct {
 	emailVerificationURL     string
 	passwordResetURL         string
 	passwordLinkURL          string
+	passwordInvitationURL    string
 	connectionTimeoutSeconds int
 	operationTimeoutSeconds  int
 }
@@ -626,6 +628,11 @@ func (settings EmailDelivery) PasswordLinkURL() string {
 	return settings.passwordLinkURL
 }
 
+// PasswordInvitationURL returns the tenant's public invitation setup page.
+func (settings EmailDelivery) PasswordInvitationURL() string {
+	return settings.passwordInvitationURL
+}
+
 // ConnectionTimeoutSeconds returns the Pinguin connection timeout.
 func (settings EmailDelivery) ConnectionTimeoutSeconds() int {
 	return settings.connectionTimeoutSeconds
@@ -764,6 +771,11 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	accountManagement, accountManagementErr := parseAccountManagement(raw.AccountManagement, tenantID, bool(raw.AllowInsecureHTTP))
 	if accountManagementErr != nil {
 		return Tenant{}, nil, accountManagementErr
+	}
+	if invitationURL := accountManagement.emailDelivery.passwordInvitationURL; invitationURL != "" {
+		if !passwordAuthEnabled || !validPasswordInvitationURL(invitationURL, allowInsecureHTTP, origins) {
+			return Tenant{}, nil, fmt.Errorf("%w: tenant.invalid_password_invitation_url tenant=%s", ErrInvalidTenantConfig, tenantID)
+		}
 	}
 	oauthAuthorization, oauthAuthorizationErr := parseOAuthAuthorization(raw.OAuth, tenantID, allowInsecureHTTP)
 	if oauthAuthorizationErr != nil {
@@ -1311,12 +1323,23 @@ func parseEmailDelivery(raw FileEmailDelivery, tenantID TenantID, allowInsecureH
 	emailVerificationURL := strings.TrimSpace(raw.EmailVerificationURL)
 	passwordResetURL := strings.TrimSpace(raw.PasswordResetURL)
 	passwordLinkURL := strings.TrimSpace(raw.PasswordLinkURL)
-	configured := serverAddress != "" || apiKey != "" || emailVerificationURL != "" || passwordResetURL != "" || passwordLinkURL != "" || raw.ConnectionTimeoutSeconds != 0 || raw.OperationTimeoutSeconds != 0
+	passwordInvitationURL := strings.TrimSpace(raw.PasswordInvitationURL)
+	configured := serverAddress != "" || apiKey != "" || emailVerificationURL != "" || passwordResetURL != "" || passwordLinkURL != "" || passwordInvitationURL != "" || raw.ConnectionTimeoutSeconds != 0 || raw.OperationTimeoutSeconds != 0
 	if !configured && !required {
 		return EmailDelivery{}, nil
 	}
 	if serverAddress == "" || apiKey == "" || raw.ConnectionTimeoutSeconds <= 0 || raw.OperationTimeoutSeconds <= 0 {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeInvalidEmailDelivery, tenantID)
+	}
+	delivery := EmailDelivery{
+		serverAddress:            serverAddress,
+		apiKey:                   apiKey,
+		passwordInvitationURL:    passwordInvitationURL,
+		connectionTimeoutSeconds: raw.ConnectionTimeoutSeconds,
+		operationTimeoutSeconds:  raw.OperationTimeoutSeconds,
+	}
+	if !required && passwordInvitationURL != "" && emailVerificationURL == "" && passwordResetURL == "" && passwordLinkURL == "" {
+		return delivery, nil
 	}
 	normalizedVerificationURL, verificationURLErr := normalizeAppleRedirectURI(emailVerificationURL, allowInsecureHTTP)
 	if verificationURLErr != nil {
@@ -1330,15 +1353,27 @@ func parseEmailDelivery(raw FileEmailDelivery, tenantID TenantID, allowInsecureH
 	if passwordLinkURLErr != nil {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordLinkURL, tenantID, passwordLinkURL, passwordLinkURLErr)
 	}
-	return EmailDelivery{
-		serverAddress:            serverAddress,
-		apiKey:                   apiKey,
-		emailVerificationURL:     normalizedVerificationURL,
-		passwordResetURL:         normalizedPasswordResetURL,
-		passwordLinkURL:          normalizedPasswordLinkURL,
-		connectionTimeoutSeconds: raw.ConnectionTimeoutSeconds,
-		operationTimeoutSeconds:  raw.OperationTimeoutSeconds,
-	}, nil
+	delivery.emailVerificationURL = normalizedVerificationURL
+	delivery.passwordResetURL = normalizedPasswordResetURL
+	delivery.passwordLinkURL = normalizedPasswordLinkURL
+	return delivery, nil
+}
+
+func validPasswordInvitationURL(raw string, allowInsecureHTTP bool, origins []string) bool {
+	canonical, err := normalizeAppleRedirectURI(raw, allowInsecureHTTP)
+	if err != nil || strings.Contains(canonical, "#") {
+		return false
+	}
+	parsed, err := url.Parse(canonical)
+	if err != nil || parsed.User != nil {
+		return false
+	}
+	hostname := parsed.Hostname()
+	if parsed.Scheme == originSchemeHTTP && !strings.EqualFold(hostname, "localhost") && !net.ParseIP(hostname).IsLoopback() {
+		return false
+	}
+	origin, err := normalizeOrigin(parsed.Scheme + "://" + parsed.Host)
+	return err == nil && slices.Contains(origins, origin)
 }
 
 func normalizeEmailAddress(rawEmail string) (string, error) {
@@ -1685,6 +1720,7 @@ func expandFileTenantEnv(tenant FileTenant) FileTenant {
 	tenant.AccountManagement.EmailDelivery.EmailVerificationURL = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.EmailVerificationURL)
 	tenant.AccountManagement.EmailDelivery.PasswordResetURL = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.PasswordResetURL)
 	tenant.AccountManagement.EmailDelivery.PasswordLinkURL = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.PasswordLinkURL)
+	tenant.AccountManagement.EmailDelivery.PasswordInvitationURL = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.PasswordInvitationURL)
 	tenant.AccountManagement.PasswordResetTTL = os.ExpandEnv(tenant.AccountManagement.PasswordResetTTL)
 	tenant.OAuth = expandFileOAuthAuthorizationEnv(tenant.OAuth)
 	tenant.JWTSigningKey = os.ExpandEnv(tenant.JWTSigningKey)
@@ -1796,6 +1832,7 @@ type FileEmailDelivery struct {
 	EmailVerificationURL     string `json:"email_verification_url" yaml:"email_verification_url"`
 	PasswordResetURL         string `json:"password_reset_url" yaml:"password_reset_url"`
 	PasswordLinkURL          string `json:"password_link_url" yaml:"password_link_url"`
+	PasswordInvitationURL    string `json:"password_invitation_url,omitempty" yaml:"password_invitation_url,omitempty"`
 	ConnectionTimeoutSeconds int    `json:"connection_timeout_seconds" yaml:"connection_timeout_seconds"`
 	OperationTimeoutSeconds  int    `json:"operation_timeout_seconds" yaml:"operation_timeout_seconds"`
 }

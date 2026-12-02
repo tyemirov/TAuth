@@ -113,6 +113,7 @@
           <nav id="sections" aria-label="Tenant sections">
             <button data-section="configuration">Configuration</button>
             <button data-section="integration">Integration</button>
+            <button data-section="invitations">Invitations</button>
           </nav>
           <form id="configuration" aria-busy="false">
             <section data-panel="configuration">
@@ -237,6 +238,37 @@
               <p id="field-error" role="alert"></p>
             </div>
           </form>
+          <section
+            id="invitations"
+            data-panel="invitations"
+            hidden
+            aria-labelledby="invitations-title"
+          >
+            <h3 id="invitations-title">Invitations</h3>
+            <p id="invitations-unavailable">
+              Invitations are unavailable for this tenant. Activate its password
+              sign-in, invitation URL, and email delivery settings.
+            </p>
+            <form id="invitation-form" aria-busy="false">
+              <label for="invitation-email">Recipient email</label>
+              <div class="invitation-action">
+                <input
+                  id="invitation-email"
+                  type="email"
+                  autocomplete="email"
+                  required
+                  maxlength="254"
+                  aria-describedby="invitations-error"
+                  disabled
+                />
+                <button id="send-invitation" disabled>Send invitation</button>
+              </div>
+            </form>
+            <p id="invitations-status" role="status" aria-live="polite"></p>
+            <p id="invitations-error" role="alert"></p>
+            <p id="invitations-empty">No invitations yet.</p>
+            <ul id="invitation-list" aria-label="Tenant invitations"></ul>
+          </section>
         </article>
       </section>
     </main>

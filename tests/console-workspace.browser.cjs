@@ -58,7 +58,82 @@ test(
       holdNextSave = false,
       failNextSave = false,
       heldSave = null;
+    let invitationFixture = null;
+    const invitationRequests = [];
+    let failNextInvitation = false;
     page.on("request", (request) => {
+      if (
+        invitationFixture &&
+        /\/api\/management\/tenants\/[^/]+\/invitations$/.test(request.url())
+      ) {
+        const id = decodeURIComponent(
+          new URL(request.url()).pathname.split("/").at(-2),
+        );
+        const items = invitationFixture.get(id) || [];
+        if (request.method() === "GET") {
+          void request.respond({
+            status: 200,
+            contentType: "application/json",
+            headers: {
+              "access-control-allow-origin": new URL(
+                process.env.TAUTH_CONSOLE_URL,
+              ).origin,
+              "access-control-allow-credentials": "true",
+            },
+            body: JSON.stringify({ enabled: true, items }),
+          });
+        } else if (request.method() === "POST") {
+          const email = JSON.parse(request.postData()).email;
+          invitationRequests.push({
+            id,
+            email,
+            key: request.headers()["idempotency-key"],
+          });
+          if (failNextInvitation) {
+            failNextInvitation = false;
+            void request.abort("failed");
+            return;
+          }
+          if (items.some((item) => item.email === email)) {
+            void request.respond({
+              status: 409,
+              contentType: "application/json",
+              headers: {
+                "access-control-allow-origin": new URL(
+                  process.env.TAUTH_CONSOLE_URL,
+                ).origin,
+                "access-control-allow-credentials": "true",
+              },
+              body: JSON.stringify({
+                code: "management.invitation_conflict",
+                message: "Invitation conflict",
+              }),
+            });
+            return;
+          }
+          const item = {
+            id: `browser-invitation-${invitationRequests.length}`,
+            email,
+            created_at: new Date().toISOString(),
+            expires_at: new Date(Date.now() + 86400000).toISOString(),
+            delivery_status: "queued",
+          };
+          invitationFixture.set(id, [item, ...items]);
+          void request.respond({
+            status: 201,
+            contentType: "application/json",
+            headers: {
+              "access-control-allow-origin": new URL(
+                process.env.TAUTH_CONSOLE_URL,
+              ).origin,
+              "access-control-allow-credentials": "true",
+            },
+            body: JSON.stringify(item),
+          });
+        } else void request.continue();
+        return;
+      }
+
       if (
         holdNextRead &&
         request.method() === "GET" &&
@@ -166,7 +241,9 @@ test(
           active: MPRUI.getThemeMode(),
           theme: document.documentElement.dataset.mprTheme,
           palette: document.documentElement.dataset.tauthPalette,
-          picker: document.querySelector('mpr-footer [data-mpr-theme-toggle="control"]').dataset.squareMode,
+          picker: document.querySelector(
+            'mpr-footer [data-mpr-theme-toggle="control"]',
+          ).dataset.squareMode,
           saved: localStorage.getItem("tauth.console.palette"),
           catalog: MPRUI.configureTheme({}).modes.map((mode) => mode.value),
         })),
@@ -185,7 +262,9 @@ test(
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
     await assertPalette(palettes[1]);
-    await page.$eval("#console-header", (header) => header.setAttribute("brand-label", "Updated"));
+    await page.$eval("#console-header", (header) =>
+      header.setAttribute("brand-label", "Updated"),
+    );
     await assertPalette(palettes[1]);
     await page.focus('mpr-footer [data-mpr-theme-toggle="control"]');
     await page.keyboard.press("ArrowRight");
@@ -193,7 +272,9 @@ test(
     const paletteColors = [];
     const paletteControl = 'mpr-footer [data-mpr-theme-toggle="control"]';
     for (const [index, palette] of palettes.entries()) {
-      await page.evaluate(() => { window.paletteWrites = []; });
+      await page.evaluate(() => {
+        window.paletteWrites = [];
+      });
       const quad = await page.$(
         `mpr-footer [data-mpr-theme-toggle="quad"][data-quad-index="${index}"]`,
       );
@@ -219,8 +300,16 @@ test(
         header.setAttribute("brand-label", "Palette update"),
       );
       await assertPalette(palette);
-      assert.equal(await page.evaluate(() => localStorage.getItem("mpr-ui:theme")), "forest-dark");
-      assert.deepEqual(await page.evaluate(() => window.paletteWrites.map((entry) => entry.key)), ["tauth.console.palette"]);
+      assert.equal(
+        await page.evaluate(() => localStorage.getItem("mpr-ui:theme")),
+        "forest-dark",
+      );
+      assert.deepEqual(
+        await page.evaluate(() =>
+          window.paletteWrites.map((entry) => entry.key),
+        ),
+        ["tauth.console.palette"],
+      );
       await page.reload();
       await page.waitForSelector(paletteControl);
       await assertPalette(palette);
@@ -253,7 +342,9 @@ test(
     await page.focus(paletteControl);
     await page.keyboard.press("ArrowLeft");
     await assertPalette(palettes[2]);
-    await page.evaluate(() => { window.paletteWrites = []; });
+    await page.evaluate(() => {
+      window.paletteWrites = [];
+    });
     await otherPage.evaluate(() => MPRUI.setThemeMode("forest-dark"));
     await page.waitForFunction(() => MPRUI.getThemeMode() === "forest-dark", {
       polling: 50,
@@ -323,22 +414,37 @@ test(
       localStorage.setItem("tauth.console.palette", "forest-dark");
       const getItem = Storage.prototype.getItem;
       let reads = 0;
-      window.restorePaletteReads = () => { Storage.prototype.getItem = getItem; };
+      window.restorePaletteReads = () => {
+        Storage.prototype.getItem = getItem;
+      };
       Storage.prototype.getItem = function (key) {
         if (key === "tauth.console.palette" && ++reads > 1) {
-          throw new DOMException("Fixture palette read failure", "SecurityError");
+          throw new DOMException(
+            "Fixture palette read failure",
+            "SecurityError",
+          );
         }
         return getItem.call(this, key);
       };
       window.dispatchEvent(new Event("focus"));
     });
-    await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("Color palette could not be synchronized"));
-    assert.equal(await page.evaluate(() => MPRUI.getThemeMode()), "default-dark");
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#notice")
+        .textContent.includes("Color palette could not be synchronized"),
+    );
+    assert.equal(
+      await page.evaluate(() => MPRUI.getThemeMode()),
+      "default-dark",
+    );
     await page.evaluate(() => {
       window.restorePaletteReads();
       window.dispatchEvent(new Event("focus"));
     });
-    await page.waitForFunction(() => MPRUI.getThemeMode() === "forest-dark", {polling:50,timeout:3000});
+    await page.waitForFunction(() => MPRUI.getThemeMode() === "forest-dark", {
+      polling: 50,
+      timeout: 3000,
+    });
     await assertPalette(palettes[3]);
     for (const clearAll of [false, true]) {
       await otherPage.evaluate((clearAll) => {
@@ -427,10 +533,16 @@ test(
     await disposalPage.setRequestInterception(true);
     disposalPage.on("request", (request) => {
       if (request.isNavigationRequest()) {
-        void request.respond({status:200,contentType:"text/html",body:`<mpr-footer></mpr-footer><script type="module">import {initializePalette} from './palette.js'; window.disposalErrors=[]; window.disposePalette=initializePalette(document.querySelector('mpr-footer'),error=>window.disposalErrors.push(error.message)); window.paletteReady=true;</script>`});
+        void request.respond({
+          status: 200,
+          contentType: "text/html",
+          body: `<mpr-footer></mpr-footer><script type="module">import {initializePalette} from './palette.js'; window.disposalErrors=[]; window.disposePalette=initializePalette(document.querySelector('mpr-footer'),error=>window.disposalErrors.push(error.message)); window.paletteReady=true;</script>`,
+        });
       } else void request.continue();
     });
-    await disposalPage.goto(process.env.TAUTH_CONSOLE_URL + "?palette-disposal");
+    await disposalPage.goto(
+      process.env.TAUTH_CONSOLE_URL + "?palette-disposal",
+    );
     await disposalPage.waitForFunction(() => window.paletteReady === true);
     const disposalResult = await disposalPage.evaluate(async () => {
       const footer = document.querySelector("mpr-footer");
@@ -440,9 +552,12 @@ test(
       localStorage.setItem("tauth.console.palette", "forest-dark");
       customElements.define("mpr-footer", class extends HTMLElement {});
       await Promise.resolve();
-      return {unchanged:footer.getAttribute("theme-config") === initial,errors:window.disposalErrors};
+      return {
+        unchanged: footer.getAttribute("theme-config") === initial,
+        errors: window.disposalErrors,
+      };
     });
-    assert.deepEqual(disposalResult, {unchanged:true,errors:[]});
+    assert.deepEqual(disposalResult, { unchanged: true, errors: [] });
     await disposalPage.close();
     await page.click("#fixture-google-login");
 
@@ -466,6 +581,94 @@ test(
     await page.waitForSelector('[data-tenant="another-app-browser"]');
     await page.click('[data-app="fixture-app"]');
     await page.waitForSelector('[data-tenant="imported-browser"]');
+    const invitationTenant = await page.$eval(
+      "#tenant-id",
+      (node) => node.textContent,
+    );
+    invitationFixture = new Map();
+    await page.click('[data-section="invitations"]');
+    await page.waitForSelector("#invitations:not([hidden])");
+    await page.waitForFunction(
+      () => !document.getElementById("send-invitation").disabled,
+    ).catch(async error => {
+      const state = await page.evaluate(() => ({ status: document.getElementById('invitations-status').textContent, error: document.getElementById('invitations-error').textContent, unavailable: document.getElementById('invitations-unavailable').hidden, tenant: document.getElementById('tenant-id').textContent }));
+      throw new Error(error.message + ' ' + JSON.stringify(state));
+    });
+    assert.equal(
+      await page.$eval("#configuration", (node) => node.hidden),
+      true,
+    );
+    assert.equal(invitationRequests.length, 0);
+    await page.type("#invitation-email", "reader@example.test");
+    await page.click("#send-invitation");
+    await page.waitForFunction(() =>
+      document.querySelector('#invitation-list [data-status="queued"]'),
+    );
+    assert.equal(invitationRequests[0].id, invitationTenant);
+    assert.ok(invitationRequests[0].key);
+    assert.equal(
+      await page.$eval("#invitation-email", (node) => node.value),
+      "",
+    );
+    invitationFixture.get(invitationTenant)[0].delivery_status = "sent";
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForFunction(() =>
+      document.querySelector('#invitation-list [data-status="sent"]'),
+    );
+    await page.type("#invitation-email", "reader@example.test");
+    await page.click("#send-invitation");
+    await page.waitForFunction(() =>
+      document
+        .getElementById("invitations-error")
+        .textContent.includes("already exists"),
+    );
+    await page.$eval("#invitation-email", (node) => {
+      node.value = "uncertain@example.test";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    failNextInvitation = true;
+    await page.click("#send-invitation");
+    await page.waitForFunction(() =>
+      document
+        .getElementById("invitations-error")
+        .textContent.includes("fetch"),
+    );
+    const uncertainKey = invitationRequests.at(-1).key;
+    await page.click("#send-invitation");
+    await page.waitForFunction(
+      () => document.querySelectorAll("#invitation-list li").length === 2,
+    );
+    assert.equal(invitationRequests.at(-1).key, uncertainKey);
+    await page.type("#invitation-email", "private-draft@example.test");
+    const nextInvitationTenant =
+      invitationTenant === "imported-browser"
+        ? "unnamed-browser"
+        : "imported-browser";
+    await page.click(`[data-tenant="${nextInvitationTenant}"]`);
+    await page.waitForFunction(
+      (id) => document.getElementById("tenant-id").textContent === id,
+      {},
+      nextInvitationTenant,
+    );
+    await page.waitForFunction(
+      () => !document.getElementById("send-invitation").disabled,
+    );
+    assert.equal(
+      await page.$eval("#invitation-email", (node) => node.value),
+      "",
+    );
+    assert.equal(
+      await page.$$eval("#invitation-list li", (nodes) => nodes.length),
+      0,
+    );
+    await page.click(`[data-tenant="${invitationTenant}"]`);
+    await page.waitForFunction(
+      (id) => document.getElementById("tenant-id").textContent === id,
+      {},
+      invitationTenant,
+    );
+    await page.click('[data-section="configuration"]');
+    invitationFixture = null;
     const dimensions = await page.evaluate(() => ({
       width: document.querySelector("main").getBoundingClientRect().width,
       row: document.querySelector("[data-app]").getBoundingClientRect().height,
@@ -506,7 +709,7 @@ test(
       await page.$$eval("#sections button", (nodes) =>
         nodes.map((node) => node.textContent),
       ),
-      ["Configuration", "Integration"],
+      ["Configuration", "Integration", "Invitations"],
     );
     assert.equal(
       await page.$eval("#session-settings", (node) => node.open),

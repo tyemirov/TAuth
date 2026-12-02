@@ -145,7 +145,7 @@ func (dispatcher *PasswordResetDispatcher) execute(job passwordResetJob) {
 		dispatcher.cleanup(job, challenge)
 		return
 	}
-	publicURL, err := buildEmailChallengeURL(job.resetURL, challenge.Token)
+	publicURL, err := BuildEmailChallengeURL(job.resetURL, challenge.Token)
 	if err == nil {
 		err = job.sender.SendEmailChallenge(ctx, EmailChallengeRequest{Kind: EmailChallengeKindPasswordReset, TenantID: job.tenantID, Recipient: job.email, PublicURL: publicURL, ExpiresAt: expiry})
 	}

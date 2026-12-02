@@ -22,6 +22,31 @@ type recordingNotificationService struct {
 	authorization chan string
 }
 
+func TestInvitationDeliveryOutcome(t *testing.T) {
+	tests := []struct {
+		name     string
+		reply    *grpcapi.NotificationResponse
+		err      error
+		expected authkit.PasswordInvitationDeliveryStatus
+		id       string
+	}{
+		{name: "queued", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_QUEUED, NotificationId: "queued-id"}, expected: authkit.PasswordInvitationDeliveryQueued, id: "queued-id"},
+		{name: "sent", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_SENT, NotificationId: "sent-id"}, expected: authkit.PasswordInvitationDeliverySent, id: "sent-id"},
+		{name: "provider retains failed send", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_ERRORED, NotificationId: "failed-id"}, expected: authkit.PasswordInvitationDeliveryFailed, id: "failed-id"},
+		{name: "missing receipt", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_SENT}, expected: authkit.PasswordInvitationDeliveryUncertain},
+		{name: "timeout", err: status.Error(codes.DeadlineExceeded, "no confirmation"), expected: authkit.PasswordInvitationDeliveryUncertain},
+		{name: "unauthenticated", err: status.Error(codes.Unauthenticated, "invalid key"), expected: authkit.PasswordInvitationDeliveryFailed},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			outcome, identifier := invitationDeliveryOutcome(test.reply, test.err)
+			if outcome != test.expected || identifier != test.id {
+				t.Fatalf("got %q %q, want %q %q", outcome, identifier, test.expected, test.id)
+			}
+		})
+	}
+}
+
 func (service *recordingNotificationService) SendNotification(ctx context.Context, request *grpcapi.NotificationRequest) (*grpcapi.NotificationResponse, error) {
 	incomingMetadata, _ := metadata.FromIncomingContext(ctx)
 	authorizationValues := incomingMetadata.Get("authorization")

@@ -176,7 +176,7 @@ func NewDatabaseUserStore(ctx context.Context, databaseURL string) (*DatabaseUse
 	if err := guardApplicationSubjectSchema(ctx, databaseURL); err != nil {
 		return nil, err
 	}
-	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, userStoreErrorPrefix, &userProfileRecord{}, &passwordCredentialRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{}, &databaseAccountChallengeRecord{}, &databaseAccountErasure{}, &databaseAppleGrant{}, &databaseErasureProvider{}, &databaseAppleEventReceipt{}, &databaseAppleErasureSubject{}, &githubTransaction{}, &databaseGitHubCredential{}, &abuseBudgetRecord{}, &abuseBudgetLock{}, &passwordFailureRecord{})
+	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, userStoreErrorPrefix, &userProfileRecord{}, &passwordCredentialRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{}, &databaseAccountChallengeRecord{}, &databaseAccountErasure{}, &databaseAppleGrant{}, &databaseErasureProvider{}, &databaseAppleEventReceipt{}, &databaseAppleErasureSubject{}, &githubTransaction{}, &databaseGitHubCredential{}, &abuseBudgetRecord{}, &abuseBudgetLock{}, &passwordFailureRecord{}, &passwordInvitationRecord{})
 	if openErr != nil {
 		return nil, openErr
 	}
@@ -280,8 +280,8 @@ func (store *DatabaseUserStore) UpsertPasswordCredential(ctx context.Context, te
 		LastUpdatedUnix: now.Unix(),
 	}
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Reserve the writer before resolving credential and provider bindings.
-		if err := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id IN (SELECT account_id FROM password_credentials WHERE tenant_id = ? AND user_email = ? UNION SELECT account_id FROM account_identities WHERE tenant_id = ? AND provider = ? AND provider_id = ?)", tenantID, tenantID, record.UserEmail, tenantID, accountProviderPassword, record.UserEmail).Update("last_updated_unix", gorm.Expr("last_updated_unix")).Error; err != nil {
+		// Serialize account creation with signup and invitation acceptance.
+		if err := lockAccountCapacity(tx); err != nil {
 			return err
 		}
 		var previous passwordCredentialRecord
@@ -1047,6 +1047,9 @@ func (store *DatabaseUserStore) UpsertProviderAccount(ctx context.Context, tenan
 	now := store.now().UTC().Unix()
 	accountID := candidateID
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAccountCapacity(tx); err != nil {
+			return err
+		}
 		// Claim the unique provider tuple before reading. This also obtains the
 		// SQLite write reservation without a deferred read-to-write upgrade.
 		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalized.Provider, ProviderID: normalized.Subject, AccountID: candidateID, CreatedAtUnix: now, LastUpdatedUnix: now}

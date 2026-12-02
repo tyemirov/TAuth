@@ -13,6 +13,30 @@ info:
 servers:
   - url: https://auth.example.com
 paths:
+  /auth/password/invitation-acceptances:
+    post:
+      operationId: acceptPasswordInvitation
+      description: Set a password with a tenant's unexpired invitation and start an application session. Only this submission consumes the invitation.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: {type: string, minLength: 1, writeOnly: true}
+                password: {type: string, minLength: 1, writeOnly: true}
+      responses:
+        "200": {description: The normal authenticated profile and application session cookies.}
+        "400": {description: Malformed input or invalid password.}
+        "401": {description: Invalid, expired, or already accepted invitation.}
+        "403": {description: The recipient is excluded by the tenant's current policy.}
+        "404": {description: The tenant does not offer password invitations.}
+        "409": {description: The recipient already has an account.}
+        "429": {description: The request exceeds a rate or capacity limit.}
   /auth/apple/native:
     post:
       operationId: authenticateNativeApple
@@ -220,6 +244,73 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Integration"}
+        default: {$ref: "#/components/responses/ManagementFailure"}
+  /api/management/tenants/{tenant_id}/invitations:
+    parameters:
+      - {$ref: "#/components/parameters/ConsoleOrigin"}
+      - {name: tenant_id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: listTenantInvitations
+      security: [{ConsoleSession: []}]
+      responses:
+        "200":
+          description: The tenant's invitation availability and 50 most recent invitations.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enabled, items]
+                properties:
+                  enabled: {type: boolean}
+                  items: {type: array, items: {$ref: "#/components/schemas/PasswordInvitation"}}
+        default: {$ref: "#/components/responses/ManagementFailure"}
+    post:
+      operationId: createTenantInvitation
+      security: [{ConsoleSession: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ConsoleCSRF"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {type: string, format: email}
+      responses:
+        "200":
+          description: Current state of the invitation created with the same request key.
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PasswordInvitation"}
+        "201":
+          description: Persisted invitation and its initial delivery outcome.
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PasswordInvitation"}
+        default: {$ref: "#/components/responses/ManagementFailure"}
+  /api/management/tenants/{tenant_id}/invitations/{invitation_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ConsoleOrigin"}
+      - {name: tenant_id, in: path, required: true, schema: {type: string}}
+      - {name: invitation_id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: readTenantInvitation
+      security: [{ConsoleSession: []}]
+      responses:
+        "200":
+          description: Current invitation state and the recorded delivery outcome.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PasswordInvitation"}
         default: {$ref: "#/components/responses/ManagementFailure"}
   /api/management/tenants/{tenant_id}/reauthentications:
     post:
@@ -1876,6 +1967,7 @@ components:
         email_verification_url: {type: string}
         password_reset_url: {type: string}
         password_link_url: {type: string}
+        password_invitation_url: {type: string}
         connection_timeout_seconds: {type: integer, minimum: 1}
         operation_timeout_seconds: {type: integer, minimum: 1}
     TenantProvidersPatch:
@@ -1885,13 +1977,26 @@ components:
         google_native_clients: {type: array, items: {$ref: "#/components/schemas/NativeGoogleProvider"}}
         apple: {$ref: "#/components/schemas/AppleProviderPatch"}
         email_delivery: {$ref: "#/components/schemas/EmailDeliveryProviderPatch"}
+        password:
+          type: object
+          additionalProperties: false
+          properties:
+            enabled: {type: boolean}
+            account_management_enabled: {type: boolean}
     TenantProviders:
       type: object
       additionalProperties: false
-      required: [revision, google_native_clients, apple, email_delivery]
+      required: [revision, google_native_clients, apple, email_delivery, password]
       properties:
         revision: {type: integer, minimum: 1}
         google_native_clients: {type: array, items: {$ref: "#/components/schemas/NativeGoogleProviderView"}}
+        password:
+          type: object
+          additionalProperties: false
+          required: [enabled, account_management_enabled]
+          properties:
+            enabled: {type: boolean}
+            account_management_enabled: {type: boolean}
         apple:
           type: object
           additionalProperties: false
@@ -1914,8 +2019,21 @@ components:
             email_verification_url: {type: string}
             password_reset_url: {type: string}
             password_link_url: {type: string}
+            password_invitation_url: {type: string}
             connection_timeout_seconds: {type: integer, minimum: 0}
             operation_timeout_seconds: {type: integer, minimum: 0}
+    PasswordInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, email, created_at, expires_at, delivery_status]
+      properties:
+        id: {type: string}
+        email: {type: string, format: email}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        accepted_at: {type: string, format: date-time}
+        delivery_status: {type: string, enum: [sending, queued, sent, failed, uncertain]}
+        notification_id: {type: string}
     GoogleTenantConfigurationInput:
       type: object
       additionalProperties: false
