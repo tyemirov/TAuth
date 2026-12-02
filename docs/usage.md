@@ -121,7 +121,7 @@ The simplest way to use TAuth from the browser is through the helper served only
 - `getAppleLoginUrl()` – returns the tenant-aware `/auth/apple/start` URL for a Sign in with Apple button or link, including the current page as `return_to` when `window.location` is available.
 - `startAppleLogin()` – records a non-secret restore hint, navigates the browser to the Apple login start URL, and returns that URL for instrumentation.
 New passwords require valid UTF-8, at least 15 Unicode code points, and at most 72 bytes.
-Signup, reset, password change, and password link use this policy.
+Signup, invitation acceptance, reset, password change, and password link use this policy.
 JSON and OAuth login share progressive delays and request budgets.
 A delayed login returns HTTP 429 with the remaining `Retry-After` seconds, rounded up.
 See the [password policy](authentication-limits.md) for the schedule and limits.
@@ -131,6 +131,7 @@ See the [password policy](authentication-limits.md) for the schedule and limits.
 - `verifyPasswordEmail({ token })` – verifies a signup challenge, mints cookies, and updates the profile.
 - `startPasswordReset({ email })` – starts a reset challenge using the same accepted response shape for known and unknown emails.
 - `completePasswordReset({ token, password })` – completes reset, revokes existing refresh sessions, mints cookies, and updates the profile.
+- `acceptPasswordInvitation({ token, password })` – consumes an unexpired tenant invitation, creates the password account, mints cookies, and updates the profile.
 - `changePassword({ currentPassword, newPassword })` – rotates the authenticated account password and refresh sessions.
 - `startPasswordLink({ email, password, displayName, avatarUrl })` / `verifyPasswordLink({ token })` – add a password identity to the current account after email proof.
 - `linkGoogleCredential({ credential, nonceToken })` – links a verified Google identity to the current account.
@@ -527,7 +528,7 @@ const profile = await exchangePasswordCredential({
 
 Or call `POST /auth/password/login` directly with `credentials: "include"`. The response and cookies match Google login. When `allowed_users` is configured, the normalized email must also be in that allowlist.
 
-Signup, reset, and password-link flows use tenant-specific, single-use challenge tokens. TAuth stores only challenge hashes.
+Signup, invitation, reset, and password-link flows use tenant-specific, single-use challenge tokens. TAuth stores only challenge hashes.
 
 Account management requires the complete `email_delivery` block. TAuth sends each challenge link through Pingwin and puts the token in the URL fragment.
 
@@ -547,6 +548,12 @@ const resetProfile = await completePasswordReset({
   password: form.newPassword.value,
 });
 ```
+
+For invitation-only access, enable password authentication and configure an invitation URL on the tenant's frontend origin. Public account management and signup can remain disabled. The Pingwin server address, tenant API key, and positive connection and operation timeouts are still required. The ordinary verification, reset, and link URLs are required when account management is enabled.
+
+The tenant frontend serves the recipient page at `password_invitation_url`. TAuth appends `#token=<opaque>` to that URL. A version of the shared `mpr-password-auth` component with `mode="invitation-complete"` and `token-fragment-parameter="token"` reads the token, removes it from browser history, and posts to `/auth/password/invitation-acceptances` through its own auth controller. Configure that controller's `auth.password.invitationCompletePath` to this endpoint. Opening the link only displays the form; submission accepts the invitation.
+
+A custom browser page can instead call `acceptPasswordInvitation({ token, password })` from `tauth.js`. The page must consume the token from the URL fragment and remove it from browser history. The helper sends the tenant header and session credentials and updates its authenticated profile after success. These are separate client paths: the shared component does not call `tauth.js`.
 
 ### 5.6 OAuth resource authorization
 
@@ -945,6 +952,10 @@ Consumes a reset challenge, rotates the password hash, revokes existing account 
 
 - **Response**: `200 OK` with the account profile.
 - **Errors**: `401` with `error: "invalid_challenge"` for invalid reset tokens.
+
+#### `POST /auth/password/invitation-acceptances`
+
+Consumes one unexpired invitation, creates a verified password account, and returns the account profile with normal session cookies. The tenant must have active password authentication and an invitation URL. The request contains `{ "token": "<invitation_token>", "password": "<new_password>" }`. Invalid, expired, and previously accepted tokens return `401`; an existing recipient account returns `409`. The [OpenAPI contract](openapi.yaml) lists the other responses.
 
 ### 6.2j Authenticated account endpoints
 

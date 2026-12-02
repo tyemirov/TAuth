@@ -403,6 +403,7 @@ Change the public runtime file before artifact publication when the API hostname
 Never put a session key or provisioning credential in this file.
 
 The workspace uses the pinned MPR-UI account controls, footer, and theme controls.
+The footer offers Light, Sunrise, Dark, and Forest palettes. The selected palette applies to the workspace, header, and footer and remains active through header updates. The browser remembers the selection and synchronizes open console pages. If saving fails, the workspace keeps the previous palette and shows an error.
 The destination owner sees imported tenants after Google sign-in.
 Another owner starts with an empty collection and can create a tenant from the three required fields.
 
@@ -591,8 +592,8 @@ Record these inputs before production work:
 
 | Input | Required record |
 | --- | --- |
-| TAuth release | Exact released version and source revision with F008. |
-| Gateway release | Exact released version and source revision with F017. |
+| TAuth release | Exact released version and source revision. |
+| Gateway runtime | Installed version used for the operation. |
 | Website artifact | Image digest, Pages repository, `gh-pages` publication, and selected release marker. |
 | Console Google client | Client ID, exact JavaScript origin, and provider project reference. |
 | Service | Database URL reference, database backup, encryption-key reference, API origin, and one runtime instance. |
@@ -601,8 +602,7 @@ Record these inputs before production work:
 | Gateway credential | Secret-store reference, owner, operations, and tenant grants. |
 | Customer acceptance | Frontend origin, API origin, Google client, tenant ID, and backend release. |
 
-The following list describes acceptance evidence. It is not an additional deployment procedure.
-Use the three production commands above to prepare, publish, and deploy the release.
+Run `make deploy` and record the following evidence for the selected version. See [the production command contract](#production-command-contract).
 
 - Release evidence identifies the exact Gateway version, TAuth version, website artifact, and selected release marker.
 - Retention evidence identifies the backup, existing receipts, owner identity, tenant inventory, and preserved tenant settings.
