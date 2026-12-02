@@ -36,33 +36,34 @@ Unknown local sections extend this core policy. The repository source requires u
 - After boundary validation, do not repeat validation in core modules.
 - Keep interfaces narrow. Prefer domain types instead of loose strings, maps, booleans, or `any` values.
 - Centralize reusable literals: paths, operation names, event names, config keys, status values, and shared messages.
-- Tests target public contracts and invariants, not defensive branches.
-- Prefer black-box integration and end-to-end tests through real entry points.
 
 ## Test-Driven Development
 
-- Use integration tests as the primary layer for public behavior and component contracts.
-- For a bug fix, first reproduce the failure through the relevant public entry point and confirm its cause.
-- Prefer a failing regression test before the fix. When another reproducible check gives better evidence, record the reason and result.
-- For a behavior change, add or update coverage that exercises the changed public contract. Choose the smallest meaningful check.
-- For a refactor, run relevant existing coverage first. Add characterization coverage where changed behavior is otherwise unprotected.
-- Use focused unit tests for algorithms, calculations, and isolated logic when they provide useful evidence.
-- Documentation, static configuration, and other low-impact changes can use document, schema, build, or structural checks appropriate to their effect.
-- Record a justified exception when the default test sequence adds no useful evidence. A required product acceptance check remains binding.
-- Use deterministic local infrastructure for repository-owned databases, filesystems, queues, servers, and browsers.
-- At an external provider boundary, use a provider sandbox or a local protocol implementation for routine integration tests.
-- Keep live-provider acceptance as a separate qualification step.
+- Start with a focused unit test of the requested behavior. If the behavior depends on a real boundary, select a separate check for that boundary. Run the applicable check before implementation or configuration changes.
+- For new business behavior, write a unit test that fails because the behavior is absent. For a defect, write a regression test at the smallest layer that reproduces the failure and confirm its cause before the fix.
+- For a behavior change, add or update tests of the changed contract through the relevant entry point.
+- For a refactor, run relevant existing coverage first. Add characterization tests for behavior that lacks coverage.
+- For prose and static configuration, run applicable document, schema, build, or structural checks before and after the edit.
+
+### Test Pyramid
+
+- Make fast, deterministic, in-process unit tests the base of the test pyramid. Run unit tests as the routine behavior suite during development and CI. Control time, randomness, and external effects.
+- Derive unit test cases from expected business behavior. Name the scenario and assert its observable outcome through the unit's callable interface. Cover expected successes, rejections, edge cases, invariants, and meaningful failures.
+- Aim for 100% code coverage from the unit suite through tests of expected behavior. Use uncovered lines and branches to identify missing scenarios. Add tests for uncovered scenarios with a defined, observable outcome.
+- Select a one-off integration check when the task needs evidence from real component interactions, such as transport, persistence, or dependency wiring. Use deterministic local infrastructure for owned dependencies and a provider sandbox or local protocol implementation when applicable.
+- Select a one-off end-to-end check when the task needs evidence for a critical user journey through real entry points. Keep integration and end-to-end checks in separately selected validation runs.
+
+### Dependency Injection And Test Doubles
+
+- Pass effectful dependencies explicitly through constructors or function parameters with narrow contracts. Supply real implementations when assembling the application.
+- Keep the business logic under test real. Choose a mock, stub, fake, spy, or test shim for a dependency that needs a controlled result, failure, or recorded interaction. Scope shims to the test and restore patched state during cleanup.
+- Assert observable outcomes such as returned values, errors, and state changes. Assert collaborator calls when they are part of the contract, such as charging an order once.
 
 ## Dependency Injection In Integration Tests
 
-- Use dependency injection for integration scenarios that are difficult to reproduce.
-- Inject the dependency that creates the test condition.
-- Use controlled clocks, dependency failures, or unusual responses when the scenario requires them.
-- Keep the product logic under test and its related internal interactions real.
-- Assert observable results through the public contract.
-- Keep integration coverage with real dependency implementations.
-- Injected scenarios prove behavior under the specified conditions. They do not prove actual provider connectivity.
-- Qualify actual provider connectivity separately from injected scenarios.
+- In an integration test, inject the dependency that creates a hard-to-reproduce condition, such as a timeout or unusual response.
+- Keep the product logic and component interactions under test real. Assert the result through the boundary under test.
+- Use live-provider tests when the requested test scope includes actual provider behavior. Use production observations as auxiliary evidence.
 
 ## Prohibited Patterns
 
@@ -126,42 +127,40 @@ For each command:
 
 ## Issue Closure
 
+Apply the Validation section and complete applicable independent review and authorization requirements before issue closure.
+
 - Close an issue when its required implementation, documentation, and code validation are completed.
 - Keep release, publication, deployment, production DNS/TLS, and live acceptance outside implementation issue acceptance criteria.
 - Do not keep an implementation issue open or blocked because production operations are not completed.
 - Record pending production operations in a runbook or separate operational record.
-- Validate deployment tooling and infrastructure configuration through the required isolated integration tests.
+- Select an isolated boundary check when a deployment tooling or infrastructure change needs evidence from real interactions.
 
 Failed or missing required code validation prevents closure.
-Production operations outside the task do not remove code validation requirements.
+Code validation includes tests for the issue's required behavior and any selected final CI gate.
+Reproduce suspected defects and cover untested expected behavior before closure.
 
 ## Validation
 
-- Use repository-native `make` targets.
-- Do not run a pre-edit or per-issue `make ci` baseline.
-- Preserve reproduction results and any expected failing regression test as implementation evidence.
-- During the change, run the smallest public-entrypoint target that validates the changed contract.
-- Run full CI once at the end of the change.
-- Use successful full CI from the pull request when its workflow supplies all required checks.
-- Open the pull request after focused local checks pass. Let its workflow supply the final full CI result.
-- Wait for that result before merge or completion.
-- When no pull request supplies full CI, run `make ci` locally after the final change.
-- Use focused checks to correct failures.
-- Repeat the selected full CI gate only at the next final checkpoint after corrections.
-- Reuse successful CI results while the validated code remains unchanged.
-- Use equivalent CI results across local validation, pull requests, and release.
-- Keep separate release checks for additional artifact, signing, or platform coverage.
-- Record the selected CI command, its result, and any required checks outside its coverage.
-- Run `make verify` only when the operator explicitly selects the complete qualification lane.
-- When `make ci` includes `make fmt`, `make lint`, and `make test`, use its result for those targets.
-- During the change or error diagnosis, run the necessary component target.
-- Run a component target when `make ci` does not include the necessary check.
-- For documentation-only work, run the applicable document and repository checks.
-- For `.mprlab/`-only work, run the Governor check and `git diff --check`.
-- These are the repository checks for `.mprlab/`-only work. Changed prose also requires the documentation-language review.
-- For read-only work, use source facts and run only the necessary checks.
-- For frontend behavior, verify through a browser test when the behavior is user-visible.
-- For services and CLIs, verify through HTTP, CLI, or public API entry points.
+Tests provide implementation evidence. Task completion also requires applicable independent reviews, authorization, and selected CI gates.
+The repository policy owns CI selection. Global instructions own final-CI timing.
+
+- Use repository-native test targets and the smallest meaningful scope for the changed contract.
+- Preserve the failing test and its passing result after the change.
+- Report test commands, results, and the behavior covered. Keep untested claims explicit.
+- Add a focused test for a suspected defect or an untested contract.
+- Use production observations and diagnostics to inform test design.
+- Keep release, publication, deployment, and benchmark execution separate from implementation validation and issue closure.
+- Reuse passing results while the tested state remains unchanged, regardless of whether they ran locally or in CI.
+- Run full CI when the user explicitly selects it or the repository policy requires it. A repository requirement counts as explicit selection.
+- Read any Repository CI Requirements section in this policy when selecting CI. Maintain that local section in `.mprlab/POLICY.REPOSITORY.md` so shared validation rules continue to receive updates.
+- Run selected full CI at the final checkpoint after all other authorized work, review findings, acceptance checks, and documentation are complete.
+- Use equivalent successful pull-request CI when it supplies all selected checks. Wait for the selected gate before merge or completion.
+- When the user prohibits full CI, finish the authorized work with focused checks and report the omitted run. Apply the prohibition to commands, wrappers, delegated work, and actions that trigger CI automatically. If a separate delivery control requires a passing result and none applies, keep its gated delivery pending.
+- Use focused checks to correct failures. Repeat selected full CI only at the next final checkpoint after corrections and all other work are complete.
+- Run `make verify` only when the user explicitly selects the complete qualification lane.
+- For documentation and governance, use the applicable document, schema, and normalizer contract checks and review changed prose.
+- When a change needs real browser, service, or CLI evidence, select a focused boundary check for the task. Record the contract and result separately from routine unit validation.
+- For read-only work, report source facts and existing test evidence and run only checks necessary for the requested analysis.
 
 ## Documentation Language
 
@@ -187,7 +186,7 @@ Before claiming completion:
 - Core modules consume validated domain values.
 - Error paths include operation and subject context.
 - Reusable literals are centralized.
-- Public behavior is covered through public entry points.
+- Tests verify expected behavior at the smallest layer that can exercise the changed contract.
 - Repo-native validation was run or a concrete blocker is documented.
 
 ## Application Deployment Contract
@@ -207,3 +206,8 @@ Before claiming completion:
 - Remove completed deployment cutover plans, executables, and readers.
 - Do not require a separate migration, ownership, credential-generation, or key-generation command.
 - Keep server encryption keys private and outside application clients.
+
+## Repository CI Requirements
+
+Implementation and shared-contract changes require final full CI. Use equivalent passing pull request CI for the same state or run the repository CI target locally.
+For read-only audits, use source inspection. For documentation-only changes, run the applicable document and repository checks. For changes confined to `.mprlab/`, run the Governor consistency check and `git diff --check`, and review changed prose.
