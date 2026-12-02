@@ -37,6 +37,7 @@ type ServerConfig struct {
 	PasswordResetTTL         time.Duration
 	PasswordResetURL         string
 	PasswordLinkURL          string
+	PasswordInvitationURL    string
 	SameSiteMode             http.SameSite
 	AllowInsecureHTTP        bool
 }

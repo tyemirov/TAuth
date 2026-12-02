@@ -1,5 +1,6 @@
 // @ts-check
 import "./integration.js";
+import "./invitations-view.js";
 import { initializePalette } from "./palette.js";
 import {
   Client,
@@ -60,7 +61,7 @@ let nameOperation = /** @type {Promise<boolean>|null} */ (null);
 let nameBlocked = false;
 let saveBlocked = false,
   synchronizing = false;
-const sections = ["configuration", "integration"];
+const sections = ["configuration", "integration", "invitations"];
 let client = /** @type {Client|null} */ (null),
   selected = /** @type {Selected|null} */ (null);
 let tenants = /** @type {Tenant[]} */ ([]),
@@ -340,6 +341,10 @@ function showSection(next) {
       ),
     );
   el("save-actions").hidden = section !== "configuration";
+  form.hidden = section === "invitations";
+  document.dispatchEvent(
+    new CustomEvent("tauth-console:section", { detail: section }),
+  );
   if (selected)
     history.replaceState(
       null,

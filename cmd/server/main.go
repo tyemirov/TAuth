@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -282,6 +283,18 @@ func runServer(command *cobra.Command, arguments []string) error {
 		return &preparedSnapshot{publisher: publisher, snapshot: snapshot}, nil
 	}
 	deps.management = controlplane.NewManagement(managementStore, builder, lookupManagementTXT, controlplane.NewIntegration(validator, persistentUserStore, consoleTenant.GoogleWebClientID, appconfig.DefaultJWTIssuer, controlplane.NewSetupChecker(persistentNonceStore, managementSetupNetwork())), managementNow)
+	if invitations, ok := passwordCredentialStore.(authkit.PasswordInvitationStore); ok {
+		mailLogger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+		deps.management.SetInvitations(invitations, func(ctx context.Context, delivery tenants.FileEmailDelivery, request authkit.EmailChallengeRequest, tenantName string) (authkit.PasswordInvitationDeliveryStatus, string) {
+			return notification.SendPasswordInvitation(ctx, mailLogger, notification.PinguinTenantConfig{
+				TenantID:                 request.TenantID,
+				ServerAddress:            delivery.ServerAddress,
+				APIKey:                   delivery.APIKey,
+				ConnectionTimeoutSeconds: delivery.ConnectionTimeoutSeconds,
+				OperationTimeoutSeconds:  delivery.OperationTimeoutSeconds,
+			}, request, tenantName)
+		})
+	}
 	initial, err := builder(shutdownContext, tenantConfig)
 	if err != nil {
 		return err

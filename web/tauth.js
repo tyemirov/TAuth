@@ -22,6 +22,7 @@
    * @property {string} passwordVerifyEmailEndpoint
    * @property {string} passwordResetStartEndpoint
    * @property {string} passwordResetCompleteEndpoint
+   * @property {string} passwordInvitationAcceptanceEndpoint
    * @property {string} passwordChangeEndpoint
    * @property {string} passwordLinkStartEndpoint
    * @property {string} passwordLinkVerifyEndpoint
@@ -51,6 +52,7 @@
    * @property {string=} passwordVerifyEmailEndpoint
    * @property {string=} passwordResetStartEndpoint
    * @property {string=} passwordResetCompleteEndpoint
+   * @property {string=} passwordInvitationAcceptanceEndpoint
    * @property {string=} passwordChangeEndpoint
    * @property {string=} passwordLinkStartEndpoint
    * @property {string=} passwordLinkVerifyEndpoint
@@ -80,6 +82,7 @@
    * @property {string} passwordVerifyEmailUrl
    * @property {string} passwordResetStartUrl
    * @property {string} passwordResetCompleteUrl
+   * @property {string} passwordInvitationAcceptanceUrl
    * @property {string} passwordChangeUrl
    * @property {string} passwordLinkStartUrl
    * @property {string} passwordLinkVerifyUrl
@@ -127,6 +130,12 @@
    */
 
   /**
+   * @typedef {Object} PasswordInvitationAcceptanceRequest
+   * @property {string} token
+   * @property {string} password
+   */
+
+  /**
    * @typedef {Object} PasswordChangeRequest
    * @property {string} currentPassword
    * @property {string} newPassword
@@ -163,6 +172,7 @@
     passwordVerifyEmailEndpoint: "/auth/password/verify-email",
     passwordResetStartEndpoint: "/auth/password/reset/start",
     passwordResetCompleteEndpoint: "/auth/password/reset/complete",
+    passwordInvitationAcceptanceEndpoint: "/auth/password/invitation-acceptances",
     passwordChangeEndpoint: "/auth/account/password/change",
     passwordLinkStartEndpoint: "/auth/account/password/link/start",
     passwordLinkVerifyEndpoint: "/auth/account/password/link/verify",
@@ -681,6 +691,10 @@
         options.baseUrl,
         options.passwordResetCompleteEndpoint,
       ),
+      passwordInvitationAcceptanceUrl: joinUrl(
+        options.baseUrl,
+        options.passwordInvitationAcceptanceEndpoint,
+      ),
       passwordChangeUrl: joinUrl(options.baseUrl, options.passwordChangeEndpoint),
       passwordLinkStartUrl: joinUrl(
         options.baseUrl,
@@ -974,6 +988,23 @@
       { token: normalized.token, password: normalized.password },
       "tauth.password_reset_complete_failed",
       "tauth.password_reset_complete_invalid",
+    );
+    applyAuthenticatedProfile(payload);
+    return payload;
+  }
+
+  /**
+   * @param {PasswordInvitationAcceptanceRequest} input
+   * @returns {Promise<UserProfile>}
+   */
+  async function acceptPasswordInvitation(input) {
+    var endpoints = getAuthEndpoints();
+    var normalized = normalizePasswordResetCompleteInput(input);
+    var payload = await postJson(
+      endpoints.passwordInvitationAcceptanceUrl,
+      { token: normalized.token, password: normalized.password },
+      "tauth.password_invitation_accept_failed",
+      "tauth.password_invitation_accept_invalid",
     );
     applyAuthenticatedProfile(payload);
     return payload;
@@ -1558,6 +1589,7 @@
     window["verifyPasswordEmail"] = verifyPasswordEmail;
     window["startPasswordReset"] = startPasswordReset;
     window["completePasswordReset"] = completePasswordReset;
+    window["acceptPasswordInvitation"] = acceptPasswordInvitation;
     window["changePassword"] = changePassword;
     window["startPasswordLink"] = startPasswordLink;
     window["verifyPasswordLink"] = verifyPasswordLink;

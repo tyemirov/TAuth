@@ -119,8 +119,7 @@ DNS failures reject forwarded HTTPS requests and produce diagnostics.
 Gateway and Docker administrators control the proxy alias and DNS configuration.
 TAuth does not trust an adjacent container without that alias.
 
-Set `TAUTH_TRUSTED_PROXY_CIDRS` to the actual proxy peer CIDRs, separated by commas, when the proxy terminates TLS.
-Use this CIDR configuration for a standalone proxy with fixed addresses.
+For a standalone proxy that terminates TLS at fixed addresses, set `TAUTH_TRUSTED_PROXY_CIDRS` to its actual peer ranges, separated by commas.
 For a standalone proxy with a stable DNS name, configure `server.trusted_proxy_hosts` and a positive `server.trusted_proxy_lookup_timeout` duration.
 
 The managed Gateway deployment supplies hostname trust automatically and does not use the CIDR input.
@@ -170,9 +169,12 @@ Set `database_url` to a persistent SQLite or PostgreSQL DSN.
 The database stores tenant configuration, ownership, accounts, provider bindings, nonces, sessions, and OAuth grants.
 Structured zap logs report login, refresh, and logout operations.
 
+For a bounded ownership handoff, verify preserved authentication data with the [retention audit](retention-audit.md).
+
 ## Local development
 
 Run `make up` from the repository root. Docker Compose builds the current source and starts the service and browser frontend.
+The launcher selects the frontend image platform from the Docker daemon.
 Open `http://localhost:8081/app/` for the tenant console. The API address is `http://localhost:8082`.
 
 Both ports bind to `127.0.0.1`.

@@ -161,6 +161,23 @@ export class Client {
     } while (cursor);
     return items;
   }
+  /** @param {string} id @param {AbortSignal} signal */
+  async invitations(id, signal) {
+    const { value } = await this.request("GET", invitationsPath(id), signal);
+    return invitationList(value);
+  }
+  /** @param {string} id @param {string} email @param {string} key @param {AbortSignal} signal */
+  async invite(id, email, key, signal) {
+    const { value } = await this.request(
+      "POST",
+      invitationsPath(id),
+      signal,
+      { email },
+      undefined,
+      key,
+    );
+    return invitation(value);
+  }
   /** @param {AbortSignal} signal */
   async bootstrap(signal) {
     const { value } = await this.request("GET", PATHS.bootstrap, signal);
@@ -290,4 +307,58 @@ export function setupCheck(value) {
 export function app(value) {
   const v = object(value);
   return { id: text(v.id), name: text(v.name), version: integer(v.version) };
+}
+
+/** @typedef {{id:string,email:string,created_at:string,expires_at:string,accepted_at?:string,delivery_status:"sending"|"queued"|"sent"|"failed"|"uncertain",notification_id?:string}} Invitation */
+export const INVITATION_STATUSES = Object.freeze({
+  sending: "Sending",
+  queued: "Queued",
+  sent: "Sent",
+  failed: "Delivery failed",
+  uncertain: "Delivery uncertain",
+  accepted: "Accepted",
+  expired: "Expired",
+});
+/** @param {unknown} value @returns {string} */
+function timestamp(value) {
+  const result = text(value);
+  if (!Number.isFinite(Date.parse(result)))
+    throw new Error("Invalid invitation timestamp");
+  return result;
+}
+/** @param {unknown} value @returns {Invitation} */
+export function invitation(value) {
+  const item = object(value);
+  const status = text(item.delivery_status);
+  if (!["sending", "queued", "sent", "failed", "uncertain"].includes(status))
+    throw new Error("Invalid invitation delivery status");
+  const result = /** @type {Invitation} */ ({
+    id: text(item.id),
+    email: text(item.email),
+    created_at: timestamp(item.created_at),
+    expires_at: timestamp(item.expires_at),
+    delivery_status: status,
+  });
+  if (item.accepted_at !== undefined)
+    result.accepted_at = timestamp(item.accepted_at);
+  if (item.notification_id !== undefined)
+    result.notification_id = text(item.notification_id);
+  return result;
+}
+/** @param {unknown} value @returns {{enabled:boolean,items:Invitation[]}} */
+export function invitationList(value) {
+  const result = object(value);
+  if (typeof result.enabled !== "boolean" || !Array.isArray(result.items))
+    throw new Error("Invalid invitation list");
+  return { enabled: result.enabled, items: result.items.map(invitation) };
+}
+/** @param {Invitation} item @param {number} now @returns {keyof typeof INVITATION_STATUSES} */
+export function invitationStatus(item, now) {
+  if (item.accepted_at) return "accepted";
+  if (Date.parse(item.expires_at) <= now) return "expired";
+  return item.delivery_status;
+}
+/** @param {string} id */
+export function invitationsPath(id) {
+  return tenantPath(id) + "/invitations";
 }

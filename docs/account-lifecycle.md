@@ -120,6 +120,8 @@ Use [Apple's manual revocation instructions](https://support.apple.com/en-us/102
 Manual provider revocation can remain pending.
 An ordinary Apple login cannot bypass an incomplete operation fence.
 
+A verified Apple server event can complete a matching pending or manual revocation. Event handling is optional. See [Advanced Apple Server Events](advanced-apple-events.md).
+
 These provider rules follow [Apple TN3194](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple).
 
 Completion does not delete RevenueCat records or backups. Previously issued

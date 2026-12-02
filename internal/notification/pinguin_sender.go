@@ -11,6 +11,8 @@ import (
 	pinguinclient "github.com/tyemirov/pingwin/pkg/client"
 	"github.com/tyemirov/pingwin/pkg/grpcapi"
 	"github.com/tyemirov/tauth/internal/authkit"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -93,29 +95,80 @@ func NewPinguinEmailChallengeSender(logger *slog.Logger, configs []PinguinTenant
 
 // SendEmailChallenge queues one password-account email notification.
 func (sender *PinguinEmailChallengeSender) SendEmailChallenge(ctx context.Context, request authkit.EmailChallengeRequest) error {
-	tenantClient, exists := sender.clients[request.TenantID]
-	if !exists {
-		return fmt.Errorf("notification.pinguin.tenant_not_configured: %s", request.TenantID)
-	}
 	template, exists := emailChallengeTemplates[request.Kind]
 	if !exists {
 		return fmt.Errorf("notification.pinguin.challenge_kind_invalid: %s", request.Kind)
+	}
+	response, sendErr := sender.sendEmail(ctx, request, template.subject, fmt.Sprintf(template.message, request.PublicURL, request.ExpiresAt.Format(time.RFC3339)))
+	if sendErr != nil {
+		return sendErr
+	}
+	if response.GetStatus() != grpcapi.Status_QUEUED && response.GetStatus() != grpcapi.Status_SENT {
+		return fmt.Errorf("notification.pinguin.status tenant=%s status=%s", request.TenantID, response.GetStatus())
+	}
+	return nil
+}
+
+func (sender *PinguinEmailChallengeSender) sendEmail(ctx context.Context, request authkit.EmailChallengeRequest, subject, message string) (*grpcapi.NotificationResponse, error) {
+	tenantClient, exists := sender.clients[request.TenantID]
+	if !exists {
+		return nil, fmt.Errorf("notification.pinguin.tenant_not_configured: %s", request.TenantID)
 	}
 	requestContext, cancelRequest := context.WithTimeout(ctx, tenantClient.operationTimeout)
 	defer cancelRequest()
 	response, sendErr := tenantClient.client.SendNotification(requestContext, &grpcapi.NotificationRequest{
 		NotificationType: grpcapi.NotificationType_EMAIL,
 		Recipient:        request.Recipient,
-		Subject:          template.subject,
-		Message:          fmt.Sprintf(template.message, request.PublicURL, request.ExpiresAt.Format(time.RFC3339)),
+		Subject:          subject,
+		Message:          message,
 	})
 	if sendErr != nil {
-		return fmt.Errorf("notification.pinguin.send tenant=%s: %w", request.TenantID, sendErr)
+		return response, fmt.Errorf("notification.pinguin.send tenant=%s: %w", request.TenantID, sendErr)
 	}
-	if response.Status != grpcapi.Status_QUEUED && response.Status != grpcapi.Status_SENT {
-		return fmt.Errorf("notification.pinguin.status tenant=%s status=%s", request.TenantID, response.Status.String())
+	return response, nil
+}
+
+// SendPasswordInvitation uses an operation-owned Pingwin client and retains the delivery result.
+func SendPasswordInvitation(ctx context.Context, logger *slog.Logger, config PinguinTenantConfig, request authkit.EmailChallengeRequest, tenantName string) (authkit.PasswordInvitationDeliveryStatus, string) {
+	sender, err := NewPinguinEmailChallengeSender(logger, []PinguinTenantConfig{config})
+	if err != nil {
+		return authkit.PasswordInvitationDeliveryFailed, ""
 	}
-	return nil
+	defer func() {
+		if err := sender.Close(); err != nil {
+			logger.Error("close invitation email client", "tenant", request.TenantID, "error", err)
+		}
+	}()
+	name := strings.Join(strings.Fields(tenantName), " ")
+	subject := "Set up your " + name + " account"
+	message := fmt.Sprintf("You’re invited to %s. Open this link to set your password:\n\n%s\n\nThe link expires at %s. If you weren’t expecting this invitation, you can ignore this email.", name, request.PublicURL, request.ExpiresAt.UTC().Format(time.RFC3339))
+	response, err := sender.sendEmail(ctx, request, subject, message)
+	return invitationDeliveryOutcome(response, err)
+}
+
+func invitationDeliveryOutcome(response *grpcapi.NotificationResponse, err error) (authkit.PasswordInvitationDeliveryStatus, string) {
+	notificationID := response.GetNotificationId()
+	if err != nil {
+		switch status.Code(err) {
+		case codes.InvalidArgument, codes.Unauthenticated, codes.PermissionDenied:
+			return authkit.PasswordInvitationDeliveryFailed, notificationID
+		default:
+			return authkit.PasswordInvitationDeliveryUncertain, notificationID
+		}
+	}
+	if notificationID == "" {
+		return authkit.PasswordInvitationDeliveryUncertain, ""
+	}
+	switch response.GetStatus() {
+	case grpcapi.Status_QUEUED:
+		return authkit.PasswordInvitationDeliveryQueued, notificationID
+	case grpcapi.Status_SENT:
+		return authkit.PasswordInvitationDeliverySent, notificationID
+	case grpcapi.Status_ERRORED, grpcapi.Status_CANCELLED:
+		return authkit.PasswordInvitationDeliveryFailed, notificationID
+	default:
+		return authkit.PasswordInvitationDeliveryUncertain, notificationID
+	}
 }
 
 // Close releases all Pinguin connections.

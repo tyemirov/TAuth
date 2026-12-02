@@ -19,6 +19,15 @@ type providerPatch struct {
 	GoogleNativeClients *[]tenants.FileNativeGoogleClient `json:"google_native_clients"`
 	Apple               *appleProviderPatch               `json:"apple"`
 	EmailDelivery       *emailDeliveryPatch               `json:"email_delivery"`
+	Password            *passwordProviderPatch            `json:"password"`
+}
+type passwordProviderPatch struct {
+	Enabled                  *bool `json:"enabled"`
+	AccountManagementEnabled *bool `json:"account_management_enabled"`
+}
+type passwordProviderView struct {
+	Enabled                  bool `json:"enabled"`
+	AccountManagementEnabled bool `json:"account_management_enabled"`
 }
 type appleProviderPatch struct {
 	Enabled         *bool     `json:"enabled"`
@@ -35,6 +44,7 @@ type emailDeliveryPatch struct {
 	EmailVerificationURL     *string `json:"email_verification_url"`
 	PasswordResetURL         *string `json:"password_reset_url"`
 	PasswordLinkURL          *string `json:"password_link_url"`
+	PasswordInvitationURL    *string `json:"password_invitation_url"`
 	ConnectionTimeoutSeconds *int    `json:"connection_timeout_seconds"`
 	OperationTimeoutSeconds  *int    `json:"operation_timeout_seconds"`
 }
@@ -44,6 +54,7 @@ type emailDeliveryView struct {
 	EmailVerificationURL     string `json:"email_verification_url"`
 	PasswordResetURL         string `json:"password_reset_url"`
 	PasswordLinkURL          string `json:"password_link_url"`
+	PasswordInvitationURL    string `json:"password_invitation_url,omitempty"`
 	ConnectionTimeoutSeconds int    `json:"connection_timeout_seconds"`
 	OperationTimeoutSeconds  int    `json:"operation_timeout_seconds"`
 }
@@ -67,6 +78,7 @@ type providerView struct {
 	GoogleNativeClients []nativeProviderView `json:"google_native_clients"`
 	Apple               appleProviderView    `json:"apple"`
 	EmailDelivery       emailDeliveryView    `json:"email_delivery"`
+	Password            passwordProviderView `json:"password"`
 }
 
 func publicProviders(file tenants.FileTenant, revision int64) providerView {
@@ -92,7 +104,12 @@ func publicProviders(file tenants.FileTenant, revision int64) providerView {
 			ServerAddress: email.ServerAddress, KeyConfigured: strings.TrimSpace(email.APIKey) != "",
 			EmailVerificationURL: email.EmailVerificationURL, PasswordResetURL: email.PasswordResetURL,
 			PasswordLinkURL: email.PasswordLinkURL, ConnectionTimeoutSeconds: email.ConnectionTimeoutSeconds,
+			PasswordInvitationURL:   email.PasswordInvitationURL,
 			OperationTimeoutSeconds: email.OperationTimeoutSeconds,
+		},
+		Password: passwordProviderView{
+			Enabled:                  bool(file.PasswordAuth.Enabled),
+			AccountManagementEnabled: bool(file.AccountManagement.Enabled),
 		},
 	}
 }
@@ -196,6 +213,22 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []by
 		file.GoogleNativeClientID = ""
 		file.GoogleNativeClients = *patch.GoogleNativeClients
 	}
+	if password := patch.Password; password != nil {
+		if password.Enabled != nil {
+			if *password.Enabled {
+				file.PasswordAuth.Enabled = true
+			} else {
+				file.PasswordAuth.Enabled = false
+			}
+		}
+		if password.AccountManagementEnabled != nil {
+			if *password.AccountManagementEnabled {
+				file.AccountManagement.Enabled = true
+			} else {
+				file.AccountManagement.Enabled = false
+			}
+		}
+	}
 	if apple := patch.Apple; apple != nil {
 		if apple.Enabled != nil {
 			if *apple.Enabled {
@@ -237,7 +270,7 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []by
 		for _, field := range []struct {
 			input  *string
 			target *string
-		}{{email.ServerAddress, &stored.ServerAddress}, {email.APIKey, &stored.APIKey}, {email.EmailVerificationURL, &stored.EmailVerificationURL}, {email.PasswordResetURL, &stored.PasswordResetURL}, {email.PasswordLinkURL, &stored.PasswordLinkURL}} {
+		}{{email.ServerAddress, &stored.ServerAddress}, {email.APIKey, &stored.APIKey}, {email.EmailVerificationURL, &stored.EmailVerificationURL}, {email.PasswordResetURL, &stored.PasswordResetURL}, {email.PasswordLinkURL, &stored.PasswordLinkURL}, {email.PasswordInvitationURL, &stored.PasswordInvitationURL}} {
 			if field.input != nil {
 				*field.target = strings.TrimSpace(*field.input)
 			}

@@ -215,6 +215,7 @@ type emailDeliveryResource struct {
 	EmailVerificationURL     string            `json:"email_verification_url"`
 	PasswordResetURL         string            `json:"password_reset_url"`
 	PasswordLinkURL          string            `json:"password_link_url"`
+	PasswordInvitationURL    string            `json:"password_invitation_url,omitempty"`
 	ConnectionTimeoutSeconds int               `json:"connection_timeout_seconds"`
 	OperationTimeoutSeconds  int               `json:"operation_timeout_seconds"`
 }
@@ -372,6 +373,7 @@ type nativeEmailDelivery struct {
 	EmailVerificationURL     string `yaml:"email_verification_url"`
 	PasswordResetURL         string `yaml:"password_reset_url"`
 	PasswordLinkURL          string `yaml:"password_link_url"`
+	PasswordInvitationURL    string `yaml:"password_invitation_url,omitempty"`
 	ConnectionTimeoutSeconds int    `yaml:"connection_timeout_seconds"`
 	OperationTimeoutSeconds  int    `yaml:"operation_timeout_seconds"`
 }
@@ -624,6 +626,7 @@ func buildTenant(item contribution) (nativeTenant, error) {
 				EmailVerificationURL:     account.EmailDelivery.EmailVerificationURL,
 				PasswordResetURL:         account.EmailDelivery.PasswordResetURL,
 				PasswordLinkURL:          account.EmailDelivery.PasswordLinkURL,
+				PasswordInvitationURL:    account.EmailDelivery.PasswordInvitationURL,
 				ConnectionTimeoutSeconds: account.EmailDelivery.ConnectionTimeoutSeconds,
 				OperationTimeoutSeconds:  account.EmailDelivery.OperationTimeoutSeconds,
 			}

@@ -33,6 +33,7 @@ type RuntimeBuilder func(context.Context, tenants.Config) (PreparedRuntime, erro
 type Management struct {
 	store       *Store
 	integration *Integration
+	invitations *InviteAccounts
 	build       RuntimeBuilder
 	lookupTXT   func(context.Context, string) ([]string, error)
 	mutation    sync.Mutex

@@ -353,7 +353,8 @@ pre {
 #sections button {
   white-space: nowrap;
 }
-#configuration {
+#configuration,
+#invitations {
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -478,7 +479,8 @@ dialog::backdrop {
   #authentication-toggle {
     margin-top: 0.25rem;
   }
-  #configuration {
+  #configuration,
+  #invitations {
     padding: 0.65rem;
   }
   #sections {
@@ -557,4 +559,67 @@ dialog::backdrop {
 }
 #name-error:empty {
   display: none;
+}
+
+.invitation-action {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+  max-width: 36rem;
+}
+.invitation-action input {
+  min-width: 0;
+  flex: 1;
+}
+.invitation-action button {
+  flex: 0 0 auto;
+}
+#invitation-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+#invitation-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--line);
+}
+.invitation-recipient {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.invitation-status {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.68rem;
+}
+#invitation-list .metadata {
+  flex-basis: 100%;
+}
+.invitation-status[data-status="accepted"],
+.invitation-status[data-status="sent"] {
+  color: var(--success);
+}
+.invitation-status[data-status="failed"],
+.invitation-status[data-status="uncertain"],
+#invitations-error {
+  color: var(--danger);
+}
+#invitations-error:empty,
+#invitations-status:empty {
+  display: none;
+}
+@media (max-width: 420px) {
+  .invitation-action {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .invitation-action input {
+    width: 100%;
+  }
 }

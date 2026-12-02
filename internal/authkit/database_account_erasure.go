@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type databaseAccountErasure struct {
@@ -172,7 +173,13 @@ func (store *DatabaseUserStore) blockErasure(ctx context.Context, job databaseAc
 func (store *DatabaseUserStore) completeAccountErasure(ctx context.Context, job databaseAccountErasure) error {
 	now := store.now().UTC().Unix()
 	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		fenced := tx.Model(&databaseAccountErasure{}).Where("operation_id = ? AND state = ? AND phase = ? AND lease_token = ? AND lease_until_unix > ?", job.OperationID, erasureRunning, erasureUserPhase, job.LeaseToken, now).Update("updated_unix", now)
+		fenced := tx.Model(&databaseAccountErasure{}).Where(clause.And(
+			clause.Eq{Column: "operation_id", Value: job.OperationID},
+			clause.Eq{Column: "state", Value: erasureRunning},
+			clause.Eq{Column: "phase", Value: erasureUserPhase},
+			clause.Eq{Column: "lease_token", Value: job.LeaseToken},
+			clause.Gt{Column: "lease_until_unix", Value: now},
+		)).Update("updated_unix", now)
 		if fenced.Error != nil {
 			return fenced.Error
 		}
@@ -183,6 +190,10 @@ func (store *DatabaseUserStore) completeAccountErasure(ctx context.Context, job 
 		profile, err := store.accountProfileWithTx(ctx, tx, job.TenantID, accountID)
 		if err != nil {
 			return err
+		}
+		// Remove the account's accepted link and recipient history in this tenant.
+		if err := tx.Where(invitationTenant(job.TenantID)).Where(clause.Or(clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "email", Value: normalizeUserEmail(profile.UserEmail)})).Delete(&passwordInvitationRecord{}).Error; err != nil {
+			return fmt.Errorf("account.erasure.invitation_purge: %w", err)
 		}
 		models := []struct {
 			model   any
@@ -195,11 +206,11 @@ func (store *DatabaseUserStore) completeAccountErasure(ctx context.Context, job 
 			if model.subject == "user_id" {
 				subject = profile.UserID
 			}
-			if err := tx.Where("tenant_id = ? AND "+model.subject+" = ?", job.TenantID, subject).Delete(model.model).Error; err != nil {
+			if err := tx.Where(clause.Eq{Column: "tenant_id", Value: job.TenantID}).Where(clause.Eq{Column: model.subject, Value: subject}).Delete(model.model).Error; err != nil {
 				return fmt.Errorf("account.erasure.user_purge: %w", err)
 			}
 		}
-		return tx.Model(&databaseAccountErasure{}).Where("operation_id = ? AND lease_token = ?", job.OperationID, job.LeaseToken).
+		return tx.Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}).Where(clause.Eq{Column: "lease_token", Value: job.LeaseToken}).
 			Updates(map[string]any{"account_state": erasureAccountRemoved, "phase": erasureRevokePhase, "account_id": nil, "user_id": nil, "updated_unix": now}).Error
 	})
 }

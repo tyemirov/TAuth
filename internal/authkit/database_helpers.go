@@ -26,7 +26,7 @@ const (
 	schemaMigrationLookupByName  = "store_name = ?"
 	schemaErrorFormat            = "%s.schema.%s: %w"
 	refreshStoreSchemaVersion    = 2
-	userStoreSchemaVersion       = 11
+	userStoreSchemaVersion       = 13
 	nonceStoreSchemaVersion      = 2
 	oauthStoreSchemaVersion      = 3
 )

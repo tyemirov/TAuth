@@ -61,7 +61,7 @@ Operational playbook for working in this repository. Use it to coordinate planni
 3. For backlog selection, review the backlog in `.mprlab/ISSUES.md`. Work sequentially through BugFixes, Improvements, Maintenance, then Features. Planning is reserved for future work. Do not implement Planning items.
 4. For the active issue, read `.mprlab/PLANNING.md`. Make the execution plan that this contract specifies.
 5. Implement the requested change, keeping to stack-specific standards. Limit edits to necessary files plus issue-document updates when required.
-6. Run `make ci` to verify all tests, linting, and formatting pass.
+6. Follow the final CI selection, timing, and reuse rules in `.mprlab/POLICY.md` for tests, linting, and formatting.
 7. Report what changed and any blockers.
 
 ### Completion Gate (Non-negotiable)
@@ -69,7 +69,7 @@ Operational playbook for working in this repository. Use it to coordinate planni
 1. Requested file/documentation changes are implemented.
 2. Any required issue status/notes updates are made in `.mprlab/ISSUES.md`.
 3. Blockers are reported clearly when present.
-4. `make ci` passes.
+4. The applicable validation requirements in `.mprlab/POLICY.md` are satisfied.
 
 ### Testing & Tooling
 
@@ -110,12 +110,9 @@ If any checklist item is incomplete, do not claim completion. Complete the missi
 
 ### Testing Philosophy
 
-- Testing follows an **inverted test pyramid**: heavy bias to high-value black-box integration and end-to-end tests that exercise external public APIs.
-- We **strive for (approximately) 100% test coverage**, with CI enforcing an agreed threshold. If coverage drops, add scenarios at the public entry points; do not chase coverage with isolated unit tests.
-- For the Go backend, tests run the real HTTP server and call real endpoints, capturing responses and asserting observable results — not internal functions.
-- For the frontend, tests run the app and backing web server, drive flows through the browser or JSDOM, and assert against the rendered page, DOM state, events, and other user-visible behavior.
-- Use focused unit tests for complex algorithms, calculations, and isolated logic when useful.
-- Require integration coverage of public behavior for product acceptance.
+- Apply the [test pyramid](.mprlab/POLICY.md#test-pyramid).
+- Cover business behavior and measure coverage with fast, deterministic unit tests in the routine development and CI lane.
+- Select separate, one-off integration or end-to-end checks when the task needs evidence from real boundaries.
 
 ## Tech Stack Guides
 
@@ -160,10 +157,13 @@ Root `AGENTS.md` is the agent entrypoint. Shared rules live under `.mprlab/`.
 
 Read `.mprlab/POLICY.md` for every task.
 Read the following files only when their condition applies.
-Read each selected guide in full before its first applicable action.
+Open each selected guide and read its full contents before acting. If the output is truncated, read the remaining chunks.
+Follow required references at every depth, including Markdown links and named files in prose or tables. Apply the conditions in each document. A scoped reference selects the named section or record.
+Resolve relative links from the document that contains them and explicit repository paths from the repository root. Reuse content already read in this context, including when a link leads back to it.
+Before the dependent action, apply the requirements you found. If a required reference is unavailable, identify it and the affected action, and continue independent work.
 
 - Before edits: `.mprlab/PLANNING.md`.
-- For technical prose: `.mprlab/AGENTS.DOCS.md` and `.mprlab/TERMINOLOGY.md`.
+- Before editing repository technical prose: `.mprlab/AGENTS.DOCS.md` and `.mprlab/TERMINOLOGY.md`.
 - For explicitly required ASD-STE100 compliance: `.mprlab/AGENTS.STE.md`.
 - For application onboarding or user-interface behavior: `.mprlab/AGENTS.PRODUCT.md`.
 - For deployment manifests, release, publication, deployment, or native preparation: `.mprlab/AGENTS.DEPLOYMENT.md`.

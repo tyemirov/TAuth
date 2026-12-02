@@ -82,16 +82,16 @@ Existing OAuth access tokens remain valid until expiry.
 - `app_session`: short-lived JWT access token (`HttpOnly`, `Secure`, `SameSite` strict by default).
 - `app_refresh`: long-lived opaque refresh token (`HttpOnly`, `Secure`, `Path=/auth`).
 
-The access cookie authenticates `/me` and any downstream protected routes. The refresh cookie is rotated on each `/auth/refresh` and revoked on `/auth/logout`.
+The access cookie authenticates `/me` and downstream protected routes. When `/auth/session` or `/auth/refresh` renews the session, both routes use the same atomic rotation. Logout revokes the addressed refresh credential. See [authentication limits](docs/authentication-limits.md).
 
 ### 3.3 Google Sign-In exchange (web popup)
 
-1. Browser obtains a Google ID token from Google Identity Services.
-2. Browser requests a nonce from `/auth/nonce`, passes it to Google Identity Services via `google.accounts.id.initialize({ nonce })`, and includes the same value as `nonce_token` when posting `{ "google_id_token": "...", "nonce_token": "..." }` to `/auth/google`.
+1. The browser requests a nonce from `/auth/nonce` and passes it to Google Identity Services through `google.accounts.id.initialize({ nonce })`.
+2. Google Identity Services returns an ID token. The browser posts it to `/auth/google` with the same nonce in `{ "google_id_token": "...", "nonce_token": "..." }`.
 3. `MountAuthRoutes` enforces HTTPS unless `AllowInsecureHTTP` is explicitly enabled for local development.
 4. `idtoken.NewValidator` validates issuer and audience against `ServerConfig.GoogleWebClientID`.
 5. If the tenant config includes `allowed_users`, `/auth/google` rejects any email not on the list with `403` and `error: "user_not_allowed"`.
-6. `UserStore.UpsertGoogleUser` persists or updates email, display name, and avatar URL, then returns the application user ID plus roles.
+6. TAuth resolves the verified Google subject to its tenant account. `UserStore.UpsertAccountUser` updates the application profile and returns its public user ID and roles.
 7. `MintAppJWT` signs a short-lived access JWT (`HS256`, issuer `ServerConfig.AppJWTIssuer`) embedding `tenant_id`, `user_avatar_url`, and the other profile claims so downstream services can verify both the user and the tenant context.
 8. `RefreshTokenStore.Issue` creates a new opaque refresh token (hashed before storage) with `RefreshTTL`.
 9. Helper functions set `app_session` (path `/`) and `app_refresh` (path `/auth`) cookies with `HttpOnly`, `Secure`, and configured SameSite attributes.
@@ -136,8 +136,8 @@ Apple Developer groups the native App ID with the browser Services ID. This prov
 Apple login is tenant-enabled with `apple_oauth.enabled: true`. It uses a provider redirect because Apple returns authorization codes to the service, not browser-visible ID tokens to the product UI.
 
 1. The browser navigates to `GET /auth/apple/start`. TAuth resolves the tenant from `Origin`, a permitted tenant override, or the optional `tenant_id` query parameter used by `tauth.js` for shared-origin setups.
-2. TAuth issues a one-time nonce, signs a short-lived state JWT with the tenant signing key, and redirects to Apple’s authorization endpoint with `response_type=code`, `response_mode=form_post`, `scope=openid email name`, `state`, and `nonce`.
-3. Apple posts or redirects back to `/auth/apple/callback` with `code` and `state`. The server-level origin and tenant middlewares bypass this exact provider callback path; the route validates signed state before doing any tenant-scoped work.
+2. TAuth issues a one-time nonce and signs a short-lived state JWT that binds the transaction to a secure browser cookie. It redirects to Apple’s authorization endpoint with `response_type=code`, `response_mode=form_post`, `scope=openid email name`, `state`, and `nonce`.
+3. Apple posts or redirects back to `/auth/apple/callback` with `code` and `state`. The callback identifies the tenant from the signed state, validates the matching browser cookie, and clears it before the provider exchange.
 4. TAuth signs an ES256 Apple client-secret JWT using the configured Team ID, Key ID, Services ID, and PKCS8 ECDSA private key, then exchanges the authorization code at Apple’s token endpoint.
 5. The returned Apple ID token is validated against Apple JWKS, issuer `https://appleid.apple.com`, tenant `client_id` audience, expiration, verified email, and the nonce stored at `/auth/apple/start`.
 6. `allowed_users` applies to the Apple email the same way it applies to Google and password login.
@@ -155,7 +155,7 @@ Accounts without stored grants get local removal and a manual provider revocatio
 ### 3.6 Email/password accounts
 
 Password authentication is tenant-enabled with `password_auth.enabled: true`.
-The [password policy and attempt limits](README.md#authentication-request-limits) define password creation and authentication.
+Password creation and login follow the [password policy and attempt limits](docs/authentication-limits.md).
 The memory store and database store reserve each attempt before bcrypt work.
 Each reservation has one unique ticket. Successful authentication clears only the reservation with that ticket.
 Each account has one immutable public user ID and one internal opaque account ID.
@@ -177,7 +177,7 @@ Runtime snapshots own password recovery workers and their notification clients.
 Snapshot retirement stops admission, cancels and joins recovery work, then closes its notification client.
 The publisher claims cleanup under its mutex and executes cleanup after it releases the mutex.
 New snapshot traffic proceeds while retired cleanup runs. Drain waits until cleanup completes.
-The [authentication request limits](README.md#authentication-request-limits) specify recovery queue and execution bounds.
+Recovery queue and execution bounds are in [authentication limits](docs/authentication-limits.md).
 
 ### 3.7 Browser helper handshake
 
@@ -249,6 +249,8 @@ For Apple, custom UIs do not fetch or manage a nonce themselves. Use `getAppleLo
 7. The token route returns an ES256 resource-bound access token and an opaque rotating refresh token. The access-token audience is the exact requested resource.
 8. Refresh reuse revokes every member of the refresh-token family and the consent grant. Explicit revocation has the same family and consent result. Issued access tokens expire after the configured short lifetime.
 
+Authorization completion removes the pending request and stores the authorization code and any new consent in one atomic operation. A storage failure leaves the unexpired request available for retry.
+
 OAuth access and refresh tokens do not enter the TAuth session cookies, browser
 storage, page content, or issuer redirects. The required authorization code is
 returned only to the exact validated client callback. Provider tokens remain
@@ -301,53 +303,14 @@ outside this authorization-server contract.
 
 ### 4.5 Interfaces and extension points
 
-```go
-type UserStore interface {
-    UpsertGoogleUser(ctx context.Context, tenantID string, googleSub string, userEmail string, userDisplayName string, userAvatarURL string) (applicationUserID string, userRoles []string, err error)
-    UpsertProviderUser(ctx context.Context, tenantID string, provider string, providerID string, userEmail string, userDisplayName string, userAvatarURL string) (applicationUserID string, userRoles []string, err error)
-    UpsertPasswordUser(ctx context.Context, tenantID string, userEmail string, userDisplayName string, userAvatarURL string) (applicationUserID string, userRoles []string, err error)
-    UpsertAccountUser(ctx context.Context, tenantID string, accountID string, userEmail string, userDisplayName string, userAvatarURL string) (applicationUserID string, userRoles []string, err error)
-    GetUserProfile(ctx context.Context, tenantID string, applicationUserID string) (userEmail string, userDisplayName string, userAvatarURL string, userRoles []string, err error)
-}
+- `UserStore` updates profiles by tenant and internal account ID and reads them by tenant and public user ID.
+- `RefreshTokenStore` issues refresh tokens. Rotation consumes the parent and creates at most one successor. Reuse revokes the family.
+- `PasswordCredentialStore` stores bcrypt hashes separately from refresh tokens and returns profiles for the shared session finalizer.
+- `AccountManagementStore` owns the public user ID, internal account ID, provider bindings, challenges, and account lifecycle. Account disablement uses separate begin and complete operations so it can resume after a revocation failure.
 
-type RefreshTokenStore interface {
-    Issue(ctx context.Context, tenantID string, applicationUserID string, expiresUnix int64, previousTokenID string) (tokenID string, tokenOpaque string, err error)
-    Validate(ctx context.Context, tenantID string, tokenOpaque string) (applicationUserID string, tokenID string, expiresUnix int64, err error)
-    Revoke(ctx context.Context, tenantID string, tokenID string) error
-    RevokeUser(ctx context.Context, tenantID string, applicationUserID string) error
-}
+HTTP handlers and middleware pass the HTTP request context to account storage so it honors request cancellation. The exact interfaces are in [the authkit store contracts](internal/authkit/stores.go).
 
-type PasswordCredentialStore interface {
-    UpsertPasswordCredential(ctx context.Context, tenantID string, credential PasswordCredentialSeed) error
-    ReconcilePasswordCredentials(ctx context.Context, tenantID string, configuredEmails []string) error
-    AuthenticatePassword(ctx context.Context, tenantID string, userEmail string, password string) (PasswordCredentialProfile, error)
-}
-
-type AccountManagementStore interface {
-    CreatePasswordSignup(ctx context.Context, tenantID string, request AccountPasswordRequest, expiresUnix int64) (AccountChallenge, error)
-    VerifyEmailChallenge(ctx context.Context, tenantID string, token string) (AccountProfile, error)
-    StartPasswordReset(ctx context.Context, tenantID string, userEmail string, expiresUnix int64) (AccountChallenge, error)
-    CompletePasswordReset(ctx context.Context, tenantID string, token string, password string) (AccountProfile, error)
-    ChangePassword(ctx context.Context, tenantID string, accountID string, currentPassword string, newPassword string) (AccountProfile, error)
-    EnsurePasswordAccount(ctx context.Context, tenantID string, userEmail string) (AccountProfile, error)
-    CreatePasswordLink(ctx context.Context, tenantID string, accountID string, request AccountPasswordRequest, expiresUnix int64) (AccountChallenge, error)
-    VerifyPasswordLink(ctx context.Context, tenantID string, accountID string, token string) (AccountProfile, error)
-    AuthenticateProviderAccount(ctx context.Context, tenantID string, identity AccountProviderIdentity) (AccountProfile, bool, error)
-    UpsertProviderAccount(ctx context.Context, tenantID string, identity AccountProviderIdentity) (AccountProfile, error)
-    LinkProviderIdentity(ctx context.Context, tenantID string, accountID string, identity AccountProviderIdentity) (AccountProfile, error)
-    UnlinkIdentity(ctx context.Context, tenantID string, accountID string, provider string, providerID string) (AccountProfile, error)
-    DisableAccount(ctx context.Context, tenantID string, accountID string) (AccountProfile, error)
-    ReactivateAccount(ctx context.Context, tenantID string, accountID string) (AccountProfile, error)
-    ResolveAccountProfile(ctx context.Context, tenantID string, accountID string) (AccountProfile, error)
-}
-```
-
-- Swap `UserStore` for a production datastore (e.g., Postgres) while keeping the auth kit isolated from application models.
-- `PasswordCredentialStore` stores bcrypt hashes separately from refresh tokens while returning profiles that flow into the same session finalizer.
-- `AccountManagementStore` owns the public user ID, internal opaque account ID, provider bindings, challenges, account state, and account operations.
-  Each provider binding stores its provider name and verified subject separately.
-- Implement a custom `RefreshTokenStore` (e.g., Redis, DynamoDB) by reusing the hashing helpers to maintain compatibility.
-- Downstream services can read `auth_claims` and rely on `JwtCustomClaims` to authorize domain-specific operations.
+Downstream services can read `auth_claims` and rely on `JwtCustomClaims` to authorize application operations.
 
 ### 4.6 `pkg/sessionvalidator`
 
@@ -518,91 +481,17 @@ Tenant resolution & runtime:
 
 ## 6. Persistence Model
 
-The persistent store manages refresh tokens, user profiles, optional password credentials, account records, identity links, and account challenges (automigrated via GORM). Refresh tokens live in the `refresh_tokens` table:
+GORM manages the persisted models and applies the current schema at startup.
+`refresh_tokens` stores a SHA-256 digest of the opaque refresh token and the previous token ID. Each rotation links the successor to its consumed parent. See [the refresh store model](internal/authkit/database_refresh_store.go).
 
-```sql
-CREATE TABLE IF NOT EXISTS refresh_tokens (
-    token_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    token_hash TEXT NOT NULL UNIQUE,
-    expires_unix BIGINT NOT NULL,
-    revoked_at_unix BIGINT NOT NULL DEFAULT 0,
-    previous_token_id TEXT NOT NULL DEFAULT '',
-    issued_at_unix BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash ON refresh_tokens (token_hash);
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens (user_id);
-```
-
-Opaque refresh tokens are hashed (`SHA-256`, Base64 URL) before storage. Each refresh rotation inserts the new token, links it to the previous ID, and marks older tokens revoked.
-
-Email/password credentials live in `password_credentials`, keyed by tenant and normalized email, with only bcrypt hashes stored:
-
-```sql
-CREATE TABLE IF NOT EXISTS password_credentials (
-    tenant_id TEXT NOT NULL,
-    user_email TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    account_id TEXT,
-    user_display_name TEXT NOT NULL,
-    user_avatar_url TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    email_verified BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at_unix BIGINT NOT NULL,
-    last_updated_unix BIGINT NOT NULL,
-    PRIMARY KEY (tenant_id, user_email)
-);
-```
+`password_credentials` keys bcrypt hashes and their account associations by tenant and normalized email. `accounts` owns the account state and explicit display-name override. `account_identities` binds each verified provider subject to its tenant account. See [the user store models](internal/authkit/database_user_store.go).
 
 Account state and identity links use persistent tables in either account-management state.
 `accounts.account_id` is an internal opaque 128-bit base64url value.
 `accounts.user_id` is the immutable public subject, unique within its tenant.
-New accounts receive opaque public subjects. The deployment migration preserves existing public subjects.
+New accounts receive opaque public subjects. The completed one-time conversion preserved existing public subjects. See [stable application user IDs](docs/application-subjects.md).
 
-```sql
-CREATE TABLE IF NOT EXISTS accounts (
-    tenant_id TEXT NOT NULL,
-    account_id TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    user_email TEXT NOT NULL,
-    user_display_name TEXT NOT NULL,
-    user_avatar_url TEXT NOT NULL,
-    account_state TEXT NOT NULL,
-    user_roles TEXT NOT NULL,
-    created_at_unix BIGINT NOT NULL,
-    last_updated_unix BIGINT NOT NULL,
-    PRIMARY KEY (tenant_id, account_id),
-    UNIQUE (tenant_id, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS account_identities (
-    tenant_id TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    provider_id TEXT NOT NULL,
-    account_id TEXT NOT NULL,
-    created_at_unix BIGINT NOT NULL,
-    last_updated_unix BIGINT NOT NULL,
-    PRIMARY KEY (tenant_id, provider, provider_id)
-);
-
-CREATE TABLE IF NOT EXISTS account_challenges (
-    tenant_id TEXT NOT NULL,
-    token_hash TEXT NOT NULL,
-    account_id TEXT NOT NULL,
-    challenge_kind TEXT NOT NULL,
-    user_email TEXT NOT NULL,
-    user_display_name TEXT NOT NULL,
-    user_avatar_url TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    expires_unix BIGINT NOT NULL,
-    consumed_at_unix BIGINT NOT NULL DEFAULT 0,
-    created_at_unix BIGINT NOT NULL,
-    PRIMARY KEY (tenant_id, token_hash)
-);
-```
-
-Challenge rows store only `hashOpaque(token)`, are scoped by tenant and kind, expire by `expires_unix`, and are consumed once by setting `consumed_at_unix`.
+`account_challenges` stores token digests. Consumption checks tenant, challenge kind, expiry, and unused state in the conditional update that sets `consumed_at_unix`.
 
 OAuth persistence uses four additional tables:
 
@@ -651,12 +540,11 @@ Signup request budgets apply before password hashing. Account, source, and globa
 
 ## 7. Security Considerations
 
-`server.trusted_proxy_cidrs` defines one immutable forwarding trust policy for authentication and OAuth routes.
-Direct TLS is secure. Plain connections require a configured peer CIDR and one exact `X-Forwarded-Proto: https` value.
-Classification uses the connection peer in `RemoteAddr`. `Host`, `Forwarded`, and forwarded client addresses do not establish HTTPS.
+Authentication and OAuth routes accept direct TLS. Forwarded HTTPS requires one exact `X-Forwarded-Proto: https` value from a trusted connection peer.
+The transport policy matches the peer in `RemoteAddr` against a configured CIDR or the addresses resolved from a configured proxy hostname for that request.
+Gateway configures the managed service to trust the `caddy` Docker DNS name. See [HTTPS and proxy trust](docs/deployment.md#https-and-proxy-trust).
 The transport guard runs before credential parsing, state mutation, recovery admission, and cookie emission.
 Health and public discovery remain available. Explicit local HTTP uses the configured tenant or loopback OAuth exception.
-Generated service configuration reads `TAUTH_TRUSTED_PROXY_CIDRS`. Its empty default trusts no proxy.
 
 - Always run behind HTTPS in production; set a tenant’s `allow_insecure_http` to `true` only for local development.
 - Access cookies are short-lived; refresh cookies survive longer but are `HttpOnly` and scoped to `/auth`.
@@ -689,7 +577,7 @@ Generated service configuration reads `TAUTH_TRUSTED_PROXY_CIDRS`. Its empty def
 ## 9. CLI and Server Lifecycle
 
 - Cobra command `tauth` reads service YAML and active database revisions.
-- `console-bootstrap` installs encrypted console configuration. A separate deployment GORM routine migrates tenant data to an explicit owner ID. The service contains no import command or personal account rule.
+- `console-bootstrap` installs encrypted console configuration. Normal startup applies current schema migrations to the retained database. See [the deployment lifecycle](docs/deployment.md#production-lifecycle).
 - `tauth preflight --config=...` validates configuration and emits a versioned, redacted effective-config report (with dependency readiness) for external validators before launch, built on the shared `github.com/tyemirov/utils/preflight` builder.
 - `tauth doctor <config-paths...>` validates one or more TAuth configurations and reports issues:
   - `--cross-validate`: Check for conflicts across multiple configs (shared origins, signing keys, cookie names).
