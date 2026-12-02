@@ -18,6 +18,7 @@ import (
 	"github.com/tyemirov/tauth/internal/oauthserver"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestPublicRetentionAuditCLI(t *testing.T) {
@@ -37,7 +38,7 @@ func TestPublicRetentionAuditCLI(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v\n%s", err, output)
 	}
-	for _, scenario := range []string{"unchanged", "append", "fresh-acquisition", "missing-account", "changed-key", "missing-configuration", "missing-active-session", "expired-session", "rotation", "broken-rotation", "oauth-rotation", "oauth-broken-rotation", "oauth-revocation", "changed-profile", "unknown-table", "tampered-baseline", "wrong-binding", "uncommitted-write"} {
+	for _, scenario := range []string{"unchanged", "append", "fresh-acquisition", "missing-account", "missing-invitation", "changed-key", "missing-configuration", "missing-active-session", "expired-session", "rotation", "broken-rotation", "oauth-rotation", "oauth-broken-rotation", "oauth-revocation", "changed-profile", "unknown-table", "tampered-baseline", "wrong-binding", "uncommitted-write"} {
 		t.Run(scenario, func(t *testing.T) {
 			directory := t.TempDir()
 			input := map[string]any{"schema": "tauth.test-fixture.v1", "test_only": true, "app_id": "retention-app", "server": map[string]any{"listen_addr": ":8081"}, "tenant": map[string]any{"id": "retention-tenant", "display_name": "Retention tenant", "origin": "http://localhost:32123", "google_web_client_id": "fixture-web.apps.googleusercontent.com", "google_native_client_id": "fixture-native.apps.googleusercontent.com", "jwt_signing_key": "synthetic-retention-signing-key", "session_cookie_name": "retention_session", "refresh_cookie_name": "retention_refresh", "session_ttl": "8h", "refresh_ttl": "720h", "nonce_ttl": "10m"}}
@@ -91,6 +92,22 @@ func TestPublicRetentionAuditCLI(t *testing.T) {
 			if scenario == "expired-session" {
 				execute(t, database, "UPDATE refresh_tokens SET expires_unix=? WHERE token_id=?", time.Now().Add(-time.Hour).Unix(), tokenID)
 			}
+			var expiredInvitation authkit.IssuedPasswordInvitation
+			if scenario == "missing-invitation" {
+				store, err := authkit.NewDatabaseUserStore(t.Context(), databaseURL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now().UTC()
+				expiredInvitation, err = store.IssuePasswordInvitation(t.Context(), "retention-tenant", "fixture-owner", "audit-invitation", "invitee@example.com", now.Add(time.Hour))
+				if err != nil {
+					t.Fatal(err)
+				}
+				row := database.Table("password_invitations").Where(clause.Eq{Column: "id", Value: expiredInvitation.Invitation.ID})
+				if err := row.Updates(map[string]any{"created_at": now.Add(-2 * time.Hour), "expires_at": now.Add(-time.Hour)}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 			configPath := filepath.Join(prepared, "service.yaml")
 			config, _ := os.ReadFile(configPath)
 			artifact, _ := os.ReadFile(binary)
@@ -140,12 +157,24 @@ func TestPublicRetentionAuditCLI(t *testing.T) {
 					t.Fatal("audit exposed private record values")
 				}
 			}
+			if scenario == "missing-invitation" {
+				for _, secret := range []string{expiredInvitation.Invitation.Email, expiredInvitation.Invitation.ID, expiredInvitation.Token} {
+					if bytes.Contains(encoded, []byte(secret)) {
+						t.Fatal("audit exposed private invitation values")
+					}
+				}
+			}
 			expected := "retained"
 			switch scenario {
 			case "fresh-acquisition":
 				binding["acquisition_id"] = "next-acquisition"
 			case "missing-account":
 				execute(t, database, "DELETE FROM accounts WHERE user_id=?", receipt.Accounts["active"].UserID)
+				expected = "retention.data_missing"
+			case "missing-invitation":
+				if err := database.Table("password_invitations").Where(clause.Eq{Column: "id", Value: expiredInvitation.Invitation.ID}).Delete(&struct{ ID string }{}).Error; err != nil {
+					t.Fatal(err)
+				}
 				expected = "retention.data_missing"
 			case "changed-key":
 				execute(t, database, "UPDATE tenant_secrets SET encryption_key_id='changed'")

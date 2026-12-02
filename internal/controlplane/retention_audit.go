@@ -136,6 +136,8 @@ var retentionTables = map[string]retentionTablePolicy{
 	"tenant_reauthentications": {}, "tenant_key_exports": {}, "tenant_setup_checks": {},
 	"accounts": {}, "account_identities": {}, "user_profiles": {}, "password_credentials": {},
 	"account_challenges": {expiry: "expires_unix"}, "account_erasures": {},
+	// Invitation links expire. The invitation rows remain part of the tenant history.
+	"password_invitations":      {},
 	"account_erasure_providers": {}, "apple_grants": {}, "apple_event_receipts": {}, "apple_erasure_subjects": {},
 	"github_credentials": {}, "github_login_transactions": {expiry: "expires_at_unix"},
 	"refresh_tokens":     {expiry: "expires_unix", session: true},
