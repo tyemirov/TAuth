@@ -13,6 +13,40 @@ info:
 servers:
   - url: https://auth.example.com
 paths:
+  /auth/password/invitation-previews:
+    post:
+      operationId: previewPasswordInvitation
+      description: Verify a tenant invitation and return only its recipient email without consuming it, creating an account, or issuing cookies. All responses use Cache-Control no-store.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: {type: string, minLength: 1, writeOnly: true}
+      responses:
+        "200":
+          description: The verified invitation recipient. The invitation remains available for acceptance.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [email]
+                properties:
+                  email: {type: string, format: email}
+        "400": {description: Malformed input.}
+        "401": {description: Invalid, expired, consumed, invalidated, or currently ineligible invitation. Returns only error invalid_challenge.}
+        "404": {description: The tenant does not offer password invitations.}
+        "415": {description: The request media type is not application/json.}
+        "429":
+          description: The preview request budget is exhausted.
+          headers:
+            Retry-After: {schema: {type: integer, const: 60}}
   /auth/password/invitation-acceptances:
     post:
       operationId: acceptPasswordInvitation

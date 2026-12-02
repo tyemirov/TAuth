@@ -29,6 +29,11 @@ Source identity comes from the connection peer. Deployments behind a proxy share
 the proxy source budget. PostgreSQL and SQLite deployments share budgets through
 the database. Memory deployments share them within one process.
 
+Invitation preview permits 60 attempts per tenant, 30 per connection source,
+and 1,000 across the service per minute. Valid and invalid tokens use this budget.
+Preview and acceptance use separate request budgets. Preview rejection returns
+HTTP 429 with `Retry-After: 60`.
+
 Password reset permits one request per tenant and email address per minute,
 10 per connection source, and 1,000 across the service per minute. Each admitted
 recovery job replaces the previous reset challenge for that account. Reset initiation

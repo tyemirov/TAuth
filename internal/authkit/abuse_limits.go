@@ -92,11 +92,11 @@ func (store *DatabaseUserStore) reserveAuthenticationBudget(ctx context.Context,
 	var rejected bool
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// This first write serializes budget admission across processes on both supported databases.
-		if err := tx.Model(&abuseBudgetLock{}).Where("id = ?", 1).Update("id", 1).Error; err != nil {
+		if err := tx.Model(&abuseBudgetLock{}).Where(clause.Eq{Column: "id", Value: 1}).Update("id", 1).Error; err != nil {
 			return err
 		}
 		now := store.now().Unix()
-		if err := tx.Where("expires_unix <= ?", now).Delete(&abuseBudgetRecord{}).Error; err != nil {
+		if err := tx.Where(clause.Lte{Column: "expires_unix", Value: now}).Delete(&abuseBudgetRecord{}).Error; err != nil {
 			return err
 		}
 		budgets := authenticationBudgets(ctx, operation, tenantID, email, accountLimit, sourceLimit)
@@ -104,7 +104,7 @@ func (store *DatabaseUserStore) reserveAuthenticationBudget(ctx context.Context,
 		missing := int64(0)
 		for _, budget := range budgets {
 			var record abuseBudgetRecord
-			err := tx.Where("key = ?", budget.key).Take(&record).Error
+			err := tx.Where(clause.Eq{Column: "key", Value: budget.key}).Take(&record).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				missing++
 				record = abuseBudgetRecord{Key: budget.key, ExpiresUnix: now + int64(time.Minute/time.Second)}
