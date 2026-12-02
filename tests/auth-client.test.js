@@ -765,6 +765,78 @@ test("auth client exchanges password credentials and updates profile", async () 
   });
 });
 
+test("auth client accepts a password invitation and starts the tenant session", async () => {
+  const profile = {
+    user_id: "invited-user",
+    user_email: "invited@example.com",
+    display: "Invited User",
+    roles: ["user"],
+  };
+  const requests = [];
+  const context = await loadAuthClient(async (url, options) => {
+    requests.push({ url, options });
+    return createResponse(200, profile);
+  }, [], { tenantId: "invited-tenant" });
+  const authenticated = [];
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    onAuthenticated(received) {
+      authenticated.push(received);
+    },
+  });
+
+  assert.equal(
+    context.getAuthEndpoints().passwordInvitationAcceptanceUrl,
+    "https://auth.example.com/auth/password/invitation-acceptances",
+  );
+  const received = await context.acceptPasswordInvitation({
+    token: "invitation-secret",
+    password: "new correct horse battery staple",
+  });
+
+  assert.deepEqual(received, profile);
+  assert.deepEqual(context.getCurrentUser(), profile);
+  assert.equal(context.getAuthState(), "authenticated");
+  assert.deepEqual(authenticated, [profile]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "https://auth.example.com/auth/password/invitation-acceptances");
+  assert.equal(requests[0].options.method, "POST");
+  assert.equal(requests[0].options.credentials, "include");
+  assert.equal(requests[0].options.headers["Content-Type"], "application/json");
+  assert.equal(requests[0].options.headers["X-Requested-With"], "XMLHttpRequest");
+  assert.equal(requests[0].options.headers["X-TAuth-Tenant"], "invited-tenant");
+  assert.deepEqual(JSON.parse(requests[0].options.body), {
+    token: "invitation-secret",
+    password: "new correct horse battery staple",
+  });
+});
+
+test("auth client rejects an invalid invitation without changing the current session", async () => {
+  const existing = { user_id: "existing-user", user_email: "existing@example.com" };
+  const fetch = createFetchWithQueue([
+    { status: 200, body: existing },
+    { status: 401, body: { error: "invalid_challenge" } },
+  ]);
+  const context = await loadAuthClient(fetch, []);
+  const authenticated = [];
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    bootstrapMode: "eager",
+    onAuthenticated(profile) {
+      authenticated.push(profile);
+    },
+  });
+
+  await assert.rejects(
+    context.acceptPasswordInvitation({ token: "expired-secret", password: "new correct horse battery staple" }),
+    /invalid_challenge/,
+  );
+  assert.deepEqual(context.getCurrentUser(), existing);
+  assert.equal(context.getAuthState(), "authenticated");
+  assert.deepEqual(authenticated, [existing]);
+  assert.equal(fetch.calls.length, 2);
+});
+
 test("auth client account management helpers post expected requests", async () => {
   const verifiedProfile = {
     user_id: "account:verified",

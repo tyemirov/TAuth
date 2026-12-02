@@ -9,6 +9,131 @@ const crypto = require("node:crypto");
 
 const googleScript = `window.google={accounts:{id:{initialize(config){this.config=config;},renderButton(host,options){const button=document.createElement('button');button.id='fixture-google-login';button.textContent='G';button.setAttribute('aria-label','Continue with Google');button.style.cssText='width:100%;padding:0;min-width:0;height:30px';button.onclick=()=>{options.click_listener?.();this.config.callback({state:options.state,credential:'eyJhbGciOiJSUzI1NiJ9.'+btoa(JSON.stringify({aud:this.config.client_id,iss:'https://accounts.google.com',sub:window.fixtureSubject||'owner',email:window.fixtureSubject?'other@example.com':'vtyemirov@gmail.com',email_verified:true,iat:Math.floor(Date.now()/1000),name:'Browser owner',nonce:this.config.nonce})).replaceAll('=','').replaceAll('+','-').replaceAll('/','_')+'.fixture-signature'});};host.replaceChildren(button);},prompt(){},cancel(){},disableAutoSelect(){}}}};`;
 
+test("owner invitation view sends, retries, and clears tenant-scoped state", { timeout: 30000 }, async (t) => {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: [
+      "--no-sandbox",
+      "--no-proxy-server",
+      "--ignore-certificate-errors",
+      "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
+    ],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setRequestInterception(true);
+  const invitationFixture = new Map();
+  const invitationRequests = [];
+  let failNextInvitation = false;
+  const corsHeaders = {
+    "access-control-allow-origin": new URL(process.env.TAUTH_CONSOLE_URL).origin,
+    "access-control-allow-credentials": "true",
+  };
+  page.on("request", (request) => {
+    if (/\/api\/management\/tenants\/[^/]+\/invitations$/.test(request.url())) {
+      const id = decodeURIComponent(new URL(request.url()).pathname.split("/").at(-2));
+      const items = invitationFixture.get(id) || [];
+      if (request.method() === "GET") {
+        void request.respond({
+          status: 200,
+          contentType: "application/json",
+          headers: corsHeaders,
+          body: JSON.stringify({ enabled: true, items }),
+        });
+        return;
+      }
+      if (request.method() === "POST") {
+        const email = JSON.parse(request.postData()).email;
+        invitationRequests.push({ id, email, key: request.headers()["idempotency-key"] });
+        if (failNextInvitation) {
+          failNextInvitation = false;
+          void request.abort("failed");
+          return;
+        }
+        if (items.some((item) => item.email === email)) {
+          void request.respond({
+            status: 409,
+            contentType: "application/json",
+            headers: corsHeaders,
+            body: JSON.stringify({ code: "management.invitation_conflict", message: "Invitation conflict" }),
+          });
+          return;
+        }
+        const item = {
+          id: `browser-invitation-${invitationRequests.length}`,
+          email,
+          created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 86400000).toISOString(),
+          delivery_status: "queued",
+        };
+        invitationFixture.set(id, [item, ...items]);
+        void request.respond({
+          status: 201,
+          contentType: "application/json",
+          headers: corsHeaders,
+          body: JSON.stringify(item),
+        });
+        return;
+      }
+    }
+    if (request.url().startsWith("https://accounts.google.com/")) {
+      void request.respond({ status: 200, contentType: "text/javascript", body: googleScript });
+    } else {
+      void request.continue();
+    }
+  });
+
+  await page.goto(process.env.TAUTH_CONSOLE_URL);
+  await page.waitForSelector("#fixture-google-login", { visible: true });
+  await page.click("#fixture-google-login");
+  await page.waitForSelector("#workspace:not([hidden])");
+  await page.click('[data-tenant="imported-browser"]');
+  await page.waitForFunction(() => document.getElementById("tenant-id").textContent === "imported-browser");
+  const invitationTenant = "imported-browser";
+  await page.click('[data-section="invitations"]');
+  await page.waitForSelector("#invitations:not([hidden])");
+  await page.waitForFunction(() => !document.getElementById("send-invitation").disabled);
+  assert.equal(await page.$eval("#configuration", (node) => node.hidden), true);
+  assert.equal(invitationRequests.length, 0);
+  await page.type("#invitation-email", "reader@example.test");
+  await page.click("#send-invitation");
+  await page.waitForFunction(() => document.querySelector('#invitation-list [data-status="queued"]'));
+  assert.equal(invitationRequests[0].id, invitationTenant);
+  assert.ok(invitationRequests[0].key);
+  assert.equal(await page.$eval("#invitation-email", (node) => node.value), "");
+  invitationFixture.get(invitationTenant)[0].delivery_status = "sent";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForFunction(() => document.querySelector('#invitation-list [data-status="sent"]'));
+  await page.type("#invitation-email", "reader@example.test");
+  await page.click("#send-invitation");
+  await page.waitForFunction(() => document.getElementById("invitations-error").textContent.includes("already exists"));
+  await page.$eval("#invitation-email", (node) => {
+    node.value = "uncertain@example.test";
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  failNextInvitation = true;
+  await page.click("#send-invitation");
+  await page.waitForFunction(() => document.getElementById("invitations-error").textContent.includes("fetch"));
+  const uncertainKey = invitationRequests.at(-1).key;
+  await page.click("#send-invitation");
+  await page.waitForFunction(() => document.querySelectorAll("#invitation-list li").length === 2);
+  assert.equal(invitationRequests.at(-1).key, uncertainKey);
+  await page.type("#invitation-email", "private-draft@example.test");
+  await page.click('[data-tenant="unnamed-browser"]');
+  await page.waitForFunction(() => document.getElementById("tenant-id").textContent === "unnamed-browser");
+  await page.waitForFunction(() => !document.getElementById("send-invitation").disabled);
+  assert.equal(await page.$eval("#invitation-email", (node) => node.value), "");
+  assert.equal(await page.$$eval("#invitation-list li", (nodes) => nodes.length), 0);
+  await page.click(`[data-tenant="${invitationTenant}"]`);
+  await page.waitForFunction((id) => document.getElementById("tenant-id").textContent === id, {}, invitationTenant);
+  await page.click('[data-section="configuration"]');
+  assert.equal(await page.$eval("#configuration", (node) => node.hidden), false);
+  assert.equal(await page.$eval("#invitations", (node) => node.hidden), true);
+  assert.deepEqual(errors, []);
+});
+
 test(
   "owner workspace uses the real management service",
   { timeout: 60000 },
@@ -58,82 +183,7 @@ test(
       holdNextSave = false,
       failNextSave = false,
       heldSave = null;
-    let invitationFixture = null;
-    const invitationRequests = [];
-    let failNextInvitation = false;
     page.on("request", (request) => {
-      if (
-        invitationFixture &&
-        /\/api\/management\/tenants\/[^/]+\/invitations$/.test(request.url())
-      ) {
-        const id = decodeURIComponent(
-          new URL(request.url()).pathname.split("/").at(-2),
-        );
-        const items = invitationFixture.get(id) || [];
-        if (request.method() === "GET") {
-          void request.respond({
-            status: 200,
-            contentType: "application/json",
-            headers: {
-              "access-control-allow-origin": new URL(
-                process.env.TAUTH_CONSOLE_URL,
-              ).origin,
-              "access-control-allow-credentials": "true",
-            },
-            body: JSON.stringify({ enabled: true, items }),
-          });
-        } else if (request.method() === "POST") {
-          const email = JSON.parse(request.postData()).email;
-          invitationRequests.push({
-            id,
-            email,
-            key: request.headers()["idempotency-key"],
-          });
-          if (failNextInvitation) {
-            failNextInvitation = false;
-            void request.abort("failed");
-            return;
-          }
-          if (items.some((item) => item.email === email)) {
-            void request.respond({
-              status: 409,
-              contentType: "application/json",
-              headers: {
-                "access-control-allow-origin": new URL(
-                  process.env.TAUTH_CONSOLE_URL,
-                ).origin,
-                "access-control-allow-credentials": "true",
-              },
-              body: JSON.stringify({
-                code: "management.invitation_conflict",
-                message: "Invitation conflict",
-              }),
-            });
-            return;
-          }
-          const item = {
-            id: `browser-invitation-${invitationRequests.length}`,
-            email,
-            created_at: new Date().toISOString(),
-            expires_at: new Date(Date.now() + 86400000).toISOString(),
-            delivery_status: "queued",
-          };
-          invitationFixture.set(id, [item, ...items]);
-          void request.respond({
-            status: 201,
-            contentType: "application/json",
-            headers: {
-              "access-control-allow-origin": new URL(
-                process.env.TAUTH_CONSOLE_URL,
-              ).origin,
-              "access-control-allow-credentials": "true",
-            },
-            body: JSON.stringify(item),
-          });
-        } else void request.continue();
-        return;
-      }
-
       if (
         holdNextRead &&
         request.method() === "GET" &&
@@ -581,94 +631,6 @@ test(
     await page.waitForSelector('[data-tenant="another-app-browser"]');
     await page.click('[data-app="fixture-app"]');
     await page.waitForSelector('[data-tenant="imported-browser"]');
-    const invitationTenant = await page.$eval(
-      "#tenant-id",
-      (node) => node.textContent,
-    );
-    invitationFixture = new Map();
-    await page.click('[data-section="invitations"]');
-    await page.waitForSelector("#invitations:not([hidden])");
-    await page.waitForFunction(
-      () => !document.getElementById("send-invitation").disabled,
-    ).catch(async error => {
-      const state = await page.evaluate(() => ({ status: document.getElementById('invitations-status').textContent, error: document.getElementById('invitations-error').textContent, unavailable: document.getElementById('invitations-unavailable').hidden, tenant: document.getElementById('tenant-id').textContent }));
-      throw new Error(error.message + ' ' + JSON.stringify(state));
-    });
-    assert.equal(
-      await page.$eval("#configuration", (node) => node.hidden),
-      true,
-    );
-    assert.equal(invitationRequests.length, 0);
-    await page.type("#invitation-email", "reader@example.test");
-    await page.click("#send-invitation");
-    await page.waitForFunction(() =>
-      document.querySelector('#invitation-list [data-status="queued"]'),
-    );
-    assert.equal(invitationRequests[0].id, invitationTenant);
-    assert.ok(invitationRequests[0].key);
-    assert.equal(
-      await page.$eval("#invitation-email", (node) => node.value),
-      "",
-    );
-    invitationFixture.get(invitationTenant)[0].delivery_status = "sent";
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.waitForFunction(() =>
-      document.querySelector('#invitation-list [data-status="sent"]'),
-    );
-    await page.type("#invitation-email", "reader@example.test");
-    await page.click("#send-invitation");
-    await page.waitForFunction(() =>
-      document
-        .getElementById("invitations-error")
-        .textContent.includes("already exists"),
-    );
-    await page.$eval("#invitation-email", (node) => {
-      node.value = "uncertain@example.test";
-      node.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    failNextInvitation = true;
-    await page.click("#send-invitation");
-    await page.waitForFunction(() =>
-      document
-        .getElementById("invitations-error")
-        .textContent.includes("fetch"),
-    );
-    const uncertainKey = invitationRequests.at(-1).key;
-    await page.click("#send-invitation");
-    await page.waitForFunction(
-      () => document.querySelectorAll("#invitation-list li").length === 2,
-    );
-    assert.equal(invitationRequests.at(-1).key, uncertainKey);
-    await page.type("#invitation-email", "private-draft@example.test");
-    const nextInvitationTenant =
-      invitationTenant === "imported-browser"
-        ? "unnamed-browser"
-        : "imported-browser";
-    await page.click(`[data-tenant="${nextInvitationTenant}"]`);
-    await page.waitForFunction(
-      (id) => document.getElementById("tenant-id").textContent === id,
-      {},
-      nextInvitationTenant,
-    );
-    await page.waitForFunction(
-      () => !document.getElementById("send-invitation").disabled,
-    );
-    assert.equal(
-      await page.$eval("#invitation-email", (node) => node.value),
-      "",
-    );
-    assert.equal(
-      await page.$$eval("#invitation-list li", (nodes) => nodes.length),
-      0,
-    );
-    await page.click(`[data-tenant="${invitationTenant}"]`);
-    await page.waitForFunction(
-      (id) => document.getElementById("tenant-id").textContent === id,
-      {},
-      invitationTenant,
-    );
-    await page.click('[data-section="configuration"]');
-    invitationFixture = null;
     const dimensions = await page.evaluate(() => ({
       width: document.querySelector("main").getBoundingClientRect().width,
       row: document.querySelector("[data-app]").getBoundingClientRect().height,
