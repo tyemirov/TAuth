@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"gorm.io/gorm"
-	"unicode/utf8"
 )
 
 // ErrTransientCapacity means the retained transient state reached its storage ceiling.
@@ -256,10 +256,7 @@ func validateSignupRequest(request AccountPasswordRequest) (string, error) {
 	if err != nil {
 		return "", ErrPasswordCredentialInvalid
 	}
-	if err := validatePlainPassword(request.Password); err != nil {
-		return "", ErrPasswordCredentialInvalid
-	}
-	if !utf8.ValidString(request.Password) || utf8.RuneCountInString(request.Password) < passwordMinCodePoints {
+	if request.Password == "" {
 		return "", ErrPasswordCredentialInvalid
 	}
 	return email, nil

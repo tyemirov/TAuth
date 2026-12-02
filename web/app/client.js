@@ -1,6 +1,7 @@
 // @ts-check
 /** @typedef {{id:string,app_id:string,name:string,environment:string,version:number,state:"draft"|"active"|"suspended",active_revision:number|null}} Tenant */
-/** @typedef {{google_web_client_id:string,frontend_origins:string[],api_base_url:string,local_development:boolean,session_ttl:string,refresh_ttl:string}} ConfigurationInput */
+/** @typedef {{minimum_length:number,require_character_mix:boolean}} PasswordPolicy */
+/** @typedef {{google_web_client_id:string,frontend_origins:string[],api_base_url:string,local_development:boolean,session_ttl:string,refresh_ttl:string,password_policy:PasswordPolicy}} ConfigurationInput */
 /** @typedef {ConfigurationInput & {revision:number,providers:string[],session_cookie_name:string,refresh_cookie_name:string}} Configuration */
 export const PATHS = Object.freeze({
   owner: "/api/management/owner-account",
@@ -81,10 +82,27 @@ export function configuration(value) {
     local_development: v.local_development,
     session_ttl: text(v.session_ttl),
     refresh_ttl: text(v.refresh_ttl),
+    password_policy: passwordPolicy(v.password_policy),
     revision: integer(v.revision),
     providers: texts(v.providers),
     session_cookie_name: text(v.session_cookie_name),
     refresh_cookie_name: text(v.refresh_cookie_name),
+  };
+}
+/** @param {unknown} value @returns {PasswordPolicy} */
+function passwordPolicy(value) {
+  const policy = object(value);
+  if (
+    typeof policy.minimum_length !== "number" ||
+    !Number.isInteger(policy.minimum_length) ||
+    policy.minimum_length < 0 ||
+    policy.minimum_length > 1024 ||
+    typeof policy.require_character_mix !== "boolean"
+  )
+    throw new Error("Invalid password policy");
+  return {
+    minimum_length: policy.minimum_length,
+    require_character_mix: policy.require_character_mix,
   };
 }
 /** @param {Configuration} value @returns {ConfigurationInput} */
@@ -96,6 +114,7 @@ export function editable(value) {
     local_development: value.local_development,
     session_ttl: value.session_ttl,
     refresh_ttl: value.refresh_ttl,
+    password_policy: { ...value.password_policy },
   };
 }
 /** @param {string} id */

@@ -18,6 +18,7 @@ type ServerConfig struct {
 	AppleOAuth               AppleOAuthConfig
 	GitHubOAuth              tenants.GitHubOAuth
 	PasswordAuthEnabled      bool
+	PasswordPolicy           tenants.PasswordPolicy
 	AccountManagementEnabled bool
 	PasswordSignupEnabled    bool
 	EmailDeliveryEnabled     bool

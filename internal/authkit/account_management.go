@@ -137,7 +137,7 @@ func (store *MemoryPasswordCredentialStore) CreatePasswordSignup(ctx context.Con
 		return AccountChallenge{}, err
 	}
 
-	credential, credentialErr := buildAccountPasswordCredential(request)
+	credential, credentialErr := buildAccountPasswordCredential(ctx, store.passwordWork, request)
 	if credentialErr != nil {
 		return AccountChallenge{}, credentialErr
 	}
@@ -315,9 +315,9 @@ func (store *MemoryPasswordCredentialStore) StartPasswordReset(ctx context.Conte
 
 // CompletePasswordReset rotates the credential for a valid reset challenge.
 func (store *MemoryPasswordCredentialStore) CompletePasswordReset(ctx context.Context, tenantID string, token string, password string) (AccountProfile, error) {
-	passwordHash, hashErr := HashPassword(password)
+	passwordHash, hashErr := store.passwordWork.hash(ctx, password)
 	if hashErr != nil {
-		return AccountProfile{}, ErrPasswordCredentialInvalid
+		return AccountProfile{}, hashErr
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -343,9 +343,13 @@ func (store *MemoryPasswordCredentialStore) CompletePasswordReset(ctx context.Co
 
 // ChangePassword rotates a password credential for the authenticated account.
 func (store *MemoryPasswordCredentialStore) ChangePassword(ctx context.Context, tenantID string, accountID string, currentPassword string, newPassword string) (AccountProfile, error) {
-	newHash, hashErr := HashPassword(newPassword)
+	if err := store.passwordWork.acquire(ctx); err != nil {
+		return AccountProfile{}, err
+	}
+	defer store.passwordWork.release()
+	newHash, hashErr := hashCredentialPassword(newPassword)
 	if hashErr != nil {
-		return AccountProfile{}, ErrPasswordCredentialInvalid
+		return AccountProfile{}, hashErr
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -399,7 +403,7 @@ func (store *MemoryPasswordCredentialStore) EnsurePasswordAccount(ctx context.Co
 
 // CreatePasswordLink starts linking a password identity to an existing account.
 func (store *MemoryPasswordCredentialStore) CreatePasswordLink(ctx context.Context, tenantID string, accountID string, request AccountPasswordRequest, expiresUnix int64) (AccountChallenge, error) {
-	credential, credentialErr := buildAccountPasswordCredential(request)
+	credential, credentialErr := buildAccountPasswordCredential(ctx, store.passwordWork, request)
 	if credentialErr != nil {
 		return AccountChallenge{}, credentialErr
 	}
@@ -736,14 +740,14 @@ func (store *MemoryPasswordCredentialStore) newOpaqueAccountIDLocked(tenantID st
 	return "", fmt.Errorf("%w: collision", ErrAccountInvalidID)
 }
 
-func buildAccountPasswordCredential(request AccountPasswordRequest) (passwordCredential, error) {
+func buildAccountPasswordCredential(ctx context.Context, work passwordWork, request AccountPasswordRequest) (passwordCredential, error) {
 	normalizedEmail, emailErr := normalizePasswordEmail(request.UserEmail)
 	if emailErr != nil {
 		return passwordCredential{}, ErrPasswordCredentialInvalid
 	}
-	passwordHash, hashErr := HashPassword(request.Password)
+	passwordHash, hashErr := work.hash(ctx, request.Password)
 	if hashErr != nil {
-		return passwordCredential{}, ErrPasswordCredentialInvalid
+		return passwordCredential{}, hashErr
 	}
 	return passwordCredential{
 		userEmail:    normalizedEmail,

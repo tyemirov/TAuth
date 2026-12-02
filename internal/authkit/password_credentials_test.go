@@ -54,8 +54,8 @@ func TestMemoryPasswordCredentialStoreMasksUnknownEmailLookup(testingHandle *tes
 	if compareCalls != 1 {
 		testingHandle.Fatalf("expected one dummy compare, got %d", compareCalls)
 	}
-	if comparedHash != passwordCredentialTimingHash {
-		testingHandle.Fatalf("expected dummy timing hash, got %s", comparedHash)
+	if comparedHash != "" {
+		testingHandle.Fatal("expected a masked comparison without a stored hash")
 	}
 }
 

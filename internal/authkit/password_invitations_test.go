@@ -162,6 +162,43 @@ func TestPasswordInvitationExpiryAndReissue(t *testing.T) {
 	})
 }
 
+func TestPasswordWorkCapacityPreservesInvitation(t *testing.T) {
+	invitationStoreCases(t, func(t *testing.T, store invitationTestStore, now *time.Time) {
+		ctx := context.Background()
+		issued, err := store.IssuePasswordInvitation(ctx, "tenant", "owner", "request", "recipient@example.com", now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var work passwordWork
+		switch store := store.(type) {
+		case *MemoryPasswordCredentialStore:
+			work = store.passwordWork
+		case *DatabaseUserStore:
+			work = store.passwordWork
+		}
+		for range cap(work) {
+			if err := work.acquire(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := store.AuthenticatePassword(ctx, "tenant", issued.Invitation.Email, "x"); !errors.Is(err, ErrTransientCapacity) {
+			t.Fatalf("login exceeded password capacity: %v", err)
+		}
+		if _, err := store.CompletePasswordInvitation(ctx, "tenant", issued.Token, "x", nil); !errors.Is(err, ErrTransientCapacity) {
+			t.Fatalf("setup exceeded password capacity: %v", err)
+		}
+		for range cap(work) {
+			work.release()
+		}
+		if _, err := store.CompletePasswordInvitation(ctx, "tenant", issued.Token, "x", nil); err != nil {
+			t.Fatalf("setup should succeed after capacity is available: %v", err)
+		}
+		if _, err := store.AuthenticatePassword(ctx, "tenant", issued.Invitation.Email, "x"); err != nil {
+			t.Fatalf("capacity rejection should leave login available: %v", err)
+		}
+	})
+}
+
 func TestPasswordInvitationRejectsExistingAccounts(t *testing.T) {
 	invitationStoreCases(t, func(t *testing.T, store invitationTestStore, now *time.Time) {
 		ctx := context.Background()

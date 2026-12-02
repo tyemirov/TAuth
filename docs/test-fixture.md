@@ -99,8 +99,8 @@ The optional `password_users` mapping has this shape:
 ```
 
 All three password-user fields are required.
-Passwords must satisfy the current `authkit.HashPassword` policy: at least 15 Unicode code points, valid UTF-8, and at most 72 bytes.
-The tool stores bcrypt hashes in the encrypted tenant password configuration and prepares credentials, accounts, and profiles through current store APIs.
+Supply a nonempty password. The tool preserves the supplied value when it creates the credential.
+The tool stores Argon2id hashes in the encrypted tenant password configuration and prepares credentials, accounts, and profiles through current store APIs.
 The plaintext passwords and hashes never appear in the receipt or service YAML.
 Each password-user alias appears in the existing receipt `accounts` mapping with its canonical public user ID.
 Omitting `password_users` preserves the existing provider-only fixture behavior.

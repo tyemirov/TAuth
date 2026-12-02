@@ -285,6 +285,10 @@ func (server *Server) handleLogin(response http.ResponseWriter, request *http.Re
 			writeOAuthError(response, http.StatusTooManyRequests, "temporarily_unavailable")
 			return
 		}
+		if errors.Is(loginErr, authkit.ErrTransientCapacity) {
+			writeOAuthError(response, http.StatusTooManyRequests, "temporarily_unavailable")
+			return
+		}
 		writeOAuthError(response, http.StatusInternalServerError, "server_error")
 		return
 	}
@@ -757,10 +761,10 @@ func definedFormParametersValid(values url.Values, required []string, optional [
 
 func boundedSingleFormValue(values url.Values, name string, untrimmedField string) (string, bool) {
 	entries, exists := values[name]
-	if !exists || len(entries) != 1 || entries[0] == "" || len(entries[0]) > maximumOAuthParameterBytes {
+	if !exists || len(entries) != 1 || entries[0] == "" {
 		return "", false
 	}
-	if name != untrimmedField && strings.TrimSpace(entries[0]) != entries[0] {
+	if name != untrimmedField && (len(entries[0]) > maximumOAuthParameterBytes || strings.TrimSpace(entries[0]) != entries[0]) {
 		return "", false
 	}
 	return entries[0], true

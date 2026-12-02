@@ -56,13 +56,14 @@ func failure(status int, code string) error {
 }
 
 type configurationInput struct {
-	Provisioning      *provisioningInput `json:"provisioning,omitempty"`
-	GoogleWebClientID string             `json:"google_web_client_id"`
-	FrontendOrigins   []string           `json:"frontend_origins"`
-	APIBaseURL        string             `json:"api_base_url"`
-	LocalDevelopment  bool               `json:"local_development"`
-	SessionTTL        string             `json:"session_ttl"`
-	RefreshTTL        string             `json:"refresh_ttl"`
+	Provisioning      *provisioningInput      `json:"provisioning,omitempty"`
+	PasswordPolicy    *tenants.PasswordPolicy `json:"password_policy,omitempty"`
+	GoogleWebClientID string                  `json:"google_web_client_id"`
+	FrontendOrigins   []string                `json:"frontend_origins"`
+	APIBaseURL        string                  `json:"api_base_url"`
+	LocalDevelopment  bool                    `json:"local_development"`
+	SessionTTL        string                  `json:"session_ttl"`
+	RefreshTTL        string                  `json:"refresh_ttl"`
 }
 type configurationView struct {
 	configurationInput
@@ -134,7 +135,7 @@ func publicConfiguration(file tenants.FileTenant, row configurationRecord) confi
 	if bool(file.PasswordAuth.Enabled) {
 		providers = append(providers, "password")
 	}
-	return configurationView{configurationInput: configurationInput{GoogleWebClientID: file.GoogleWebClientID, FrontendOrigins: file.TenantOrigins, APIBaseURL: row.APIBaseURL, LocalDevelopment: row.LocalDevelopment, SessionTTL: file.SessionTTL, RefreshTTL: file.RefreshTTL}, Revision: row.Revision, SessionCookieName: file.SessionCookieName, RefreshCookieName: file.RefreshCookieName, Providers: providers}
+	return configurationView{configurationInput: configurationInput{PasswordPolicy: &file.PasswordAuth.Policy, GoogleWebClientID: file.GoogleWebClientID, FrontendOrigins: file.TenantOrigins, APIBaseURL: row.APIBaseURL, LocalDevelopment: row.LocalDevelopment, SessionTTL: file.SessionTTL, RefreshTTL: file.RefreshTTL}, Revision: row.Revision, SessionCookieName: file.SessionCookieName, RefreshCookieName: file.RefreshCookieName, Providers: providers}
 }
 func canonicalAddress(raw string, local bool) (*url.URL, error) {
 	address, err := url.Parse(raw)
@@ -155,6 +156,11 @@ func canonicalAddress(raw string, local bool) (*url.URL, error) {
 	return address, nil
 }
 func validateConfiguration(input configurationInput) error {
+	if input.PasswordPolicy != nil {
+		if err := input.PasswordPolicy.Validate(); err != nil {
+			return failure(422, "password_policy_invalid")
+		}
+	}
 	if len(input.GoogleWebClientID) > 256 || len(input.FrontendOrigins) > 20 {
 		return failure(422, "configuration_invalid")
 	}

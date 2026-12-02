@@ -12,8 +12,15 @@ It also permits 30 attempts per connection source and 1,000 attempts across the
 service per minute. JSON login and OAuth login share these limits. A rejected
 login returns HTTP 429. Request budget rejection uses `Retry-After: 60`. Budgets include successful attempts.
 
-New passwords must contain at least 15 Unicode code points in valid UTF-8 and at most 72 bytes.
-Signup, reset, change, link, and `HashPassword` use this policy. Authentication verifies current stored bcrypt hashes.
+The default tenant password policy accepts any nonempty password exactly as entered.
+Owners can set a minimum of up to 1024 Unicode code points and require a mix of uppercase letters, lowercase letters, decimal digits, and punctuation or symbols.
+The active tenant policy applies when a user chooses a new password during signup, invitation acceptance, reset, change, or linking.
+A policy rejection returns HTTP 422 with `error: "password_policy_violation"`, a user-facing message, and the policy settings.
+Login verifies the stored password, so changes to the policy apply to passwords chosen after activation.
+
+TAuth stores new password credentials as salted Argon2id hashes. It also verifies stored bcrypt credentials.
+The credential store admits at most four concurrent password hashing or verification operations across tenants and configuration revisions.
+Requests that exceed this capacity receive HTTP 429.
 
 Each failed login delays the next attempt for 1, 2, 4, 8, 16, 32, then 60 seconds.
 The delay remains at 60 seconds for later failures and expires after 15 minutes without an admitted attempt.
@@ -22,8 +29,7 @@ Parallel valid login requests can receive HTTP 429 while one password verificati
 A successful active-account login clears its own delay reservation. Concurrent requests cannot remove a newer reservation.
 JSON and OAuth share this state by tenant and normalized email. `Retry-After` reports the remaining delay, rounded up.
 
-Each store permits at most 10,000 delay records. Request budgets apply before delay admission and bcrypt work.
-The minimum follows the [NIST single-factor password length guidance](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+Each store permits at most 10,000 delay records. Request budgets apply before delay admission and password verification.
 
 Source identity comes from the connection peer. Deployments behind a proxy share
 the proxy source budget. PostgreSQL and SQLite deployments share budgets through

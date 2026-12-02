@@ -408,8 +408,8 @@ func TestDatabaseUserStoreMasksUnknownPasswordCredentialLookup(testContext *test
 	if compareCalls != 1 {
 		testContext.Fatalf("expected one dummy compare, got %d", compareCalls)
 	}
-	if comparedHash != passwordCredentialTimingHash {
-		testContext.Fatalf("expected dummy timing hash, got %s", comparedHash)
+	if comparedHash != "" {
+		testContext.Fatal("expected a masked comparison without a stored hash")
 	}
 }
 
@@ -537,6 +537,7 @@ func TestDatabaseUserStoreRejectsObsoleteAccountSchema(testContext *testing.T) {
 	}).Error; createErr != nil {
 		testContext.Fatalf("failed to create legacy identity: %v", createErr)
 	}
+	const legacyPasswordHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoOhiG6MQT2Vjex6Dh2M1ngqRh5JalXH1V6"
 	if createErr := legacyDatabaseHandle.Create(&passwordCredentialRecord{
 		TenantID:        "tenant-a",
 		UserEmail:       "legacy@example.com",
@@ -544,7 +545,7 @@ func TestDatabaseUserStoreRejectsObsoleteAccountSchema(testContext *testing.T) {
 		AccountID:       oldAccountID,
 		UserDisplayName: "Legacy User",
 		UserAvatarURL:   "https://example.com/legacy.png",
-		PasswordHash:    passwordCredentialTimingHash,
+		PasswordHash:    legacyPasswordHash,
 		EmailVerified:   true,
 		ManagedByConfig: false,
 		CreatedAtUnix:   nowUnix,
@@ -560,7 +561,7 @@ func TestDatabaseUserStoreRejectsObsoleteAccountSchema(testContext *testing.T) {
 		UserEmail:       "legacy@example.com",
 		UserDisplayName: "Legacy User",
 		UserAvatarURL:   "https://example.com/legacy.png",
-		PasswordHash:    passwordCredentialTimingHash,
+		PasswordHash:    legacyPasswordHash,
 		ExpiresUnix:     nowUnix + 3600,
 		CreatedAtUnix:   nowUnix,
 	}).Error; createErr != nil {

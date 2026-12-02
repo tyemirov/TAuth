@@ -120,8 +120,9 @@ The simplest way to use TAuth from the browser is through the helper served only
 - `exchangeGoogleCredential({ credential, nonceToken })` – exchanges the Google credential for cookies and updates the profile.
 - `getAppleLoginUrl()` – returns the tenant-aware `/auth/apple/start` URL for a Sign in with Apple button or link, including the current page as `return_to` when `window.location` is available.
 - `startAppleLogin()` – records a non-secret restore hint, navigates the browser to the Apple login start URL, and returns that URL for instrumentation.
-New passwords require valid UTF-8, at least 15 Unicode code points, and at most 72 bytes.
-Signup, invitation acceptance, reset, password change, and password link use this policy.
+The default tenant policy accepts any nonempty password exactly as entered.
+Tenant owners can opt into a minimum length or a required character mix for new passwords.
+Signup, invitation acceptance, reset, password change, and password link return HTTP 422 with `password_policy_violation` when the new password conflicts with the active tenant policy.
 JSON and OAuth login share progressive delays and request budgets.
 A delayed login returns HTTP 429 with the remaining `Retry-After` seconds, rounded up.
 See the [password policy](authentication-limits.md) for the schedule and limits.

@@ -195,6 +195,26 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Features
 
+- [x] [F023] (P1) Configure an optional tenant password policy.
+  Goal:
+  Accept exact nonempty passwords by default and let tenant owners set a minimum length or require a character mix.
+
+  Requirements:
+  - Save or clear policy in the existing tenant Configuration workflow and preserve policy in native configuration and provisioning.
+  - Apply tenant requirements only when a user chooses a new password.
+  - Store new credentials as Argon2id hashes, authenticate existing bcrypt credentials, and bound hashing capacity.
+
+  Validation:
+  - Verify invitation acceptance and authentication with short, whitespace, Unicode, and long passwords.
+  - Verify policy enforcement, isolated tenant configuration, clearing, and recovery of existing credentials.
+  - Exercise the owner Configuration form and provisioning renderer.
+
+  Result:
+  Focused HTTP, OAuth, hash, fixture restart, native account restart, tenant configuration, provisioning, and console browser checks passed.
+  Independent review verified the credential paths and the corrections for incomplete numeric input and explicit null policy data.
+  Final `make ci` passed.
+  Changed files include `internal/passwordhash/hash.go`, `internal/authkit/password_policy.go`, `internal/tenants/config.go`, `internal/tenants/password_policy_json.go`, `internal/deploymentconfig/render.go`, `internal/controlplane/management.go`, `internal/controlplane/resources.go`, `web/app/workspace.js`, and their tests and documentation.
+
 ## Planning
 
 - [x] [P002] (P1) Plan a tenant console from the Ledger and LLM Proxy workflows.

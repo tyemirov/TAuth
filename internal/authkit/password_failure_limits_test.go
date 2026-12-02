@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/crypto/bcrypt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -71,19 +70,6 @@ func TestPasswordProgressiveScheduleAndExistingHash(t *testing.T) {
 				t.Fatalf("success failed to clear delay: %v", err)
 			}
 		})
-	}
-}
-
-func TestPasswordStrengthUnicode(t *testing.T) {
-	for _, password := range []string{"x", strings.Repeat("界", 14), string([]byte{0xff}) + strings.Repeat("a", 15), strings.Repeat("a", 73)} {
-		if _, err := HashPassword(password); err == nil {
-			t.Fatal("invalid new password accepted")
-		}
-	}
-	for _, password := range []string{strings.Repeat("界", 15), strings.Repeat("a", 72)} {
-		if _, err := HashPassword(password); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 

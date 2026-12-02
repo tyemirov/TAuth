@@ -8,16 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
-	"golang.org/x/crypto/bcrypt"
-)
-
-const (
-	passwordBcryptCost           = bcrypt.DefaultCost
-	passwordMaxBytes             = 72
-	passwordMinCodePoints        = 15
-	passwordCredentialTimingHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoOhiG6MQT2Vjex6Dh2M1ngqRh5JalXH1V6"
+	"github.com/tyemirov/tauth/internal/passwordhash"
 )
 
 var (
@@ -53,6 +45,33 @@ type passwordCredential struct {
 
 type passwordHashComparer func(hashedPassword []byte, password []byte) error
 
+const concurrentPasswordWorkLimit = 4
+
+// The runtime shares its credential store across tenants and configuration revisions.
+type passwordWork chan struct{}
+
+func (work passwordWork) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case work <- struct{}{}:
+		return nil
+	default:
+		return ErrTransientCapacity
+	}
+}
+
+func (work passwordWork) release() { <-work }
+
+func (work passwordWork) hash(ctx context.Context, password string) (string, error) {
+	if err := work.acquire(ctx); err != nil {
+		return "", err
+	}
+	defer work.release()
+	return hashCredentialPassword(password)
+}
+
 // MemoryPasswordCredentialStore stores password credentials in memory.
 type MemoryPasswordCredentialStore struct {
 	now                  func() time.Time
@@ -66,6 +85,7 @@ type MemoryPasswordCredentialStore struct {
 	challenges           map[string]map[string]*accountChallengeRecord
 	invitations          map[string]*passwordInvitationRecord
 	passwordHashComparer passwordHashComparer
+	passwordWork         passwordWork
 }
 
 // NewMemoryPasswordCredentialStore constructs an empty in-memory credential store.
@@ -79,23 +99,26 @@ func NewMemoryPasswordCredentialStore() *MemoryPasswordCredentialStore {
 		accounts:             make(map[string]map[string]*accountRecord),
 		identities:           make(map[string]map[string]accountIdentityRecord),
 		challenges:           make(map[string]map[string]*accountChallengeRecord),
-		passwordHashComparer: bcrypt.CompareHashAndPassword,
+		passwordHashComparer: passwordhash.Compare,
+		passwordWork:         make(passwordWork, concurrentPasswordWorkLimit),
 	}
 }
 
-// HashPassword returns a bcrypt hash suitable for password credential seeding.
+// HashPassword returns an Argon2id hash suitable for password credential seeding.
 func HashPassword(password string) (string, error) {
-	if err := validatePlainPassword(password); err != nil {
-		return "", err
+	hash, err := passwordhash.Hash(password)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrPasswordCredentialConfig, err)
 	}
-	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < passwordMinCodePoints {
-		return "", fmt.Errorf("%w: password_too_short_or_invalid_utf8", ErrPasswordCredentialConfig)
+	return hash, nil
+}
+
+func hashCredentialPassword(password string) (string, error) {
+	hash, err := HashPassword(password)
+	if err != nil {
+		return "", ErrPasswordCredentialInvalid
 	}
-	hashBytes, hashErr := bcrypt.GenerateFromPassword([]byte(password), passwordBcryptCost)
-	if hashErr != nil {
-		return "", fmt.Errorf("password_auth.hash: %w", hashErr)
-	}
-	return string(hashBytes), nil
+	return hash, nil
 }
 
 // UpsertPasswordCredential inserts or replaces one password credential.
@@ -170,12 +193,16 @@ func (store *MemoryPasswordCredentialStore) AuthenticatePassword(ctx context.Con
 	if emailErr != nil {
 		return PasswordCredentialProfile{}, ErrPasswordCredentialInvalid
 	}
-	if err := validatePlainPassword(password); err != nil {
+	if password == "" {
 		return PasswordCredentialProfile{}, ErrPasswordCredentialInvalid
 	}
 	if err := store.reserveAuthenticationBudget(ctx, "password", tenantID, normalizedEmail, 5, 30); err != nil {
 		return PasswordCredentialProfile{}, err
 	}
+	if err := store.passwordWork.acquire(ctx); err != nil {
+		return PasswordCredentialProfile{}, err
+	}
+	defer store.passwordWork.release()
 	ticket, attemptErr := store.reservePasswordAttempt(ctx, tenantID, normalizedEmail)
 	if attemptErr != nil {
 		return PasswordCredentialProfile{}, attemptErr
@@ -192,7 +219,7 @@ func (store *MemoryPasswordCredentialStore) AuthenticatePassword(ctx context.Con
 	}
 	store.mu.RUnlock()
 	if !exists {
-		_ = store.passwordHashComparer([]byte(passwordCredentialTimingHash), []byte(password))
+		_ = store.passwordHashComparer(nil, []byte(password))
 		return PasswordCredentialProfile{}, ErrPasswordCredentialInvalid
 	}
 	if compareErr := store.passwordHashComparer([]byte(credential.passwordHash), []byte(password)); compareErr != nil {
@@ -224,10 +251,7 @@ func normalizePasswordCredentialSeed(credential PasswordCredentialSeed) (passwor
 		return passwordCredential{}, fmt.Errorf("%w: email", ErrPasswordCredentialConfig)
 	}
 	passwordHash := strings.TrimSpace(credential.PasswordHash)
-	if passwordHash == "" {
-		return passwordCredential{}, fmt.Errorf("%w: password_hash", ErrPasswordCredentialConfig)
-	}
-	if _, hashErr := bcrypt.Cost([]byte(passwordHash)); hashErr != nil {
+	if !passwordhash.Valid(passwordHash) {
 		return passwordCredential{}, fmt.Errorf("%w: password_hash", ErrPasswordCredentialConfig)
 	}
 	displayName := strings.TrimSpace(credential.DisplayName)
@@ -270,14 +294,4 @@ func normalizePasswordEmailSet(rawEmails []string) (map[string]struct{}, error) 
 		emailSet[normalizedEmail] = struct{}{}
 	}
 	return emailSet, nil
-}
-
-func validatePlainPassword(password string) error {
-	if password == "" {
-		return fmt.Errorf("%w: password", ErrPasswordCredentialConfig)
-	}
-	if len([]byte(password)) > passwordMaxBytes {
-		return fmt.Errorf("%w: password_too_long", ErrPasswordCredentialConfig)
-	}
-	return nil
 }

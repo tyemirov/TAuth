@@ -48,6 +48,7 @@ func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSit
 		tenantServerConfig.GitHubOAuth = tenant.GitHubOAuth()
 		tenantServerConfig.AppleOAuth = AppleOAuthConfigFromSettings(tenant.AppleOAuth())
 		tenantServerConfig.PasswordAuthEnabled = tenant.PasswordAuthEnabled()
+		tenantServerConfig.PasswordPolicy = tenant.PasswordPolicy()
 		accountManagement := tenant.AccountManagement()
 		tenantServerConfig.AccountManagementEnabled = accountManagement.Enabled()
 		tenantServerConfig.PasswordSignupEnabled = accountManagement.PasswordSignupEnabled()

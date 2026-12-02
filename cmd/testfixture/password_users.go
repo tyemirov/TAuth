@@ -101,7 +101,7 @@ func addPasswordUsers(request fixtureRequest, application *tenants.FileTenant, e
 		}
 		hash, err := authkit.HashPassword(user.Password)
 		if err != nil {
-			return fmt.Errorf("password_users requires a password satisfying the canonical policy: %w", err)
+			return fmt.Errorf("password_users requires a nonempty password: %w", err)
 		}
 		application.PasswordAuth.Enabled = true
 		application.PasswordAuth.Users = append(application.PasswordAuth.Users, tenants.FilePasswordUser{Email: email, DisplayName: user.DisplayName, PasswordHash: hash})

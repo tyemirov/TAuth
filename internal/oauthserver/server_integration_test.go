@@ -85,7 +85,8 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	users := web.NewInMemoryUsers()
 	refreshSessions := authkit.NewMemoryRefreshTokenStore()
 	passwords := authkit.NewMemoryPasswordCredentialStore()
-	passwordHash, hashErr := authkit.HashPassword(testOAuthPassword)
+	password := strings.Repeat(" ", maximumOAuthParameterBytes+1)
+	passwordHash, hashErr := authkit.HashPassword(password)
 	if hashErr != nil {
 		t.Fatalf("hash password: %v", hashErr)
 	}
@@ -154,7 +155,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	loginHTML := readBody(t, loginPageResponse)
 	assertBrowserContentSafe(t, loginHTML, "Test Client", "Test Resource")
 	requestToken := queryValue(t, loginLocation, "request")
-	loginForm := url.Values{"request": {requestToken}, "provider": {"password"}, "email": {"user@example.com"}, "password": {testOAuthPassword}}
+	loginForm := url.Values{"request": {requestToken}, "provider": {"password"}, "email": {"user@example.com"}, "password": {password}}
 	loginResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/login", strings.NewReader(loginForm.Encode()))
 	assertStatus(t, loginResponse, http.StatusSeeOther)
 	consentLocation := loginResponse.Header.Get("Location")

@@ -192,7 +192,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 		}
 	})
 
-	for _, scenario := range []string{"password-null", "password-user-null", "password-field-null", "password-unknown", "password-short", "password-long", "password-email", "password-empty-name", "password-alias", "password-alias-collision", "password-duplicate-email", "provider-password-duplicate-email", "duplicate-alias-json", "duplicate-field-json"} {
+	for _, scenario := range []string{"password-null", "password-user-null", "password-field-null", "password-unknown", "password-empty", "password-email", "password-empty-name", "password-alias", "password-alias-collision", "password-duplicate-email", "provider-password-duplicate-email", "duplicate-alias-json", "duplicate-field-json"} {
 		t.Run(scenario, func(t *testing.T) {
 			var invalid map[string]any
 			if err := json.Unmarshal(encoded, &invalid); err != nil {
@@ -209,10 +209,8 @@ func TestPublicFixtureCLI(t *testing.T) {
 				owner["email"] = nil
 			case "password-unknown":
 				owner["hash"] = "not-accepted"
-			case "password-short":
-				owner["password"] = "too-short"
-			case "password-long":
-				owner["password"] = strings.Repeat("x", 73)
+			case "password-empty":
+				owner["password"] = ""
 			case "password-email":
 				owner["email"] = "person@production.example"
 			case "password-empty-name":

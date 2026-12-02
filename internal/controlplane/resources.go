@@ -342,6 +342,12 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		if err := json.Unmarshal(data, &fields); err != nil {
 			return result, nil, "", failure(400, "body_invalid")
 		}
+		if policy, ok := fields["password_policy"]; ok {
+			var value any
+			if err := json.Unmarshal(policy, &value); err != nil || hasJSONNull(value) {
+				return result, nil, "", failure(400, "body_invalid")
+			}
+		}
 		if input.Provisioning != nil {
 			if len(fields) != 1 {
 				return result, nil, "", failure(422, "configuration_shape_invalid")
@@ -362,6 +368,9 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		file.TenantOrigins = input.FrontendOrigins
 		file.SessionTTL = input.SessionTTL
 		file.RefreshTTL = input.RefreshTTL
+		if input.PasswordPolicy != nil {
+			file.PasswordAuth.Policy = *input.PasswordPolicy
+		}
 		if input.LocalDevelopment {
 			file.AllowInsecureHTTP = true
 		} else {

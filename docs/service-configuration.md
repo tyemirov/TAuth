@@ -63,8 +63,8 @@ Add each frontend origin to its tenant's `tenant_origins`.
 Shared origins and native clients require explicit tenant selection.
 
 Each tenant has a separate `jwt_signing_key` for HS256 session signatures.
-Password credentials use normalized emails and bcrypt hashes.
-The native parser preserves literal `$2a$`, `$2b$`, and `$2y$` hash prefixes.
+Password credentials use normalized emails and salted Argon2id hashes for new passwords.
+The native parser accepts the current Argon2id encoding and stored bcrypt hashes.
 
 Startup reconciles configured password users with the persistent credential store.
 A configured user removed from `password_auth.users` cannot authenticate after restart.
@@ -262,6 +262,7 @@ Rules enforced at the tenant configuration boundary:
 - `password_auth.enabled` gates `POST /auth/password/login`. Startup seeds configured password users into the active store.
   Persistent deployments keep credentials, refresh tokens, and profiles in the same database. Startup seeding reconciles the credential table, so users removed from `password_auth.users` can no longer authenticate after restart.
   Startup keeps inactive account credentials and profiles unchanged. An inactive configured account does not prevent startup or pending account disablement recovery.
+- Use the optional `password_auth.policy` object to configure `minimum_length` and `require_character_mix` for new passwords. An omitted or empty policy accepts any nonempty password exactly as entered. Tenant owners edit the same policy in [Configuration](tenant-console-operations.md#password-policy).
 - `account_management.enabled` enables the complete account lifecycle. `password_signup.enabled` requires account management.
 - Owners can update native Google, Apple, password, and email-delivery settings through the [provider draft resource](tenant-console-operations.md#native-providers-and-email-delivery). Omitted fields preserve stored settings. A changed email destination requires an explicit new API key. Activate the configuration as a separate operation.
 - `email_delivery` configures Pingwin for signup verification, password reset, password linking, and owner invitations. The API key selects the Pingwin tenant that supplies the sender. TAuth adds the single-use token to the URL fragment of the matching public page.
@@ -274,7 +275,7 @@ Rules enforced at the tenant configuration boundary:
   Enable local HTTP only for development. With that flag enabled, cookies downgrade to `SameSite=Lax` and omit the `Secure` bit so browsers accept them over HTTP.
 - The former bounded import expanded environment references such as `${TENANT_COOKIE_DOMAIN}` and `$TENANT_COOKIE_DOMAIN`.
   Runtime database reads do not expand tenant environment inputs.
-  The native parser preserves bcrypt prefixes `$2a$`, `$2b$`, and `$2y$` as literal hash text.
+  The native parser preserves Argon2id and bcrypt hashes as literal text.
 
 The `internal/tenants` package validates complete tenant definitions before it returns domain objects.
 Routing consumes these validated definitions:

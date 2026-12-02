@@ -8,7 +8,7 @@ TAuth is an authentication service that sits between identity providers and your
 Browser ──(Google ID token)──────────────> TAuth ──(verify)──> Google Identity Services
 Browser ──(Apple auth code)──────────────> TAuth ──(exchange/verify)──> Apple ID
 Native iOS ──(Apple ID token + code)─────> TAuth ──(exchange/verify)──> Apple ID
-Browser ──(email/password credential)────> TAuth ──(bcrypt)──> PasswordCredentialStore
+Browser ──(email/password credential)────> TAuth ──(password hash)──> PasswordCredentialStore
 Browser <─(HttpOnly cookies)───────────── TAuth ──(refresh token persistence)──> Database
 ```
 
@@ -156,7 +156,7 @@ Accounts without stored grants get local removal and a manual provider revocatio
 
 Password authentication is tenant-enabled with `password_auth.enabled: true`.
 Password creation and login follow the [password policy and attempt limits](docs/authentication-limits.md).
-The memory store and database store reserve each attempt before bcrypt work.
+The memory store and database store reserve each attempt before password verification.
 Each reservation has one unique ticket. Successful authentication clears only the reservation with that ticket.
 Each account has one immutable public user ID and one internal opaque account ID.
 `account_management.enabled` controls account operations. It does not change the public session subject.
@@ -305,7 +305,7 @@ outside this authorization-server contract.
 
 - `UserStore` updates profiles by tenant and internal account ID and reads them by tenant and public user ID.
 - `RefreshTokenStore` issues refresh tokens. Rotation consumes the parent and creates at most one successor. Reuse revokes the family.
-- `PasswordCredentialStore` stores bcrypt hashes separately from refresh tokens and returns profiles for the shared session finalizer.
+- `PasswordCredentialStore` stores password hashes separately from refresh tokens and returns profiles for the shared session finalizer.
 - `AccountManagementStore` owns the public user ID, internal account ID, provider bindings, challenges, and account lifecycle. Account disablement uses separate begin and complete operations so it can resume after a revocation failure.
 
 HTTP handlers and middleware pass the HTTP request context to account storage so it honors request cancellation. The exact interfaces are in [the authkit store contracts](internal/authkit/stores.go).
@@ -456,7 +456,7 @@ Validation rules baked into the loader:
 - Native Apple IDs must be nonempty and unique. A native Apple ID must also be unique across tenants.
 - Enabled Apple providers require a Services ID, Team ID, Key ID, PKCS8 ECDSA private key, and HTTPS callback URI.
 - Optional endpoint overrides support local provider tests. These overrides must be absolute HTTP(S) URLs. Production overrides must use HTTPS.
-- `password_auth.enabled` gates `/auth/password/login`. Each configured user requires a normalized email and a bcrypt hash.
+- `password_auth.enabled` gates `/auth/password/login`. Each configured user requires a normalized email and a supported password hash. The optional `password_auth.policy` governs new password choices.
 - `account_management.enabled` gates account operations. Persistent identity does not depend on this setting.
   Public signup also requires `password_signup.enabled`.
 - Production account management requires complete `email_delivery` settings. The Pingwin API key selects one notification tenant.
@@ -464,7 +464,7 @@ Validation rules baked into the loader:
 - Each tenant requires a `jwt_signing_key`. The server rejects a missing key.
 - Cookie names are mandatory. Use a different name for each tenant that shares a cookie domain.
 - `nonce_ttl` defaults to `5m` when omitted; `allow_insecure_http` defaults to `false`.
-- String fields expand environment variables (`$VAR` / `${VAR}`) during bounded tenant import so operator templates can stay DRY. Unset variables resolve to empty strings, triggering the same validation rules as blank values. Literal bcrypt hashes beginning with `$2a$`, `$2b$`, or `$2y$` are preserved rather than treated as shell variables.
+- String fields expand environment variables (`$VAR` / `${VAR}`) during bounded tenant import. Unset variables resolve to empty strings and use the same validation rules as blank values. Argon2id and bcrypt hashes can be supplied as literal text.
 
 Tenant resolution & runtime:
 
@@ -484,7 +484,7 @@ Tenant resolution & runtime:
 GORM manages the persisted models and applies the current schema at startup.
 `refresh_tokens` stores a SHA-256 digest of the opaque refresh token and the previous token ID. Each rotation links the successor to its consumed parent. See [the refresh store model](internal/authkit/database_refresh_store.go).
 
-`password_credentials` keys bcrypt hashes and their account associations by tenant and normalized email. `accounts` owns the account state and explicit display-name override. `account_identities` binds each verified provider subject to its tenant account. See [the user store models](internal/authkit/database_user_store.go).
+`password_credentials` keys password hashes and their account associations by tenant and normalized email. TAuth writes salted Argon2id hashes and verifies both Argon2id and stored bcrypt hashes. Recovery of a database with Argon2id credentials requires a runtime that supports their encoding. `accounts` owns the account state and explicit display-name override. `account_identities` binds each verified provider subject to its tenant account. See [the user store models](internal/authkit/database_user_store.go).
 
 Account state and identity links use persistent tables in either account-management state.
 `accounts.account_id` is an internal opaque 128-bit base64url value.
@@ -551,7 +551,7 @@ Health and public discovery remain available. Explicit local HTTP uses the confi
 - Validate provider tokens strictly: issuer, audience, expiry, signature, and nonce where applicable.
 - Rate limit all login, signup, password reset, refresh, and Apple callback endpoints. Monitor failures through zap logs.
 - Require nonce tokens from `/auth/nonce` for every Google Sign-In exchange and signed state-backed nonces for every Apple redirect exchange; treat missing or mismatched nonces as unauthorized.
-- Store only bcrypt password hashes and hashed one-time challenge tokens. Raw passwords and raw challenge tokens should exist only at HTTP/delivery edges.
+- Store password hashes and hashed one-time challenge tokens. Raw passwords and raw challenge tokens remain at HTTP/delivery edges.
 - Rotate each tenant's `jwt_signing_key` using standard secrets management practices.
 - Only hashed refresh tokens are stored—never persist the raw opaque value.
 - Load browser code only from `https://tauth.mprlab.com/tauth.js` and avoid inline scripts to keep CSP-friendly deployments.
@@ -605,7 +605,7 @@ Health and public discovery remain available. Explicit local HTTP uses the confi
 - **Cookies missing** – Verify the tenant’s `cookie_domain`, HTTPS usage, and CORS settings.
 - **Google token rejection** – Confirm OAuth client type (Web) and that `aud` matches configured client ID.
 - **Password login returns `password_auth_not_configured`** – Enable `password_auth.enabled` for the resolved tenant.
-- **Password login returns `invalid_credentials`** – The email/password pair did not match a seeded bcrypt credential; the same response is used for unknown users and wrong passwords.
+- **Password login returns `invalid_credentials`** – TAuth returns the same response for unknown users and incorrect passwords.
 - **Signup returns `password_signup_not_configured`** – Enable both `account_management.enabled` and `account_management.password_signup.enabled`.
 - **Password login returns `account_not_active`** – Complete email verification before password login on a newly created account.
 - **Unlink returns `last_identity`** – Link another login method before removing the current account's only identity.
