@@ -13,7 +13,9 @@ service per minute. JSON login and OAuth login share these limits. A rejected
 login returns HTTP 429. Request budget rejection uses `Retry-After: 60`. Budgets include successful attempts.
 
 The default tenant password policy accepts any nonempty password exactly as entered.
-Owners can set a minimum of up to 1024 Unicode code points and require a mix of uppercase letters, lowercase letters, decimal digits, and punctuation or symbols.
+Owners set a tenant's policy in the [TAuth console Configuration form](tenant-console-operations.md#password-policy).
+They can set a minimum of up to 1024 Unicode code points and require a mix of uppercase letters, lowercase letters, decimal digits, and punctuation or symbols.
+Password requests accept only their documented fields. A supplied policy field returns HTTP 400.
 The active tenant policy applies when a user chooses a new password during signup, invitation acceptance, reset, change, or linking.
 A policy rejection returns HTTP 422 with `error: "password_policy_violation"`, a user-facing message, and the policy settings.
 Login verifies the stored password, so changes to the policy apply to passwords chosen after activation.

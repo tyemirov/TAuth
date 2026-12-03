@@ -2,6 +2,7 @@ package authkit
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -28,4 +29,13 @@ func boundedAuthBody(ctx *gin.Context) {
 	}
 	ctx.Request.Body = io.NopCloser(bytes.NewReader(data))
 	ctx.Next()
+}
+
+func decodeAuthJSON(reader io.Reader, target any) bool {
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return false
+	}
+	return errors.Is(decoder.Decode(new(any)), io.EOF)
 }

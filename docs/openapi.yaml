@@ -50,7 +50,7 @@ paths:
   /auth/password/invitation-acceptances:
     post:
       operationId: acceptPasswordInvitation
-      description: Choose a password with a tenant's unexpired invitation and start an application session. The active tenant policy applies to the submitted password. Successful acceptance consumes the invitation.
+      description: Choose a password with a tenant's unexpired invitation and start an application session. TAuth applies the policy saved in the tenant console. Successful acceptance consumes the invitation.
       security: []
       requestBody:
         required: true
@@ -65,7 +65,7 @@ paths:
                 password: {type: string, minLength: 1, writeOnly: true}
       responses:
         "200": {description: The normal authenticated profile and application session cookies.}
-        "400": {description: Malformed input or invalid password.}
+        "400": {description: Malformed input, an unsupported request field, or an invalid password.}
         "401": {description: Invalid, expired, or already accepted invitation.}
         "403": {description: The recipient is excluded by the tenant's current policy.}
         "404": {description: The tenant does not offer password invitations.}
@@ -2093,7 +2093,7 @@ components:
         refresh_ttl: {type: string}
         password_policy:
           $ref: '#/components/schemas/PasswordPolicy'
-          description: Omission preserves the current policy. An empty object clears all requirements. The policy applies only when a password is created or changed.
+          description: The tenant console saves this setting as part of the owner configuration. Omission preserves the current policy. An empty object clears all requirements.
     PasswordPolicy:
       type: object
       additionalProperties: false

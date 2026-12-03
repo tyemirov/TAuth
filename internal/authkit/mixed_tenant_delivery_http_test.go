@@ -141,16 +141,16 @@ func TestHTTPMixedTenantChallengeDelivery(t *testing.T) {
 					}
 					_, cookies = post("/auth/password/verify-email", map[string]string{"token": seed.Token}, nil, http.StatusOK)
 				}
-				email := "new@example.com"
+				start := map[string]string{"email": "new@example.com", "password": password}
 				if flow.name == "reset" {
-					email = existingEmail
+					start = map[string]string{"email": existingEmail}
 				}
-				payload, _ := post(flow.startPath, map[string]string{"email": email, "password": password}, cookies, http.StatusAccepted)
+				payload, _ := post(flow.startPath, start, cookies, http.StatusAccepted)
 				var deliveryToken string
 				if mode.deliverEmail {
 					select {
 					case delivery := <-sender.requests:
-						if delivery.TenantID != mode.id || delivery.Recipient != email {
+						if delivery.TenantID != mode.id || delivery.Recipient != start["email"] {
 							t.Fatalf("unexpected delivery tenant or recipient: %#v", delivery)
 						}
 						deliveryToken = challengeTokenFromDeliveryURL(t, delivery, flow.kind)
@@ -168,7 +168,11 @@ func TestHTTPMixedTenantChallengeDelivery(t *testing.T) {
 					t.Fatalf("response exposed %s", flow.tokenField)
 				}
 
-				post(flow.completePath, map[string]string{"token": token, "password": "replacement correct horse battery staple"}, cookies, http.StatusOK)
+				complete := map[string]string{"token": token}
+				if flow.name == "reset" {
+					complete["password"] = "replacement correct horse battery staple"
+				}
+				post(flow.completePath, complete, cookies, http.StatusOK)
 			})
 		}
 	}

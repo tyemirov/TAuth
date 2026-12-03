@@ -186,8 +186,7 @@ type appleOAuthResource struct {
 }
 
 type passwordAuthResource struct {
-	Enabled bool                   `json:"enabled"`
-	Policy  tenants.PasswordPolicy `json:"policy,omitempty"`
+	Enabled bool `json:"enabled"`
 }
 
 type accountManagementResource struct {
@@ -380,8 +379,7 @@ type nativeEmailDelivery struct {
 }
 
 type nativePasswordAuth struct {
-	Enabled bool                   `yaml:"enabled"`
-	Policy  tenants.PasswordPolicy `yaml:"policy"`
+	Enabled bool `yaml:"enabled"`
 }
 
 func decodeRequest(reader io.Reader) (request, error) {
@@ -600,8 +598,8 @@ func buildTenant(item contribution) (nativeTenant, error) {
 			RedirectURI:          resource.Tenant.AppleOAuth.RedirectURI,
 		}
 	}
-	if resource.Tenant.PasswordAuth.Enabled || resource.Tenant.PasswordAuth.Policy != (tenants.PasswordPolicy{}) {
-		tenant.PasswordAuth = &nativePasswordAuth{Enabled: resource.Tenant.PasswordAuth.Enabled, Policy: resource.Tenant.PasswordAuth.Policy}
+	if resource.Tenant.PasswordAuth.Enabled {
+		tenant.PasswordAuth = &nativePasswordAuth{Enabled: true}
 	}
 	if resource.Tenant.AccountManagement != nil {
 		account := *resource.Tenant.AccountManagement

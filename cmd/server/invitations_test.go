@@ -128,8 +128,14 @@ func TestManagementInvitationCompletesWithNormalSession(t *testing.T) {
 		invited.request("GET", authPath, nil, 404)
 		invited.request("GET", "/api/me", nil, 401)
 		invited.request("POST", "/auth/password/signup", map[string]any{"email": "invitee@example.com", "password": "correct horse battery staple"}, 404)
-		const chosenPassword = "my new invitation password"
+		const chosenPassword = "ab"
 		invited.request("POST", authPath, map[string]any{"token": "wrong", "password": chosenPassword}, 401)
+		rejected, rejectionHeaders := invited.request("POST", authPath, map[string]any{
+			"token": token, "password": chosenPassword, "password_policy": map[string]any{},
+		}, 400)
+		if rejected["error"] != "invalid_json" || len(rejectionHeaders.Values("Set-Cookie")) != 0 {
+			t.Fatal("an unexpected policy field must be rejected without a session")
+		}
 		accepted, _ := invited.request("POST", authPath, map[string]any{"token": token, "password": chosenPassword}, 200)
 		if accepted["user_id"] == "" || accepted["user_id"] == nil {
 			t.Fatal("acceptance did not return a signed-in profile")

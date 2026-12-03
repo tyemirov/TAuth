@@ -6,12 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tyemirov/tauth/internal/deploymentconfig"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+const provisioningConfigurationOperation = "configuration.provisioned"
 
 type provisioningInput struct {
 	Generation   int64           `json:"generation"`
@@ -65,7 +70,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		return resourceResult{}, err
 	}
 	digest := store.digest(encoded)
-	_, current, err := store.configuration(ctx.Request.Context(), tenant.ID, 0)
+	currentFile, current, err := store.configuration(ctx.Request.Context(), tenant.ID, 0)
 	if err != nil {
 		return resourceResult{}, err
 	}
@@ -95,6 +100,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		return resourceResult{}, failure(409, "tenant_suspended")
 	}
 	next := projection.Tenant
+	next.PasswordAuth.Policy = currentFile.PasswordAuth.Policy
 	if tenant.ActiveRevision != nil {
 		active, _, err := store.configuration(ctx.Request.Context(), tenant.ID, *tenant.ActiveRevision)
 		if err != nil {
@@ -104,7 +110,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		if err != nil {
 			return resourceResult{}, err
 		}
-		proposed, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{projection.Tenant}})
+		proposed, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{next}})
 		if err != nil {
 			return resourceResult{}, err
 		}
@@ -147,9 +153,69 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	if err := store.db.Create(&binding).Error; err != nil {
 		return resourceResult{}, failure(409, "contribution_binding_conflict")
 	}
-	if err := store.audit(ctx.Request.Context(), tenant.OwnerAccountID, tenant.ID, "configuration.provisioned", "succeeded", revision); err != nil {
+	if err := store.audit(ctx.Request.Context(), tenant.OwnerAccountID, tenant.ID, provisioningConfigurationOperation, "succeeded", revision); err != nil {
 		return resourceResult{}, err
 	}
 	view, err := store.configurationView(ctx.Request.Context(), tenant.ID)
 	return resourceResult{Status: 200, Body: view, ETag: configETag(revision)}, err
+}
+
+func isPasswordPolicyOnlyChange(file tenants.FileTenant, record configurationRecord, input configurationInput) bool {
+	if input.PasswordPolicy == nil || *input.PasswordPolicy == file.PasswordAuth.Policy {
+		return false
+	}
+	currentSessionTTL, _ := time.ParseDuration(file.SessionTTL)
+	nextSessionTTL, _ := time.ParseDuration(input.SessionTTL)
+	currentRefreshTTL, _ := time.ParseDuration(file.RefreshTTL)
+	nextRefreshTTL, _ := time.ParseDuration(input.RefreshTTL)
+	return input.GoogleWebClientID == file.GoogleWebClientID &&
+		slices.Equal(input.FrontendOrigins, file.TenantOrigins) &&
+		input.APIBaseURL == record.APIBaseURL &&
+		input.LocalDevelopment == record.LocalDevelopment &&
+		nextSessionTTL == currentSessionTTL &&
+		nextRefreshTTL == currentRefreshTTL
+}
+
+func (store *Store) passwordPolicyBindingMayAdvance(ctx context.Context, tenant tenantRecord, record configurationRecord) (bool, error) {
+	var binding provisioningBinding
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}).Take(&binding).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	activeRevision := int64(0)
+	if tenant.ActiveRevision != nil {
+		activeRevision = *tenant.ActiveRevision
+	}
+	if activeRevision < record.Revision {
+		var pending int64
+		if err := store.db.WithContext(ctx).Model(&auditEvent{}).
+			Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}).
+			Where(clause.Eq{Column: "operation", Value: provisioningConfigurationOperation}).
+			Where(clause.Gt{Column: "revision", Value: activeRevision}).
+			Where(clause.Lte{Column: "revision", Value: record.Revision}).
+			Count(&pending).Error; err != nil {
+			return false, err
+		}
+		if pending > 0 {
+			return false, failure(409, "configuration_provisioning_pending")
+		}
+	}
+	return binding.Revision == record.Revision, nil
+}
+
+func (store *Store) advancePasswordPolicyBinding(ctx context.Context, tenantID string, revision int64) error {
+	update := store.db.WithContext(ctx).Model(&provisioningBinding{}).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}).
+		Where(clause.Eq{Column: "revision", Value: revision - 1}).
+		Update("revision", revision)
+	if update.Error != nil {
+		return update.Error
+	}
+	if update.RowsAffected != 1 {
+		return failure(412, "provisioning_revision_conflict")
+	}
+	return nil
 }

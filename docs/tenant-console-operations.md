@@ -250,10 +250,10 @@ Session lifetimes range from one minute through one hour. Refresh lifetimes cann
 
 ### Password policy
 
-Password policy uses the same automatically persisted Configuration form and revision handling.
+Select a tenant, open **Configuration**, and expand **Password policy**. The console automatically saves valid edits in a configuration revision.
 The `password_policy` object accepts `minimum_length` from zero through 1024 Unicode code points and an optional `require_character_mix` flag for uppercase, lowercase, a digit, and punctuation or a symbol.
 An empty policy accepts any nonempty password exactly as entered. Omit `password_policy` from Configuration PUT to preserve it, or send `{}` to remove its requirements.
-Tenant files and provisioning contributions store this object under `password_auth.policy`.
+The console owns this setting. TAuth preserves it when a provisioning contribution changes other configuration. A contribution containing a policy is invalid.
 The policy applies to password signup, invitation acceptance, recovery, changes, and linking. Existing passwords continue to authenticate after a policy change.
 
 ### Native providers and email delivery

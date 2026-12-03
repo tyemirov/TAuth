@@ -255,6 +255,10 @@ func TestPasswordInvitationPreviewHTTP(t *testing.T) {
 		if response.StatusCode != http.StatusBadRequest {
 			t.Fatalf("extra request field: %d %v", response.StatusCode, payload)
 		}
+		response, payload = post("/auth/password/invitation-acceptances", fmt.Sprintf(`{"token":%q,"password":%q} {}`, issued.Token, invitationTestPassword))
+		if response.StatusCode != http.StatusBadRequest || payload["error"] != "invalid_json" || len(response.Cookies()) != 0 {
+			t.Fatalf("acceptance with trailing JSON: %d %v", response.StatusCode, payload)
+		}
 		response, payload = post("/auth/password/invitation-acceptances", fmt.Sprintf(`{"token":%q,"password":%q}`, issued.Token, invitationTestPassword))
 		if response.StatusCode != http.StatusOK || len(response.Cookies()) != 2 {
 			t.Fatalf("acceptance after HTTP previews: %d %v %v", response.StatusCode, payload, response.Cookies())

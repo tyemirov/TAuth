@@ -129,6 +129,12 @@ func TestHTTPPasswordCreationBoundaries(t *testing.T) {
 				if response.StatusCode != wantStatus {
 					t.Fatalf("%s status=%d want=%d", path, response.StatusCode, wantStatus)
 				}
+				if wantStatus == http.StatusBadRequest {
+					var payload map[string]string
+					if err := json.NewDecoder(response.Body).Decode(&payload); err != nil || payload["error"] != "invalid_json" || len(response.Cookies()) != 0 {
+						t.Fatalf("%s did not reject unsupported JSON: %v %v", path, payload, err)
+					}
+				}
 				if wantStatus == http.StatusUnprocessableEntity {
 					var payload struct {
 						Error   string                 `json:"error"`
@@ -140,15 +146,22 @@ func TestHTTPPasswordCreationBoundaries(t *testing.T) {
 					}
 				}
 			}
-			post("/auth/password/login", `{"email":"owner@example.com","password":"  "}`, http.StatusOK)
-			for _, password := range []string{"Aa0!", strings.Repeat("界", 15)} {
-				for _, request := range []struct{ path, body string }{
+			creationRequests := func(password string) []struct{ path, body string } {
+				return []struct{ path, body string }{
 					{"/auth/password/signup", fmt.Sprintf(`{"email":"new@example.com","password":%q}`, password)},
 					{"/auth/password/reset/complete", fmt.Sprintf(`{"token":%q,"password":%q}`, reset.Token, password)},
 					{"/auth/password/invitation-acceptances", fmt.Sprintf(`{"token":%q,"password":%q}`, invitation.Token, password)},
 					{"/auth/account/password/change", fmt.Sprintf(`{"current_password":"  ","new_password":%q}`, password)},
 					{"/auth/account/password/link/start", fmt.Sprintf(`{"email":"link@example.com","password":%q}`, password)},
-				} {
+				}
+			}
+			for _, request := range creationRequests("ab") {
+				post(request.path, strings.TrimSuffix(request.body, "}")+`,"password_policy":{}}`, http.StatusBadRequest)
+			}
+			post("/auth/password/login", `{"email":"owner@example.com","password":"  ","password_policy":{}}`, http.StatusBadRequest)
+			post("/auth/password/login", `{"email":"owner@example.com","password":"  "}`, http.StatusOK)
+			for _, password := range []string{"Aa0!", strings.Repeat("界", 15)} {
+				for _, request := range creationRequests(password) {
 					post(request.path, request.body, http.StatusUnprocessableEntity)
 				}
 			}
