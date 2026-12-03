@@ -104,7 +104,9 @@ func addPasswordUsers(request fixtureRequest, application *tenants.FileTenant, e
 			return fmt.Errorf("password_users requires a nonempty password: %w", err)
 		}
 		application.PasswordAuth.Enabled = true
-		application.PasswordAuth.Users = append(application.PasswordAuth.Users, tenants.FilePasswordUser{Email: email, DisplayName: user.DisplayName, PasswordHash: hash})
+		if request.PasswordRecovery == nil {
+			application.PasswordAuth.Users = append(application.PasswordAuth.Users, tenants.FilePasswordUser{Email: email, DisplayName: user.DisplayName, PasswordHash: hash})
+		}
 	}
 	return nil
 }

@@ -3,13 +3,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/tenants"
 )
 
@@ -53,6 +57,31 @@ func addPasswordRecovery(request fixtureRequest, application *tenants.FileTenant
 	delivery.PasswordLinkURL = request.Tenant.Origin + fixturePasswordLinkPath
 	delivery.ConnectionTimeoutSeconds = 1
 	delivery.OperationTimeoutSeconds = 1
+	return nil
+}
+
+func prepareRecoveryPasswordUsers(ctx context.Context, users *authkit.DatabaseUserStore, configured map[string]fixturePasswordUser, tenantID string, accounts map[string]fixtureAccountReceipt) error {
+	aliases := make([]string, 0, len(configured))
+	for alias := range configured {
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	for _, alias := range aliases {
+		user := configured[alias]
+		challenge, err := users.CreatePasswordSignup(ctx, tenantID, authkit.AccountPasswordRequest{UserEmail: user.Email, DisplayName: user.DisplayName, Password: user.Password}, time.Now().UTC().Add(time.Hour).Unix())
+		if err != nil {
+			return fmt.Errorf("create fixture recovery account %s: %w", alias, err)
+		}
+		profile, err := users.VerifyEmailChallenge(ctx, tenantID, challenge.Token)
+		if err != nil {
+			return fmt.Errorf("verify fixture recovery account %s: %w", alias, err)
+		}
+		userID, roles, err := users.UpsertAccountUser(ctx, tenantID, profile.AccountID, profile.UserEmail, profile.DisplayName, profile.AvatarURL)
+		if err != nil {
+			return fmt.Errorf("create fixture recovery profile %s: %w", alias, err)
+		}
+		accounts[alias] = fixtureAccountReceipt{UserID: userID, Email: profile.UserEmail, DisplayName: profile.DisplayName, AvatarURL: profile.AvatarURL, Roles: roles, State: profile.State}
+	}
 	return nil
 }
 

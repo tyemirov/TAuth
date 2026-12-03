@@ -347,6 +347,11 @@ func prepare(request fixtureRequest, application tenants.FileTenant, payload []b
 				}
 			}
 		}
+		if request.PasswordRecovery != nil {
+			if err := prepareRecoveryPasswordUsers(ctx, users, request.PasswordUsers, application.ID, accounts); err != nil {
+				return err
+			}
+		}
 		if request.PasswordInvitation != nil {
 			if err := preparePasswordInvitation(ctx, users, request.PasswordInvitation, application, owner.ID, directory); err != nil {
 				return err
