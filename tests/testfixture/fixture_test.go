@@ -411,6 +411,9 @@ func TestPublicFixtureCLI(t *testing.T) {
 			if !bool(application.PasswordAuth.Enabled) || !bool(account.Enabled) || bool(account.PasswordSignup.Enabled) {
 				t.Fatal("recovery fixture has unexpected account settings")
 			}
+			if len(application.PasswordAuth.Users) != 0 {
+				t.Fatal("recovery fixture must not retain startup password seeds")
+			}
 			if delivery.PasswordResetURL != "http://localhost:32123/app/?auth=reset" || delivery.ServerAddress != scenario.address || delivery.APIKey != "test-only" {
 				t.Fatal("recovery fixture has unexpected reset or notification settings")
 			}
@@ -426,6 +429,36 @@ func TestPublicFixtureCLI(t *testing.T) {
 				}
 			} else if delivery.PasswordInvitationURL != "" {
 				t.Fatal("recovery fixture unexpectedly enabled invitations")
+			}
+			if scenario.name == "password-recovery" {
+				users, err := authkit.NewDatabaseUserStore(t.Context(), "sqlite://"+filepath.Join(destination, "tauth.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				const email = "owner@test-fixture.invalid"
+				const oldPassword = "fixture-owner-password-only"
+				const newPassword = "fixture-owner-reset-password"
+				original, err := users.AuthenticatePassword(t.Context(), application.ID, email, oldPassword)
+				if err != nil {
+					t.Fatalf("authenticate prepared recovery user: %v", err)
+				}
+				challenge, err := users.StartPasswordReset(t.Context(), application.ID, email, time.Now().Add(15*time.Minute).Unix())
+				if err != nil {
+					t.Fatalf("start fixture password reset: %v", err)
+				}
+				reset, err := users.CompletePasswordReset(t.Context(), application.ID, challenge.Token, newPassword)
+				if err != nil || reset.AccountID != original.AccountID {
+					t.Fatalf("complete fixture password reset: %v", err)
+				}
+				if err := users.ReconcilePasswordCredentials(t.Context(), application.ID, nil); err != nil {
+					t.Fatalf("reconcile password credentials on restart: %v", err)
+				}
+				if _, err := users.AuthenticatePassword(t.Context(), application.ID, email, newPassword); err != nil {
+					t.Fatalf("reset password failed after reconciliation: %v", err)
+				}
+				if _, err := users.AuthenticatePassword(t.Context(), application.ID, email, oldPassword); !errors.Is(err, authkit.ErrPasswordCredentialInvalid) {
+					t.Fatalf("original password survived reset: %v", err)
+				}
 			}
 		})
 	}
