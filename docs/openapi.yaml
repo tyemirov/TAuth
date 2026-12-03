@@ -13,6 +13,34 @@ info:
 servers:
   - url: https://auth.example.com
 paths:
+  /auth/nonce:
+    post:
+      operationId: issueGoogleNonce
+      description: Issue a short-lived, single-use nonce for Google sign-in.
+      security: []
+      responses:
+        "200":
+          description: The issued nonce.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [nonce]
+                properties:
+                  nonce: {type: string, minLength: 1}
+        "429": {description: Nonce storage capacity is exhausted.}
+        "500": {description: Nonce issuance failed.}
+        "503":
+          description: Temporary storage contention prevented nonce insertion. The client can retry issuance.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error]
+                properties:
+                  error: {const: nonce_temporarily_unavailable}
   /auth/password/invitation-previews:
     post:
       operationId: previewPasswordInvitation

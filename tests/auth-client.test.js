@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const vm = require("node:vm");
+const { getEventListeners } = require("node:events");
 
 function restoreHintKey(baseUrl, tenantId = "") {
   return `tauth.restore.v1:${encodeURIComponent(baseUrl)}:${encodeURIComponent(tenantId)}`;
@@ -670,6 +671,180 @@ test("auth client nonce helper rejects invalid JSON payloads", async () => {
     context.requestNonce(),
     /tauth\.nonce_invalid/,
   );
+});
+
+for (const unavailableCount of [1, 2, 3, 4]) {
+  test(`auth client retries nonce 503 responses with three increasing delays (${unavailableCount} failures)`, async () => {
+    const fetch = createFetchWithQueue([
+      ...Array.from({ length: unavailableCount }, () => ({ status: 503 })),
+      { status: 200, body: { nonce: "recovered-nonce" } },
+    ]);
+    const context = await loadAuthClient(fetch, []);
+    const delays = [];
+    context.setTimeout = (callback, delay) => {
+      delays.push(delay);
+      queueMicrotask(callback);
+      return 1;
+    };
+    vm.runInContext("Math.random = () => 0.5", context);
+    await context.initAuthClient({ baseUrl: "https://auth.example.com", tenantId: "tenant-retry", bootstrapMode: "passive" });
+    if (unavailableCount === 4) {
+      await assert.rejects(context.requestNonce(), (error) => {
+        assert.equal(error.message, "tauth.nonce_failed");
+        assert.equal(error.status, undefined);
+        return true;
+      });
+    } else {
+      assert.equal(await context.requestNonce(), "recovered-nonce");
+    }
+    assert.equal(fetch.calls.length, Math.min(unavailableCount + 1, 4));
+    assert.deepEqual(delays, [312.5, 625, 1250].slice(0, Math.min(unavailableCount, 3)));
+    for (const call of fetch.calls) {
+      assert.equal(call.url, "https://auth.example.com/auth/nonce");
+      assert.equal(call.method, "POST");
+      assertHeader(call, "X-TAuth-Tenant", "tenant-retry");
+    }
+  });
+}
+
+for (const status of [400, 401, 403, 408, 429, 500, 502, 504]) {
+  test(`auth client nonce helper stops immediately on HTTP ${status}`, async () => {
+    const fetch = createFetchWithQueue([{ status }]);
+    const context = await loadAuthClient(fetch, []);
+    context.setTimeout = () => assert.fail("terminal response scheduled a retry");
+    await context.initAuthClient({ baseUrl: "https://auth.example.com", bootstrapMode: "passive" });
+    await assert.rejects(context.requestNonce(), /tauth\.nonce_failed/);
+    assert.equal(fetch.calls.length, 1);
+  });
+}
+
+test("auth client nonce retries retain the original destination and tenant during reinitialization", async () => {
+  const fetch = createFetchWithQueue([
+    { status: 503 },
+    { status: 200, body: { nonce: "old-tenant-nonce" } },
+    { status: 200, body: { nonce: "new-tenant-nonce" } },
+  ]);
+  const context = await loadAuthClient(fetch, []);
+  await context.initAuthClient({ baseUrl: "https://original.example.com", tenantId: "tenant-original", bootstrapMode: "passive" });
+  let resolveDelay;
+  context.setTimeout = (callback) => { resolveDelay = callback; return 1; };
+  const pendingNonce = context.requestNonce();
+  await new Promise(setImmediate);
+  assert.equal(typeof resolveDelay, "function");
+  await context.initAuthClient({ baseUrl: "https://replacement.example.com", tenantId: "tenant-replacement", bootstrapMode: "passive" });
+  resolveDelay();
+  assert.equal(await pendingNonce, "old-tenant-nonce");
+  assert.equal(await context.requestNonce(), "new-tenant-nonce");
+  assert.deepEqual(fetch.calls.map((call) => [call.url, call.headers["X-TAuth-Tenant"]]), [
+    ["https://original.example.com/auth/nonce", "tenant-original"],
+    ["https://original.example.com/auth/nonce", "tenant-original"],
+    ["https://replacement.example.com/auth/nonce", "tenant-replacement"],
+  ]);
+});
+
+test("auth client nonce helper stops immediately on network failure", async () => {
+  const unavailable = new Error("network unavailable");
+  const fetch = createFetchWithQueue([() => { throw unavailable; }]);
+  const context = await loadAuthClient(fetch, []);
+  context.setTimeout = () => assert.fail("network failure scheduled a retry");
+  await context.initAuthClient({ baseUrl: "https://auth.example.com", bootstrapMode: "passive" });
+  await assert.rejects(context.requestNonce(), (error) => error === unavailable);
+  assert.equal(fetch.calls.length, 1);
+});
+
+test("auth client cancels nonce backoff with the original abort reason", async () => {
+  const controller = new AbortController();
+  const fetch = createFetchWithQueue([(_url, options) => {
+    assert.equal(options.signal, controller.signal);
+    return createResponse(503);
+  }]);
+  const context = await loadAuthClient(fetch, []);
+  const staleLifecycle = new Error("mpr-ui.auth.stale_google_identity");
+  const pendingTimers = new Map();
+  const clearedTimers = [];
+  context.setTimeout = (callback) => {
+    pendingTimers.set(1, callback);
+    return 1;
+  };
+  context.clearTimeout = (timer) => {
+    clearedTimers.push(timer);
+    pendingTimers.delete(timer);
+  };
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    bootstrapMode: "passive",
+  });
+  const pendingNonce = context.requestNonce(controller.signal);
+  const cancellation = assert.rejects(pendingNonce, (error) => error === staleLifecycle);
+  await new Promise(setImmediate);
+  assert.equal(pendingTimers.size, 1);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+  controller.abort(staleLifecycle);
+  await new Promise(setImmediate);
+  assert.deepEqual(clearedTimers, [1]);
+  assert.equal(pendingTimers.size, 0);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+  await cancellation;
+  assert.equal(fetch.calls.length, 1);
+});
+
+test("auth client rejects an already aborted nonce request before sending it", async () => {
+  const fetch = createFetchWithQueue([]);
+  const context = await loadAuthClient(fetch, []);
+  const controller = new AbortController();
+  const reason = new Error("obsolete nonce request");
+  controller.abort(reason);
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    bootstrapMode: "passive",
+  });
+  await assert.rejects(context.requestNonce(controller.signal), (error) => error === reason);
+  assert.equal(fetch.calls.length, 0);
+});
+
+test("auth client removes the nonce backoff listener before the next request", async () => {
+  const controller = new AbortController();
+  const fetch = createFetchWithQueue([
+    { status: 503 },
+    (_url, options) => {
+      assert.equal(options.signal, controller.signal);
+      assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+      return createResponse(200, { nonce: "recovered-nonce" });
+    },
+  ]);
+  const context = await loadAuthClient(fetch, []);
+  context.setTimeout = (callback) => {
+    queueMicrotask(callback);
+    return 1;
+  };
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    bootstrapMode: "passive",
+  });
+  assert.equal(await context.requestNonce(controller.signal), "recovered-nonce");
+  assert.equal(fetch.calls.length, 2);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+});
+
+test("auth client checks cancellation after nonce backoff before retrying", async () => {
+  const controller = new AbortController();
+  const reason = new Error("obsolete nonce request");
+  const fetch = createFetchWithQueue([{ status: 503 }]);
+  const context = await loadAuthClient(fetch, []);
+  context.setTimeout = (callback) => {
+    queueMicrotask(() => {
+      callback();
+      controller.abort(reason);
+    });
+    return 1;
+  };
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    bootstrapMode: "passive",
+  });
+  await assert.rejects(context.requestNonce(controller.signal), (error) => error === reason);
+  assert.equal(fetch.calls.length, 1);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
 });
 
 test("auth client exchanges Google credential and updates profile", async () => {

@@ -8,12 +8,19 @@ import (
 	"io"
 	"time"
 
+	sqliteDriver "github.com/glebarez/go-sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-const nonceTokenTableName = "nonce_tokens"
+const (
+	nonceTokenTableName   = "nonce_tokens"
+	sqliteBusyPrimaryCode = 5
+	sqlitePrimaryCodeMask = 0xff
+)
 
 var errNonceStoreTTLResolverMissing = errors.New("nonce_store.ttl_resolver_missing")
+var errNonceTemporarilyUnavailable = errors.New("nonce_store.temporarily_unavailable")
 
 // DatabaseNonceStore persists nonces using GORM.
 type DatabaseNonceStore struct {
@@ -81,11 +88,13 @@ func (store *DatabaseNonceStore) Issue(ctx context.Context, tenantID string) (st
 		IssuedAtUnix: now.Unix(),
 	}
 	var capacityErr error
+	writerAcquired := false
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockTransientCapacity(tx, nonceStoreErrorPrefix); err != nil {
 			return err
 		}
-		if err := tx.Where("expires_unix <= ?", now.Unix()).Delete(&nonceRecord{}).Error; err != nil {
+		writerAcquired = true
+		if err := tx.Where(clause.Lte{Column: "expires_unix", Value: now.Unix()}).Delete(&nonceRecord{}).Error; err != nil {
 			return err
 		}
 		capacityErr = checkTransientCapacity(tx, &nonceRecord{}, tenantID, transientTenantCapacity, transientGlobalCapacity)
@@ -98,6 +107,10 @@ func (store *DatabaseNonceStore) Issue(ctx context.Context, tenantID string) (st
 		return tx.Create(&record).Error
 	})
 	if err != nil {
+		var sqliteError *sqliteDriver.Error
+		if !writerAcquired && store.driverLabel == "sqlite" && errors.As(err, &sqliteError) && sqliteError.Code()&sqlitePrimaryCodeMask == sqliteBusyPrimaryCode {
+			err = errors.Join(errNonceTemporarilyUnavailable, err)
+		}
 		return "", fmt.Errorf("nonce_store.issue: %w", err)
 	}
 	if capacityErr != nil {
@@ -111,7 +124,7 @@ func (store *DatabaseNonceStore) Consume(ctx context.Context, tenantID string, t
 	hashValue := hashOpaque(token)
 	nowUnix := store.now().UTC().Unix()
 	result := store.db.WithContext(ctx).
-		Where("tenant_id = ? AND token_hash = ? AND expires_unix > ?", tenantID, hashValue, nowUnix).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_hash", Value: hashValue}, clause.Gt{Column: "expires_unix", Value: nowUnix}).
 		Delete(&nonceRecord{})
 	if result.Error != nil {
 		return fmt.Errorf("%s.consume.%s: %w", nonceStoreErrorPrefix, store.driverLabel, result.Error)
@@ -120,7 +133,7 @@ func (store *DatabaseNonceStore) Consume(ctx context.Context, tenantID string, t
 		// A failed admission cannot authorize a credential operation. This read
 		// only distinguishes an expired token from an absent or consumed token.
 		var record nonceRecord
-		queryErr := store.db.WithContext(ctx).Where("tenant_id = ? AND token_hash = ?", tenantID, hashValue).Take(&record).Error
+		queryErr := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_hash", Value: hashValue}).Take(&record).Error
 		if queryErr != nil && !errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("%s.consume.%s: %w", nonceStoreErrorPrefix, store.driverLabel, queryErr)
 		}
@@ -138,7 +151,7 @@ func (store *DatabaseNonceStore) Consume(ctx context.Context, tenantID string, t
 func (store *DatabaseNonceStore) purgeExpired(ctx context.Context, tenantID string) error {
 	nowUnix := store.now().UTC().Unix()
 	purgeErr := store.db.WithContext(ctx).
-		Where("tenant_id = ? AND expires_unix <= ?", tenantID, nowUnix).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Lte{Column: "expires_unix", Value: nowUnix}).
 		Delete(&nonceRecord{}).Error
 	if purgeErr != nil {
 		return fmt.Errorf("%s.purge.%s: %w", nonceStoreErrorPrefix, store.driverLabel, purgeErr)

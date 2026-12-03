@@ -760,19 +760,63 @@
     return /** @type {Record<string, unknown>} */ (payload);
   }
 
+  var nonceRetryDelaysMilliseconds = Object.freeze([250, 500, 1000]);
+  var nonceRetryJitterRatio = 0.5;
+
   /**
+   * @param {AbortSignal=} signal
    * @returns {Promise<string>}
    */
-  async function requestNonce() {
+  async function requestNonce(signal) {
+    if (signal) {
+      signal.throwIfAborted();
+    }
     var endpoints = getAuthEndpoints();
-    var response = await fetch(endpoints.nonceUrl, {
+    /** @type {RequestInit} */
+    var requestOptions = {
       method: "POST",
       credentials: "include",
+      signal: signal,
       headers: withTenantHeader({
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
       }),
-    });
+    };
+    var response = await fetch(endpoints.nonceUrl, requestOptions);
+    for (
+      var retryIndex = 0;
+      response.status === 503 && retryIndex < nonceRetryDelaysMilliseconds.length;
+      retryIndex += 1
+    ) {
+      var delayMilliseconds = nonceRetryDelaysMilliseconds[retryIndex] *
+        (1 + Math.random() * nonceRetryJitterRatio);
+      await new Promise(function waitForNonceRetry(resolve, reject) {
+        if (signal) {
+          signal.throwIfAborted();
+        }
+        var timerId = setTimeout(function completeNonceRetryDelay() {
+          if (signal) {
+            signal.removeEventListener("abort", abortNonceRetryDelay);
+          }
+          resolve(undefined);
+        }, delayMilliseconds);
+        function abortNonceRetryDelay() {
+          clearTimeout(timerId);
+          signal.removeEventListener("abort", abortNonceRetryDelay);
+          reject(signal.reason);
+        }
+        if (signal) {
+          signal.addEventListener("abort", abortNonceRetryDelay, { once: true });
+        }
+      });
+      if (signal) {
+        signal.throwIfAborted();
+      }
+      response = await fetch(endpoints.nonceUrl, requestOptions);
+    }
+    if (signal) {
+      signal.throwIfAborted();
+    }
     if (!response.ok) {
       throw new Error("tauth.nonce_failed");
     }
@@ -780,7 +824,13 @@
     try {
       payload = await response.json();
     } catch (error) {
+      if (signal) {
+        signal.throwIfAborted();
+      }
       throw new Error("tauth.nonce_invalid");
+    }
+    if (signal) {
+      signal.throwIfAborted();
     }
     if (
       !payload ||

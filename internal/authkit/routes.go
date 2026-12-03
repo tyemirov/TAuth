@@ -119,6 +119,7 @@ const (
 	errorPasswordCredentialInvalid         = "invalid_credentials"
 	errorAccountManagementNotConfigured    = "account_management_not_configured"
 	errorTransientCapacity                 = "transient_capacity"
+	errorNonceTemporarilyUnavailable       = "nonce_temporarily_unavailable"
 	errorPasswordSignupNotConfigured       = "password_signup_not_configured"
 	errorEmailChallengeDeliveryFailed      = "email_challenge_delivery_failed"
 	errorEmailVerificationDeliveryMissing  = "email_verification_delivery_not_configured"
@@ -352,6 +353,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				return
 			}
 			logAuthError("auth.nonce.issue_failed", issueErr)
+			if errors.Is(issueErr, errNonceTemporarilyUnavailable) {
+				contextGin.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": errorNonceTemporarilyUnavailable})
+				return
+			}
 			contextGin.AbortWithStatus(http.StatusInternalServerError)
 			return
 		}
