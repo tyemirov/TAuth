@@ -176,42 +176,13 @@ test(
       );
     });
     await page.setRequestInterception(true);
-    let holdNextRead = false,
-      heldRead = null,
-      holdNextRename = false,
-      heldRename = null,
-      holdNextSave = false,
-      failNextSave = false,
-      heldSave = null;
+    let holdNextRename = false,
+      heldRename = null;
     page.on("request", (request) => {
-      if (
-        holdNextRead &&
-        request.method() === "GET" &&
-        request.url().endsWith("/configuration")
-      ) {
-        holdNextRead = false;
-        heldRead = request;
-        return;
-      }
       if (holdNextRename && request.method() === "PATCH") {
         holdNextRename = false;
         heldRename = request;
         return;
-      }
-      if (
-        request.method() === "PUT" &&
-        request.url().endsWith("/configuration")
-      ) {
-        if (failNextSave) {
-          failNextSave = false;
-          void request.abort("failed");
-          return;
-        }
-        if (holdNextSave) {
-          holdNextSave = false;
-          heldSave = request;
-          return;
-        }
       }
       if (request.url().startsWith("https://accounts.google.com/")) {
         void request.respond({
@@ -961,6 +932,85 @@ test(
       ),
       "fixture-app",
     );
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "owner workspace creates an App and tenant and isolates a second owner",
+  { timeout: 60000 },
+  async (t) => {
+    const browser = await puppeteer.launch({
+      headless: true,
+      args: [
+        "--no-sandbox",
+        "--no-proxy-server",
+        "--ignore-certificate-errors",
+        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
+      ],
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    t.after(async () => {
+      if (errors.length) console.error(errors.join("\n"));
+    });
+    page.on("console", (message) => {
+      if (message.type() === "error") console.error(message.text());
+    });
+    await page.setRequestInterception(true);
+    let holdNextRead = false,
+      heldRead = null,
+      holdNextRename = false,
+      heldRename = null,
+      holdNextSave = false,
+      failNextSave = false,
+      heldSave = null;
+    page.on("request", (request) => {
+      if (
+        holdNextRead &&
+        request.method() === "GET" &&
+        request.url().endsWith("/configuration")
+      ) {
+        holdNextRead = false;
+        heldRead = request;
+        return;
+      }
+      if (holdNextRename && request.method() === "PATCH") {
+        holdNextRename = false;
+        heldRename = request;
+        return;
+      }
+      if (
+        request.method() === "PUT" &&
+        request.url().endsWith("/configuration")
+      ) {
+        if (failNextSave) {
+          failNextSave = false;
+          void request.abort("failed");
+          return;
+        }
+        if (holdNextSave) {
+          holdNextSave = false;
+          heldSave = request;
+          return;
+        }
+      }
+      if (request.url().startsWith("https://accounts.google.com/")) {
+        void request.respond({
+          status: 200,
+          contentType: "text/javascript",
+          body: googleScript,
+        });
+      } else void request.continue();
+    });
+    await page.goto(process.env.TAUTH_CONSOLE_URL);
+    await page.waitForSelector("#fixture-google-login", { visible: true });
+    await page.click("#fixture-google-login");
+    await page.waitForSelector("#workspace:not([hidden])");
+    await chooseApp(page, "fixture-app");
+    await page.waitForSelector('[data-tenant="imported-browser"]');
     await page.click("#create-app");
     await page.type("#app-name", "Separate App");
     await page.click("#confirm-app");

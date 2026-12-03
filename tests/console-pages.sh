@@ -10,8 +10,8 @@ git ls-files --cached --others --exclude-standard --deduplicate -z -- docker/pag
       printf '%s\0' "${source}"
     fi
   done |
-  tar --null -T - -cf - |
-  tar -xf - -C "${scratch}/source"
+  tar --null -T - -cf "${scratch}/source.tar"
+tar -xf "${scratch}/source.tar" -C "${scratch}/source"
 artifact="${scratch}/artifact"
 docker build --file "${scratch}/source/docker/pages/Dockerfile" --target pages --output "type=local,dest=${artifact}" "${scratch}/source"
 for asset in index.html tauth.js app/index.html app/workspace.js app/integration.js app/client.js app/runtime.json app/vendor/mpr-ui.js app/vendor/mpr-ui.css; do
