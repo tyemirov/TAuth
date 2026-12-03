@@ -213,6 +213,11 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Features
 
+- [x] [F024] (P1) {F020,F022} Prepare an isolated password invitation for consumer acceptance tests.
+  Extend the test fixture command with an optional synthetic recipient and loopback setup path. Store a pending invitation through the existing TAuth store and export the setup URL in a dedicated fixture file.
+  Public CLI checks verified rejected inputs, repeatable preview, single-use acceptance, and password login. PoodleScanner F017 verified the same path through Chromium and the ordinary TAuth service.
+  The fixture can also prepare password recovery for a synthetic account with a loopback notification endpoint. The CLI tests verify the tenant configuration and input validation. PoodleScanner F017 verified password reset from a notification captured through the Pingwin gRPC contract. The fixture keeps public sign-up disabled.
+
 - [x] [F023] (P1) Configure an optional tenant password policy.
   Goal:
   Accept exact nonempty passwords by default and let tenant owners set a minimum length or require a character mix.

@@ -61,12 +61,14 @@ type fixtureAccountReceipt struct {
 
 // fixtureRequest is the closed input contract for an isolated application fixture.
 type fixtureRequest struct {
-	Schema        string                         `json:"schema"`
-	TestOnly      bool                           `json:"test_only"`
-	AppID         string                         `json:"app_id"`
-	Accounts      map[string]fixtureAccount      `json:"accounts"`
-	PasswordUsers map[string]fixturePasswordUser `json:"password_users"`
-	Server        struct {
+	Schema             string                         `json:"schema"`
+	TestOnly           bool                           `json:"test_only"`
+	AppID              string                         `json:"app_id"`
+	Accounts           map[string]fixtureAccount      `json:"accounts"`
+	PasswordUsers      map[string]fixturePasswordUser `json:"password_users"`
+	PasswordInvitation *fixturePasswordInvitation     `json:"password_invitation"`
+	PasswordRecovery   *fixturePasswordRecovery       `json:"password_recovery"`
+	Server             struct {
 		ListenAddr string `json:"listen_addr"`
 	} `json:"server"`
 	Tenant struct {
@@ -232,6 +234,12 @@ func validateRequest(request fixtureRequest) (tenants.FileTenant, error) {
 	if err := addPasswordUsers(request, &application, emails); err != nil {
 		return tenants.FileTenant{}, err
 	}
+	if err := addPasswordInvitation(request, &application, emails); err != nil {
+		return tenants.FileTenant{}, err
+	}
+	if err := addPasswordRecovery(request, &application); err != nil {
+		return tenants.FileTenant{}, err
+	}
 	if _, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{application}}); err != nil {
 		return tenants.FileTenant{}, fmt.Errorf("validate fixture tenant: %w", err)
 	}
@@ -294,7 +302,7 @@ func prepare(request fixtureRequest, application tenants.FileTenant, payload []b
 		return fmt.Errorf("activate fixture application: %w", err)
 	}
 	accounts := map[string]fixtureAccountReceipt{}
-	if len(request.Accounts) > 0 || len(request.PasswordUsers) > 0 {
+	if len(request.Accounts) > 0 || len(request.PasswordUsers) > 0 || request.PasswordInvitation != nil {
 		users, err := authkit.NewDatabaseUserStore(ctx, databaseURL)
 		if err != nil {
 			return fmt.Errorf("open fixture accounts: %w", err)
@@ -337,6 +345,16 @@ func prepare(request fixtureRequest, application tenants.FileTenant, payload []b
 				if strings.ToLower(user.Email) == configured.Email {
 					accounts[alias] = fixtureAccountReceipt{UserID: userID, Email: profile.UserEmail, DisplayName: profile.DisplayName, AvatarURL: profile.AvatarURL, Roles: roles, State: profile.State}
 				}
+			}
+		}
+		if request.PasswordRecovery != nil {
+			if err := prepareRecoveryPasswordUsers(ctx, users, request.PasswordUsers, application.ID, accounts); err != nil {
+				return err
+			}
+		}
+		if request.PasswordInvitation != nil {
+			if err := preparePasswordInvitation(ctx, users, request.PasswordInvitation, application, owner.ID, directory); err != nil {
+				return err
 			}
 		}
 

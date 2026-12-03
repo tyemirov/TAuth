@@ -3,8 +3,10 @@ package testfixture_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/tyemirov/tauth/internal/authkit"
+	"github.com/tyemirov/tauth/internal/controlplane"
 	"github.com/tyemirov/tauth/pkg/sessionvalidator"
 	"gopkg.in/yaml.v3"
 )
@@ -190,7 +194,328 @@ func TestPublicFixtureCLI(t *testing.T) {
 		if len(receipt["accounts"].(map[string]any)) != 0 {
 			t.Fatal("omitted accounts created application users")
 		}
+		if _, err := os.Stat(filepath.Join(destination, "invitation.json")); !os.IsNotExist(err) {
+			t.Fatalf("omitted invitation created invitation output: %v", err)
+		}
 	})
+
+	t.Run("password-invitation", func(t *testing.T) {
+		var invited map[string]any
+		if err := json.Unmarshal(encoded, &invited); err != nil {
+			t.Fatal(err)
+		}
+		delete(invited, "accounts")
+		delete(invited, "password_users")
+		invited["password_invitation"] = map[string]any{"email": "Invitee@Example.com", "setup_path": "/app/?auth=invitation"}
+		input, err := json.Marshal(invited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		destination := filepath.Join(scratch, "invited")
+		if output, err := invoke(input, destination); err != nil {
+			t.Fatalf("prepare invitation fixture: %v\n%s", err, output)
+		}
+		output, err := os.ReadFile(filepath.Join(destination, "invitation.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var invitation struct {
+			Email string `json:"email"`
+			URL   string `json:"url"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(output))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&invitation); err != nil {
+			t.Fatal(err)
+		}
+		setupURL, err := url.Parse(invitation.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fragment, err := url.ParseQuery(setupURL.Fragment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := fragment.Get("token")
+		if invitation.Email != "invitee@example.com" || token == "" || setupURL.Scheme != "http" || setupURL.Host != "localhost:32123" || setupURL.Path != "/app/" || setupURL.RawQuery != "auth=invitation" {
+			t.Fatal("invitation output has an unexpected recipient or setup URL")
+		}
+		for _, name := range []string{"receipt.json", "service.yaml", "validator.yaml", "tauth.db"} {
+			content, err := os.ReadFile(filepath.Join(destination, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(content, []byte(token)) {
+				t.Fatalf("invitation token exposed in %s", name)
+			}
+		}
+		serviceBytes, err := os.ReadFile(filepath.Join(destination, "service.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var service struct {
+			Server struct {
+				Key string `yaml:"tenant_encryption_key"`
+			} `yaml:"server"`
+		}
+		if err := yaml.Unmarshal(serviceBytes, &service); err != nil {
+			t.Fatal(err)
+		}
+		databaseURL := "sqlite://" + filepath.Join(destination, "tauth.db")
+		store, err := controlplane.Open(t.Context(), databaseURL, service.Server.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := store.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		tenants, err := store.ApplicationTenants(t.Context())
+		if err != nil || len(tenants.Tenants) != 1 {
+			t.Fatalf("read invitation tenant: %v", err)
+		}
+		application := tenants.Tenants[0]
+		if !bool(application.PasswordAuth.Enabled) || bool(application.AccountManagement.Enabled) || bool(application.AccountManagement.PasswordSignup.Enabled) || application.AccountManagement.EmailDelivery.PasswordInvitationURL != "http://localhost:32123/app/?auth=invitation" {
+			t.Fatal("invitation tenant has unexpected password or account settings")
+		}
+		users, err := authkit.NewDatabaseUserStore(t.Context(), databaseURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for index := 0; index < 2; index++ {
+			email, err := users.PreviewPasswordInvitation(t.Context(), row.ID, token, nil)
+			if err != nil || email != invitation.Email {
+				t.Fatalf("persisted invitation preview: %v", err)
+			}
+		}
+		if _, err := users.EnsurePasswordAccount(t.Context(), row.ID, invitation.Email); !errors.Is(err, authkit.ErrPasswordCredentialInvalid) {
+			t.Fatalf("pending invitation created credentials: %v", err)
+		}
+		if _, err := users.CompletePasswordInvitation(t.Context(), row.ID, token, "chosen-fixture-password", nil); err != nil {
+			t.Fatalf("accept persisted invitation: %v", err)
+		}
+		if _, err := users.AuthenticatePassword(t.Context(), row.ID, invitation.Email, "chosen-fixture-password"); err != nil {
+			t.Fatalf("authenticate chosen password: %v", err)
+		}
+		if _, err := users.CompletePasswordInvitation(t.Context(), row.ID, token, "another-fixture-password", nil); !errors.Is(err, authkit.ErrAccountChallengeInvalid) {
+			t.Fatalf("accepted invitation reused: %v", err)
+		}
+	})
+
+	for _, scenario := range []string{"invitation-null", "invitation-unknown", "invitation-email", "invitation-email-whitespace", "invitation-provider-conflict", "invitation-password-conflict", "invitation-missing-path", "invitation-absolute-path", "invitation-relative-path", "invitation-network-path", "invitation-backslash", "invitation-fragment", "invitation-empty-fragment"} {
+		t.Run(scenario, func(t *testing.T) {
+			var invalid map[string]any
+			if err := json.Unmarshal(encoded, &invalid); err != nil {
+				t.Fatal(err)
+			}
+			invitation := map[string]any{"email": "invitee@example.com", "setup_path": "/app/?auth=invitation"}
+			invalid["password_invitation"] = invitation
+			switch scenario {
+			case "invitation-null":
+				invalid["password_invitation"] = nil
+			case "invitation-unknown":
+				invitation["token"] = "injected"
+			case "invitation-email":
+				invitation["email"] = "person@production.example"
+			case "invitation-email-whitespace":
+				invitation["email"] = " invitee@example.com"
+			case "invitation-provider-conflict":
+				invitation["email"] = "WRITER@example.com"
+			case "invitation-password-conflict":
+				invitation["email"] = "OWNER@test-fixture.invalid"
+			case "invitation-missing-path":
+				delete(invitation, "setup_path")
+			case "invitation-absolute-path":
+				invitation["setup_path"] = "https://remote.invalid/app/"
+			case "invitation-relative-path":
+				invitation["setup_path"] = "app/"
+			case "invitation-network-path":
+				invitation["setup_path"] = "//remote.invalid/app/"
+			case "invitation-backslash":
+				invitation["setup_path"] = "/\\remote.invalid/app/"
+			case "invitation-fragment":
+				invitation["setup_path"] = "/app/#token=chosen"
+			case "invitation-empty-fragment":
+				invitation["setup_path"] = "/app/#"
+			}
+			input, err := json.Marshal(invalid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			destination := filepath.Join(scratch, scenario)
+			if output, err := invoke(input, destination); err == nil {
+				t.Fatalf("invalid invitation fixture accepted: %s", output)
+			}
+			if _, err := os.Stat(destination); !os.IsNotExist(err) {
+				t.Fatalf("invalid invitation fixture left output: %v", err)
+			}
+		})
+	}
+
+	for _, scenario := range []struct {
+		name       string
+		address    string
+		invitation bool
+	}{
+		{name: "password-recovery", address: "127.0.0.1:50051"},
+		{name: "password-recovery-localhost", address: "localhost:50051"},
+		{name: "password-recovery-ipv6", address: "[::1]:50051"},
+		{name: "password-recovery-invitation", address: "127.0.0.1:50051", invitation: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var recovery map[string]any
+			if err := json.Unmarshal(encoded, &recovery); err != nil {
+				t.Fatal(err)
+			}
+			recovery["password_recovery"] = map[string]any{"reset_path": "/app/?auth=reset", "notification_address": scenario.address}
+			if scenario.invitation {
+				recovery["password_invitation"] = map[string]any{"email": "invitee@example.com", "setup_path": "/app/?auth=invitation"}
+			}
+			input, err := json.Marshal(recovery)
+			if err != nil {
+				t.Fatal(err)
+			}
+			destination := filepath.Join(scratch, scenario.name)
+			if output, err := invoke(input, destination); err != nil {
+				t.Fatalf("prepare recovery fixture: %v\n%s", err, output)
+			}
+			serviceBytes, err := os.ReadFile(filepath.Join(destination, "service.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var service struct {
+				Server struct {
+					Key string `yaml:"tenant_encryption_key"`
+				} `yaml:"server"`
+			}
+			if err := yaml.Unmarshal(serviceBytes, &service); err != nil {
+				t.Fatal(err)
+			}
+			store, err := controlplane.Open(t.Context(), "sqlite://"+filepath.Join(destination, "tauth.db"), service.Server.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			document, err := store.ApplicationTenants(t.Context())
+			if err != nil || len(document.Tenants) != 1 {
+				t.Fatalf("read recovery fixture tenant: %v", err)
+			}
+			application := document.Tenants[0]
+			account := application.AccountManagement
+			delivery := account.EmailDelivery
+			if !bool(application.PasswordAuth.Enabled) || !bool(account.Enabled) || bool(account.PasswordSignup.Enabled) {
+				t.Fatal("recovery fixture has unexpected account settings")
+			}
+			if len(application.PasswordAuth.Users) != 0 {
+				t.Fatal("recovery fixture must not retain startup password seeds")
+			}
+			if delivery.PasswordResetURL != "http://localhost:32123/app/?auth=reset" || delivery.ServerAddress != scenario.address || delivery.APIKey != "test-only" {
+				t.Fatal("recovery fixture has unexpected reset or notification settings")
+			}
+			if delivery.EmailVerificationURL != "http://localhost:32123/_tauth-test-fixture/verify-email" || delivery.PasswordLinkURL != "http://localhost:32123/_tauth-test-fixture/link-password" {
+				t.Fatal("recovery fixture must reserve distinct unused challenge paths")
+			}
+			if scenario.invitation {
+				if delivery.PasswordInvitationURL != "http://localhost:32123/app/?auth=invitation" {
+					t.Fatal("recovery fixture lost invitation setup")
+				}
+				if _, err := os.Stat(filepath.Join(destination, "invitation.json")); err != nil {
+					t.Fatal(err)
+				}
+			} else if delivery.PasswordInvitationURL != "" {
+				t.Fatal("recovery fixture unexpectedly enabled invitations")
+			}
+			if scenario.name == "password-recovery" {
+				users, err := authkit.NewDatabaseUserStore(t.Context(), "sqlite://"+filepath.Join(destination, "tauth.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				const email = "owner@test-fixture.invalid"
+				const oldPassword = "fixture-owner-password-only"
+				const newPassword = "fixture-owner-reset-password"
+				original, err := users.AuthenticatePassword(t.Context(), application.ID, email, oldPassword)
+				if err != nil {
+					t.Fatalf("authenticate prepared recovery user: %v", err)
+				}
+				challenge, err := users.StartPasswordReset(t.Context(), application.ID, email, time.Now().Add(15*time.Minute).Unix())
+				if err != nil {
+					t.Fatalf("start fixture password reset: %v", err)
+				}
+				reset, err := users.CompletePasswordReset(t.Context(), application.ID, challenge.Token, newPassword)
+				if err != nil || reset.AccountID != original.AccountID {
+					t.Fatalf("complete fixture password reset: %v", err)
+				}
+				if err := users.ReconcilePasswordCredentials(t.Context(), application.ID, nil); err != nil {
+					t.Fatalf("reconcile password credentials on restart: %v", err)
+				}
+				if _, err := users.AuthenticatePassword(t.Context(), application.ID, email, newPassword); err != nil {
+					t.Fatalf("reset password failed after reconciliation: %v", err)
+				}
+				if _, err := users.AuthenticatePassword(t.Context(), application.ID, email, oldPassword); !errors.Is(err, authkit.ErrPasswordCredentialInvalid) {
+					t.Fatalf("original password survived reset: %v", err)
+				}
+			}
+		})
+	}
+
+	for _, scenario := range []struct {
+		name  string
+		field string
+		value any
+	}{
+		{name: "recovery-null"},
+		{name: "recovery-unknown", field: "api_key", value: "unowned"},
+		{name: "recovery-missing-path", field: "reset_path"},
+		{name: "recovery-absolute-path", field: "reset_path", value: "https://remote.invalid/app/"},
+		{name: "recovery-relative-path", field: "reset_path", value: "app/"},
+		{name: "recovery-network-path", field: "reset_path", value: "//remote.invalid/app/"},
+		{name: "recovery-backslash", field: "reset_path", value: "/\\remote.invalid/app/"},
+		{name: "recovery-fragment", field: "reset_path", value: "/app/#token=injected"},
+		{name: "recovery-empty-fragment", field: "reset_path", value: "/app/#"},
+		{name: "recovery-path-whitespace", field: "reset_path", value: " /app/"},
+		{name: "recovery-missing-address", field: "notification_address"},
+		{name: "recovery-remote-address", field: "notification_address", value: "notifications.invalid:50051"},
+		{name: "recovery-wildcard-address", field: "notification_address", value: "0.0.0.0:50051"},
+		{name: "recovery-nonloopback-address", field: "notification_address", value: "192.0.2.1:50051"},
+		{name: "recovery-no-port", field: "notification_address", value: "localhost"},
+		{name: "recovery-zero-port", field: "notification_address", value: "localhost:0"},
+		{name: "recovery-large-port", field: "notification_address", value: "localhost:65536"},
+		{name: "recovery-named-port", field: "notification_address", value: "localhost:grpc"},
+		{name: "recovery-url-address", field: "notification_address", value: "http://localhost:50051"},
+		{name: "recovery-address-whitespace", field: "notification_address", value: "localhost:50051 "},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var invalid map[string]any
+			if err := json.Unmarshal(encoded, &invalid); err != nil {
+				t.Fatal(err)
+			}
+			recovery := map[string]any{"reset_path": "/app/?auth=reset", "notification_address": "127.0.0.1:50051"}
+			invalid["password_recovery"] = recovery
+			if scenario.name == "recovery-null" {
+				invalid["password_recovery"] = nil
+			} else if scenario.value == nil {
+				delete(recovery, scenario.field)
+			} else {
+				recovery[scenario.field] = scenario.value
+			}
+			input, err := json.Marshal(invalid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			destination := filepath.Join(scratch, scenario.name)
+			if output, err := invoke(input, destination); err == nil {
+				t.Fatalf("invalid recovery fixture accepted: %s", output)
+			}
+			if _, err := os.Stat(destination); !os.IsNotExist(err) {
+				t.Fatalf("invalid recovery fixture left output: %v", err)
+			}
+		})
+	}
 
 	for _, scenario := range []string{"password-null", "password-user-null", "password-field-null", "password-unknown", "password-empty", "password-email", "password-empty-name", "password-alias", "password-alias-collision", "password-duplicate-email", "provider-password-duplicate-email", "duplicate-alias-json", "duplicate-field-json"} {
 		t.Run(scenario, func(t *testing.T) {
