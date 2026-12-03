@@ -156,6 +156,42 @@ func TestPasswordInvitationPreviewTransportNoStore(t *testing.T) {
 	}
 }
 
+func TestHTTPPasswordInvitationAcceptsExactPassword(t *testing.T) {
+	invitationStoreCases(t, func(t *testing.T, store invitationTestStore, now *time.Time) {
+		config := newTestServerConfig()
+		config.TenantID = "tenant"
+		config.PasswordAuthEnabled = true
+		config.PasswordInvitationURL = "https://app.example/invitation"
+		router := gin.New()
+		MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, store, newTestPasswordResetDispatcher(t), nil, nil)
+		server := httptest.NewTLSServer(router)
+		t.Cleanup(server.Close)
+
+		for _, scenario := range []struct{ name, password string }{
+			{"short", "x"},
+			{"spaces", "  \t "},
+			{"unicode", " e\u0301界 "},
+			{"long", strings.Repeat("界", 30) + "b"},
+		} {
+			t.Run(scenario.name, func(t *testing.T) {
+				email := scenario.name + "@example.com"
+				issued, err := store.IssuePasswordInvitation(context.Background(), config.TenantID, "owner", scenario.name, email, now.Add(time.Hour))
+				if err != nil {
+					t.Fatal(err)
+				}
+				accepted := oneTimePost(t, server, "/auth/password/invitation-acceptances", fmt.Sprintf(`{"token":%q,"password":%q}`, issued.Token, scenario.password))
+				if accepted.StatusCode != http.StatusOK || len(accepted.Cookies()) == 0 {
+					t.Fatalf("invite acceptance status=%d", accepted.StatusCode)
+				}
+				loggedIn := oneTimePost(t, server, "/auth/password/login", fmt.Sprintf(`{"email":%q,"password":%q}`, email, scenario.password))
+				if loggedIn.StatusCode != http.StatusOK || len(loggedIn.Cookies()) == 0 {
+					t.Fatalf("exact password login status=%d", loggedIn.StatusCode)
+				}
+			})
+		}
+	})
+}
+
 func TestPasswordInvitationPreviewHTTP(t *testing.T) {
 	invitationStoreCases(t, func(t *testing.T, store invitationTestStore, now *time.Time) {
 		config := newTestServerConfig()
@@ -218,6 +254,10 @@ func TestPasswordInvitationPreviewHTTP(t *testing.T) {
 		response, payload := post("/auth/password/invitation-previews", fmt.Sprintf(`{"token":%q,"email":"changed@example.com"}`, issued.Token))
 		if response.StatusCode != http.StatusBadRequest {
 			t.Fatalf("extra request field: %d %v", response.StatusCode, payload)
+		}
+		response, payload = post("/auth/password/invitation-acceptances", fmt.Sprintf(`{"token":%q,"password":%q} {}`, issued.Token, invitationTestPassword))
+		if response.StatusCode != http.StatusBadRequest || payload["error"] != "invalid_json" || len(response.Cookies()) != 0 {
+			t.Fatalf("acceptance with trailing JSON: %d %v", response.StatusCode, payload)
 		}
 		response, payload = post("/auth/password/invitation-acceptances", fmt.Sprintf(`{"token":%q,"password":%q}`, issued.Token, invitationTestPassword))
 		if response.StatusCode != http.StatusOK || len(response.Cookies()) != 2 {

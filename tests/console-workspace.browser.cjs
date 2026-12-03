@@ -1959,6 +1959,148 @@ test(
   },
 );
 
+test(
+  "tenant password policy persists automatically and clears without affecting another tenant",
+  { timeout: 30000 },
+  async (t) => {
+    const browser = await puppeteer.launch({
+      headless: true,
+      args: [
+        "--no-sandbox",
+        "--no-proxy-server",
+        "--ignore-certificate-errors",
+        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
+      ],
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    let configurationWrites = 0;
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      if (request.method() === "PUT" && request.url().endsWith("/configuration")) {
+        configurationWrites++;
+      }
+      if (request.url().startsWith("https://accounts.google.com/")) {
+        void request.respond({
+          status: 200,
+          contentType: "text/javascript",
+          body: googleScript,
+        });
+      } else {
+        void request.continue();
+      }
+    });
+    await page.goto(process.env.TAUTH_CONSOLE_URL);
+    await page.waitForSelector("#fixture-google-login", { visible: true });
+    await page.click("#fixture-google-login");
+    await page.waitForSelector("#workspace:not([hidden])");
+    await chooseApp(page, "fixture-app");
+    await page.waitForSelector('[data-tenant="imported-browser"]', { visible: true });
+    await page.click('[data-tenant="imported-browser"]');
+    await page.waitForFunction(
+      () =>
+        document.getElementById("tenant-id").textContent === "imported-browser",
+    );
+    await page.click('[data-section="configuration"]');
+    await page.$eval("#password-policy-settings", (node) => {
+      node.open = true;
+    });
+    assert.equal(
+      await page.$eval("#password-minimum-length", (node) => node.value),
+      "",
+    );
+    await page.$eval("#password-minimum-length", (node) => {
+      node.value = "15";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.click("#password-character-mix");
+    await page.waitForFunction(
+      () =>
+        document.getElementById("configuration").getAttribute("aria-busy") ===
+        "false",
+    );
+    const read = (id) =>
+      page.evaluate(
+        async ({ api, id }) => {
+          const response = await fetch(
+            `${api}/api/management/tenants/${id}/configuration`,
+            { credentials: "include" },
+          );
+          if (!response.ok) throw new Error("Configuration unavailable");
+          return response.json();
+        },
+        { api: process.env.TAUTH_CONSOLE_API, id },
+      );
+    assert.deepEqual((await read("imported-browser")).password_policy, {
+      minimum_length: 15,
+      require_character_mix: true,
+    });
+    const savedWrites = configurationWrites;
+    for (const incomplete of ["-", "1e"]) {
+      await page.$eval("#password-minimum-length", (node) => node.select());
+      await page.keyboard.type(incomplete);
+      assert.equal(await page.$eval("#password-minimum-length", (node) => node.validity.badInput), true);
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 750)));
+      assert.equal(configurationWrites, savedWrites);
+      assert.deepEqual((await read("imported-browser")).password_policy, {
+        minimum_length: 15,
+        require_character_mix: true,
+      });
+      assert.equal(await page.$eval("#password-minimum-length", (node) => node.getAttribute("aria-invalid")), "true");
+      assert.match(await page.$eval("#field-error", (node) => node.textContent), /whole number/);
+    }
+    await page.$eval("#password-minimum-length", (node) => {
+      node.value = "15";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.waitForFunction(() => document.getElementById("configuration").getAttribute("aria-busy") === "false");
+    await page.click('[data-tenant="unnamed-browser"]');
+    await page.waitForFunction(
+      () =>
+        document.getElementById("tenant-id").textContent === "unnamed-browser",
+    );
+    assert.equal(
+      await page.$eval("#password-minimum-length", (node) => node.value),
+      "",
+    );
+    assert.equal(
+      await page.$eval("#password-character-mix", (node) => node.checked),
+      false,
+    );
+    await page.click('[data-tenant="imported-browser"]');
+    await page.waitForFunction(
+      () =>
+        document.getElementById("tenant-id").textContent === "imported-browser",
+    );
+    assert.equal(
+      await page.$eval("#password-minimum-length", (node) => node.value),
+      "15",
+    );
+    await page.$eval("#password-minimum-length", (node) => {
+      node.value = "";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.click("#password-character-mix");
+    await page.waitForFunction(
+      () =>
+        document.getElementById("configuration").getAttribute("aria-busy") ===
+        "false",
+    );
+    assert.deepEqual((await read("imported-browser")).password_policy, {
+      minimum_length: 0,
+      require_character_mix: false,
+    });
+    assert.deepEqual((await read("unnamed-browser")).password_policy, {
+      minimum_length: 0,
+      require_character_mix: false,
+    });
+    assert.deepEqual(errors, []);
+  },
+);
+
+
 async function operator(resource, body) {
   return new Promise((resolve, reject) => {
     const request = https.request(

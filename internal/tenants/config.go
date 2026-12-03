@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
+	"github.com/tyemirov/tauth/internal/passwordhash"
 	"gopkg.in/yaml.v3"
 )
 
@@ -43,6 +43,7 @@ type Tenant struct {
 	githubOAuth          GitHubOAuth
 	passwordAuthEnabled  bool
 	passwordUsers        []PasswordUser
+	passwordPolicy       PasswordPolicy
 	accountManagement    AccountManagement
 	oauthAuthorization   OAuthAuthorization
 	jwtSigningKey        []byte
@@ -89,6 +90,26 @@ type PasswordUser struct {
 	displayName  string
 	avatarURL    string
 	passwordHash string
+}
+
+// PasswordPolicy defines optional tenant requirements for newly chosen passwords.
+// Its zero value permits every nonempty password.
+type PasswordPolicy struct {
+	MinimumLength       int  `json:"minimum_length" yaml:"minimum_length"`
+	RequireCharacterMix bool `json:"require_character_mix" yaml:"require_character_mix"`
+}
+
+// Validate checks the configured policy bounds.
+func (policy PasswordPolicy) Validate() error {
+	if policy.MinimumLength < 0 || policy.MinimumLength > 1024 {
+		return fmt.Errorf("%w: tenant.invalid_password_policy", ErrInvalidTenantConfig)
+	}
+	return nil
+}
+
+// PasswordPolicy returns this tenant's requirements for new passwords.
+func (tenant Tenant) PasswordPolicy() PasswordPolicy {
+	return tenant.passwordPolicy
 }
 
 // AccountManagement represents tenant-level account lifecycle settings.
@@ -256,7 +277,7 @@ func ResolveDocument(document FileDocument) (FileDocument, error) {
 func requireEnvironmentInputs(value any) error {
 	switch entry := value.(type) {
 	case string:
-		if strings.HasPrefix(entry, "$2a$") || strings.HasPrefix(entry, "$2b$") || strings.HasPrefix(entry, "$2y$") {
+		if isLiteralPasswordHash(entry) {
 			return nil
 		}
 		var missing string
@@ -683,7 +704,7 @@ func (user PasswordUser) AvatarURL() string {
 	return user.avatarURL
 }
 
-// PasswordHash returns the stored bcrypt password hash.
+// PasswordHash returns the stored password hash.
 func (user PasswordUser) PasswordHash() string {
 	return user.passwordHash
 }
@@ -764,6 +785,9 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	if passwordAuthErr != nil {
 		return Tenant{}, nil, passwordAuthErr
 	}
+	if err := raw.PasswordAuth.Policy.Validate(); err != nil {
+		return Tenant{}, nil, fmt.Errorf("%w tenant=%s", err, tenantID)
+	}
 	googleWebClientID := strings.TrimSpace(raw.GoogleWebClientID)
 	if !githubOAuth.Enabled() && !tenantHasAuthProvider(googleWebClientID, nativeGoogleClients, appleOAuth, passwordAuthEnabled) {
 		return Tenant{}, nil, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeMissingAuthProvider, tenantID)
@@ -838,6 +862,7 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 		githubOAuth:          githubOAuth,
 		passwordAuthEnabled:  passwordAuthEnabled,
 		passwordUsers:        passwordUsers,
+		passwordPolicy:       raw.PasswordAuth.Policy,
 		accountManagement:    accountManagement,
 		oauthAuthorization:   oauthAuthorization,
 		jwtSigningKey:        signingKey,
@@ -1264,10 +1289,7 @@ func parsePasswordUser(raw FilePasswordUser, tenantID TenantID) (PasswordUser, e
 		return PasswordUser{}, fmt.Errorf("%w: %s tenant=%s user=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordUser, tenantID, strings.TrimSpace(raw.Email))
 	}
 	passwordHash := strings.TrimSpace(raw.PasswordHash)
-	if passwordHash == "" {
-		return PasswordUser{}, fmt.Errorf("%w: %s tenant=%s user=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordHash, tenantID, normalizedEmail)
-	}
-	if _, hashErr := bcrypt.Cost([]byte(passwordHash)); hashErr != nil {
+	if !passwordhash.Valid(passwordHash) {
 		return PasswordUser{}, fmt.Errorf("%w: %s tenant=%s user=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordHash, tenantID, normalizedEmail)
 	}
 	displayName := strings.TrimSpace(raw.DisplayName)
@@ -1734,11 +1756,18 @@ func expandFileTenantEnv(tenant FileTenant) FileTenant {
 }
 
 func expandPasswordHashEnv(value string) string {
-	trimmedValue := strings.TrimSpace(value)
-	if strings.HasPrefix(trimmedValue, "$2a$") || strings.HasPrefix(trimmedValue, "$2b$") || strings.HasPrefix(trimmedValue, "$2y$") {
+	if isLiteralPasswordHash(value) {
 		return value
 	}
 	return os.ExpandEnv(value)
+}
+
+func isLiteralPasswordHash(value string) bool {
+	trimmedValue := strings.TrimSpace(value)
+	return strings.HasPrefix(trimmedValue, "$argon2id$") ||
+		strings.HasPrefix(trimmedValue, "$2a$") ||
+		strings.HasPrefix(trimmedValue, "$2b$") ||
+		strings.HasPrefix(trimmedValue, "$2y$")
 }
 
 func expandEnvSlice(values []string) []string {
@@ -1806,6 +1835,7 @@ type FileAppleOAuth struct {
 type FilePasswordAuth struct {
 	Enabled yamlBool           `json:"enabled" yaml:"enabled"`
 	Users   []FilePasswordUser `json:"users" yaml:"users"`
+	Policy  PasswordPolicy     `json:"policy" yaml:"policy"`
 }
 
 // FilePasswordUser represents one raw password-auth user.

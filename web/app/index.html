@@ -150,6 +150,27 @@
                   <p id="provider-summary"></p>
                 </section>
               </div>
+              <details id="password-policy-settings">
+                <summary>Password policy</summary>
+                <label for="password-minimum-length">Minimum characters</label>
+                <input
+                  id="password-minimum-length"
+                  type="number"
+                  min="0"
+                  max="1024"
+                  step="1"
+                  aria-describedby="password-policy-help"
+                />
+                <label class="check"
+                  ><input id="password-character-mix" type="checkbox" />Require
+                  uppercase, lowercase, a number, and a symbol</label
+                >
+                <p id="password-policy-help">
+                  Leave the minimum blank and character requirements unchecked
+                  to accept any nonempty password. Changes apply when a password
+                  is created or changed.
+                </p>
+              </details>
               <details id="session-settings">
                 <summary>Session settings</summary>
                 <div class="lifetime-fields">

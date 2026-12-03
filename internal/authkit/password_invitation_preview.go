@@ -1,9 +1,7 @@
 package authkit
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"mime"
 	"net/http"
 	"strings"
@@ -38,13 +36,7 @@ func mountPasswordInvitationPreviews(router gin.IRouter, registry TenantRegistry
 		var input struct {
 			Token string `json:"token"`
 		}
-		decoder := json.NewDecoder(ctx.Request.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || strings.TrimSpace(input.Token) == "" {
-			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
-			return
-		}
-		if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		if !decodeAuthJSON(ctx.Request.Body, &input) || strings.TrimSpace(input.Token) == "" {
 			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
 			return
 		}

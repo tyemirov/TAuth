@@ -48,16 +48,20 @@ func TestSecurityPasswordAbuse(t *testing.T) {
 			defer server.Close()
 			post := func(path, email, password string) (int, string) {
 				t.Helper()
-				response, err := server.Client().Post(server.URL+path, "application/json", strings.NewReader(`{"email":"`+email+`","password":"`+password+`"}`))
+				body := `{"email":"` + email + `"}`
+				if path == "/auth/password/login" {
+					body = `{"email":"` + email + `","password":"` + password + `"}`
+				}
+				response, err := server.Client().Post(server.URL+path, "application/json", strings.NewReader(body))
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer response.Body.Close()
-				body, err := io.ReadAll(response.Body)
+				responseBody, err := io.ReadAll(response.Body)
 				if err != nil {
 					t.Fatal(err)
 				}
-				return response.StatusCode, string(body)
+				return response.StatusCode, string(responseBody)
 			}
 			t.Run("guesses", func(t *testing.T) {
 				for attempt := 0; attempt < 5; attempt++ {

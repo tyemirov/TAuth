@@ -340,9 +340,9 @@ func (store *MemoryPasswordCredentialStore) CompletePasswordInvitation(ctx conte
 	if preflightErr != nil {
 		return AccountProfile{}, preflightErr
 	}
-	passwordHash, err := HashPassword(password)
+	passwordHash, err := store.passwordWork.hash(ctx, password)
 	if err != nil {
-		return AccountProfile{}, ErrPasswordCredentialInvalid
+		return AccountProfile{}, err
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()

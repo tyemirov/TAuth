@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tyemirov/tauth/internal/passwordhash"
 	"github.com/tyemirov/tauth/internal/web"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -30,6 +30,7 @@ type DatabaseUserStore struct {
 	databaseIdentity     string
 	now                  func() time.Time
 	passwordHashComparer passwordHashComparer
+	passwordWork         passwordWork
 	providerGrantCipher  ProviderGrantCipher
 }
 
@@ -188,7 +189,8 @@ func NewDatabaseUserStore(ctx context.Context, databaseURL string) (*DatabaseUse
 		driverLabel:          driverLabel,
 		databaseIdentity:     hashOpaque(databaseURL),
 		now:                  time.Now,
-		passwordHashComparer: bcrypt.CompareHashAndPassword,
+		passwordHashComparer: passwordhash.Compare,
+		passwordWork:         make(passwordWork, concurrentPasswordWorkLimit),
 	}
 	if mappingErr := store.validateApplicationSubjects(ctx); mappingErr != nil {
 		return nil, mappingErr
@@ -390,12 +392,16 @@ func (store *DatabaseUserStore) AuthenticatePassword(ctx context.Context, tenant
 	if emailErr != nil {
 		return PasswordCredentialProfile{}, ErrPasswordCredentialInvalid
 	}
-	if passwordErr := validatePlainPassword(password); passwordErr != nil {
+	if password == "" {
 		return PasswordCredentialProfile{}, ErrPasswordCredentialInvalid
 	}
 	if err := store.reserveAuthenticationBudget(ctx, "password", tenantID, normalizedEmail, 5, 30); err != nil {
 		return PasswordCredentialProfile{}, err
 	}
+	if err := store.passwordWork.acquire(ctx); err != nil {
+		return PasswordCredentialProfile{}, err
+	}
+	defer store.passwordWork.release()
 	ticket, attemptErr := store.reservePasswordAttempt(ctx, tenantID, normalizedEmail)
 	if attemptErr != nil {
 		return PasswordCredentialProfile{}, attemptErr
@@ -406,7 +412,7 @@ func (store *DatabaseUserStore) AuthenticatePassword(ctx context.Context, tenant
 		Take(&record).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
-			_ = store.passwordHashComparer([]byte(passwordCredentialTimingHash), []byte(password))
+			_ = store.passwordHashComparer(nil, []byte(password))
 			return PasswordCredentialProfile{}, ErrPasswordCredentialInvalid
 		}
 		return PasswordCredentialProfile{}, fmt.Errorf("%s.password_auth.%s: %w", userStoreErrorPrefix, store.driverLabel, queryErr)
@@ -467,7 +473,7 @@ func (store *DatabaseUserStore) CreatePasswordSignup(ctx context.Context, tenant
 		return AccountChallenge{}, err
 	}
 
-	credential, credentialErr := buildAccountPasswordCredential(request)
+	credential, credentialErr := buildAccountPasswordCredential(ctx, store.passwordWork, request)
 	if credentialErr != nil {
 		return AccountChallenge{}, credentialErr
 	}
@@ -752,9 +758,9 @@ func (store *DatabaseUserStore) StartPasswordReset(ctx context.Context, tenantID
 
 // CompletePasswordReset rotates the credential for a valid reset challenge.
 func (store *DatabaseUserStore) CompletePasswordReset(ctx context.Context, tenantID string, token string, password string) (AccountProfile, error) {
-	passwordHash, hashErr := HashPassword(password)
+	passwordHash, hashErr := store.passwordWork.hash(ctx, password)
 	if hashErr != nil {
-		return AccountProfile{}, ErrPasswordCredentialInvalid
+		return AccountProfile{}, hashErr
 	}
 	if err := store.CleanupExpired(ctx, store.now().Unix()); err != nil {
 		return AccountProfile{}, err
@@ -801,9 +807,13 @@ func (store *DatabaseUserStore) CompletePasswordReset(ctx context.Context, tenan
 
 // ChangePassword rotates a password credential for the authenticated account.
 func (store *DatabaseUserStore) ChangePassword(ctx context.Context, tenantID string, accountID string, currentPassword string, newPassword string) (AccountProfile, error) {
-	passwordHash, hashErr := HashPassword(newPassword)
+	if err := store.passwordWork.acquire(ctx); err != nil {
+		return AccountProfile{}, err
+	}
+	defer store.passwordWork.release()
+	passwordHash, hashErr := hashCredentialPassword(newPassword)
 	if hashErr != nil {
-		return AccountProfile{}, ErrPasswordCredentialInvalid
+		return AccountProfile{}, hashErr
 	}
 	accountProfile, profileErr := store.ResolveAccountProfile(ctx, tenantID, accountID)
 	if profileErr != nil {
@@ -868,7 +878,7 @@ func (store *DatabaseUserStore) EnsurePasswordAccount(ctx context.Context, tenan
 
 // CreatePasswordLink starts linking a password identity to an existing account.
 func (store *DatabaseUserStore) CreatePasswordLink(ctx context.Context, tenantID string, accountID string, request AccountPasswordRequest, expiresUnix int64) (AccountChallenge, error) {
-	credential, credentialErr := buildAccountPasswordCredential(request)
+	credential, credentialErr := buildAccountPasswordCredential(ctx, store.passwordWork, request)
 	if credentialErr != nil {
 		return AccountChallenge{}, credentialErr
 	}

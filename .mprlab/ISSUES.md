@@ -5,6 +5,24 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B149] (P1) {F023} Keep password policy under tenant console control.
+  Goal:
+  Keep policy changes in the tenant owner Configuration workflow and apply the stored tenant policy to password requests.
+
+  Requirements:
+  - Reject caller-supplied policy in password request bodies and Gateway tenant contributions.
+  - Preserve policy during provisioning and preserve the existing protections for pending drafts and conflicting configuration edits.
+  - Verify the owner can set and clear a policy in the console and that the same two-letter password is evaluated against the resulting policy.
+
+  Validation:
+  - The local HTTP regression reproduced acceptance of extra policy data and now verifies HTTP 400 without consuming the invitation.
+  - Headless Chromium set and cleared policy in the real console. TAuth rejected `ab` under the configured policy, then accepted the same invitation request and authenticated the account after the policy was cleared.
+  - Provisioning tests verify that contribution payloads reject policy data and preserve stored policy through replay and new generations. Repeated policy edits work while a bound tenant is suspended, and pending Gateway drafts retain their activation boundary.
+  - Independent review verified the password request schema and provisioning revision behavior.
+  - Final `make ci` passed.
+
+  Changed files include `internal/authkit/request_limits.go`, `internal/authkit/routes.go`, `internal/authkit/password_invitation_preview.go`, `internal/controlplane/provisioning.go`, `internal/controlplane/resources.go`, `internal/deploymentconfig/render.go`, and their tests and documentation.
+
 ## Improvements
 
 ## Maintenance
@@ -194,6 +212,26 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Provide a CLI command that reads `config.yaml` and prints a focused, actionable report (and stable error codes) for common “can’t authenticate” issues: origin not configured/unknown, ambiguous origins requiring tenant override, CORS allowlist missing the frontend origin, cookie scope collisions, cookie_domain/localhost pitfalls, missing/incorrect `enable_tenant_header_override` for shared-origin clients, and JWT validation parameters to sync with downstream services (issuer, session cookie name, tenant signing key fingerprints). Include a dedicated check/hint for issuer mismatch with common downstream validators (e.g. expecting `mprlab-auth` vs TAuth issuer `tauth`).
 
 ## Features
+
+- [x] [F023] (P1) Configure an optional tenant password policy.
+  Goal:
+  Accept exact nonempty passwords by default and let tenant owners set a minimum length or require a character mix.
+
+  Requirements:
+  - Save or clear policy in the existing tenant Configuration workflow and retain it when provisioning changes other settings.
+  - Apply tenant requirements only when a user chooses a new password.
+  - Store new credentials as Argon2id hashes, authenticate existing bcrypt credentials, and bound hashing capacity.
+
+  Validation:
+  - Verify invitation acceptance and authentication with short, whitespace, Unicode, and long passwords.
+  - Verify policy enforcement, isolated tenant configuration, clearing, and recovery of existing credentials.
+  - Exercise the owner Configuration form and provisioning renderer.
+
+  Result:
+  Focused HTTP, OAuth, hash, fixture restart, native account restart, tenant configuration, provisioning, and console browser checks passed.
+  Independent review verified the credential paths and the corrections for incomplete numeric input and explicit null policy data.
+  Final `make ci` passed.
+  Changed files include `internal/passwordhash/hash.go`, `internal/authkit/password_policy.go`, `internal/tenants/config.go`, `internal/tenants/password_policy_json.go`, `internal/deploymentconfig/render.go`, `internal/controlplane/management.go`, `internal/controlplane/resources.go`, `web/app/workspace.js`, and their tests and documentation.
 
 ## Planning
 

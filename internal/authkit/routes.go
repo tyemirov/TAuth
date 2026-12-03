@@ -894,6 +894,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				writeAccountError(contextGin, authErr)
 				return
 			}
+			if errors.Is(authErr, ErrTransientCapacity) {
+				writeAccountError(contextGin, authErr)
+				return
+			}
 			logAuthError("auth.login.password.authenticate", authErr)
 			contextGin.AbortWithStatus(http.StatusInternalServerError)
 			return
@@ -957,6 +961,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		if !isAllowedUser(normalizedEmail, config.AllowedUsers) {
 			contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": errorUserNotAllowed})
+			return
+		}
+		if !requireNewPasswordPolicy(contextGin, config.PasswordPolicy, inbound.Password) {
 			return
 		}
 		expiresAt := clock.Now().UTC().Add(effectiveDuration(config.EmailVerificationTTL, 30*time.Minute))
@@ -1066,6 +1073,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
 			return
 		}
+		if !requireNewPasswordPolicy(contextGin, config.PasswordPolicy, inbound.Password) {
+			return
+		}
 		profile, resetErr := store.CompletePasswordReset(contextGin.Request.Context(), tenantID, inbound.Token, inbound.Password)
 		if resetErr != nil {
 			writeAccountError(contextGin, resetErr)
@@ -1107,6 +1117,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		inbound, valid := bindPasswordResetCompleteInbound(contextGin)
 		if !valid {
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
+			return
+		}
+		if !requireNewPasswordPolicy(contextGin, config.PasswordPolicy, inbound.Password) {
 			return
 		}
 		requestContext := withRequestSource(contextGin.Request.Context(), contextGin.Request)
@@ -1511,6 +1524,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
 			return
 		}
+		if !requireNewPasswordPolicy(contextGin, config.PasswordPolicy, inbound.NewPassword) {
+			return
+		}
 		profile, changeErr := store.ChangePassword(contextGin.Request.Context(), tenantID, accountID, inbound.CurrentPassword, inbound.NewPassword)
 		if changeErr != nil {
 			writeAccountError(contextGin, changeErr)
@@ -1539,6 +1555,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		inbound, ok := bindPasswordSignupInbound(contextGin)
 		if !ok {
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
+			return
+		}
+		if !requireNewPasswordPolicy(contextGin, config.PasswordPolicy, inbound.Password) {
 			return
 		}
 		challenge, linkErr := store.CreatePasswordLink(contextGin.Request.Context(), tenantID, accountID, AccountPasswordRequest{
@@ -1741,7 +1760,7 @@ func bindNativeAppleLoginInbound(contextGin *gin.Context) (nativeAppleLoginInbou
 
 func bindPasswordLoginInbound(contextGin *gin.Context) (passwordLoginInbound, bool) {
 	var inbound passwordLoginInbound
-	if err := contextGin.BindJSON(&inbound); err != nil {
+	if !decodeAuthJSON(contextGin.Request.Body, &inbound) {
 		return passwordLoginInbound{}, false
 	}
 	return inbound, true
@@ -1749,10 +1768,10 @@ func bindPasswordLoginInbound(contextGin *gin.Context) (passwordLoginInbound, bo
 
 func bindPasswordSignupInbound(contextGin *gin.Context) (passwordSignupInbound, bool) {
 	var inbound passwordSignupInbound
-	if err := contextGin.BindJSON(&inbound); err != nil {
+	if !decodeAuthJSON(contextGin.Request.Body, &inbound) {
 		return passwordSignupInbound{}, false
 	}
-	if strings.TrimSpace(inbound.Email) == "" || strings.TrimSpace(inbound.Password) == "" {
+	if strings.TrimSpace(inbound.Email) == "" || inbound.Password == "" {
 		return passwordSignupInbound{}, false
 	}
 	return inbound, true
@@ -1760,7 +1779,7 @@ func bindPasswordSignupInbound(contextGin *gin.Context) (passwordSignupInbound, 
 
 func bindChallengeTokenInbound(contextGin *gin.Context) (challengeTokenInbound, bool) {
 	var inbound challengeTokenInbound
-	if err := contextGin.BindJSON(&inbound); err != nil {
+	if !decodeAuthJSON(contextGin.Request.Body, &inbound) {
 		return challengeTokenInbound{}, false
 	}
 	if strings.TrimSpace(inbound.Token) == "" {
@@ -1771,7 +1790,7 @@ func bindChallengeTokenInbound(contextGin *gin.Context) (challengeTokenInbound, 
 
 func bindPasswordResetStartInbound(contextGin *gin.Context) (passwordResetStartInbound, bool) {
 	var inbound passwordResetStartInbound
-	if err := contextGin.BindJSON(&inbound); err != nil {
+	if !decodeAuthJSON(contextGin.Request.Body, &inbound) {
 		return passwordResetStartInbound{}, false
 	}
 	return inbound, true
@@ -1779,10 +1798,10 @@ func bindPasswordResetStartInbound(contextGin *gin.Context) (passwordResetStartI
 
 func bindPasswordResetCompleteInbound(contextGin *gin.Context) (passwordResetCompleteInbound, bool) {
 	var inbound passwordResetCompleteInbound
-	if err := contextGin.BindJSON(&inbound); err != nil {
+	if !decodeAuthJSON(contextGin.Request.Body, &inbound) {
 		return passwordResetCompleteInbound{}, false
 	}
-	if strings.TrimSpace(inbound.Token) == "" || strings.TrimSpace(inbound.Password) == "" {
+	if strings.TrimSpace(inbound.Token) == "" || inbound.Password == "" {
 		return passwordResetCompleteInbound{}, false
 	}
 	return inbound, true
@@ -1790,10 +1809,10 @@ func bindPasswordResetCompleteInbound(contextGin *gin.Context) (passwordResetCom
 
 func bindPasswordChangeInbound(contextGin *gin.Context) (passwordChangeInbound, bool) {
 	var inbound passwordChangeInbound
-	if err := contextGin.BindJSON(&inbound); err != nil {
+	if !decodeAuthJSON(contextGin.Request.Body, &inbound) {
 		return passwordChangeInbound{}, false
 	}
-	if strings.TrimSpace(inbound.CurrentPassword) == "" || strings.TrimSpace(inbound.NewPassword) == "" {
+	if inbound.CurrentPassword == "" || inbound.NewPassword == "" {
 		return passwordChangeInbound{}, false
 	}
 	return inbound, true

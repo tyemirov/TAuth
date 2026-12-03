@@ -14,6 +14,7 @@ import (
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/oauthserver"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type auditEvent struct {
@@ -342,6 +343,12 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		if err := json.Unmarshal(data, &fields); err != nil {
 			return result, nil, "", failure(400, "body_invalid")
 		}
+		if policy, ok := fields["password_policy"]; ok {
+			var value any
+			if err := json.Unmarshal(policy, &value); err != nil || hasJSONNull(value) {
+				return result, nil, "", failure(400, "body_invalid")
+			}
+		}
 		if input.Provisioning != nil {
 			if len(fields) != 1 {
 				return result, nil, "", failure(422, "configuration_shape_invalid")
@@ -357,25 +364,46 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		if err := validateConfiguration(input); err != nil {
 			return result, nil, "", err
 		}
-		file.RequireTenantHeader = input.LocalDevelopment
-		file.GoogleWebClientID = input.GoogleWebClientID
-		file.TenantOrigins = input.FrontendOrigins
-		file.SessionTTL = input.SessionTTL
-		file.RefreshTTL = input.RefreshTTL
-		if input.LocalDevelopment {
-			file.AllowInsecureHTTP = true
+		policyOnly := isPasswordPolicyOnlyChange(file, record, input)
+		advanceBinding := false
+		if policyOnly {
+			advanceBinding, err = store.passwordPolicyBindingMayAdvance(ctx.Request.Context(), row, record)
+			if err != nil {
+				return result, nil, "", err
+			}
 		} else {
-			file.AllowInsecureHTTP = false
+			file.RequireTenantHeader = input.LocalDevelopment
+			file.GoogleWebClientID = input.GoogleWebClientID
+			file.TenantOrigins = input.FrontendOrigins
+			file.SessionTTL = input.SessionTTL
+			file.RefreshTTL = input.RefreshTTL
+			if input.LocalDevelopment {
+				file.AllowInsecureHTTP = true
+			} else {
+				file.AllowInsecureHTTP = false
+			}
+			file.DisplayName = row.Name
 		}
-		file.DisplayName = row.Name
+		if input.PasswordPolicy != nil {
+			file.PasswordAuth.Policy = *input.PasswordPolicy
+		}
 		record.Revision++
 		record.APIBaseURL = input.APIBaseURL
 		record.LocalDevelopment = input.LocalDevelopment
+		record.OperatorIntegration = policyOnly && record.OperatorIntegration
 		if err := store.saveConfiguration(ctx.Request.Context(), file, record.Revision, "owner-configuration"); err != nil {
 			return result, nil, "", err
 		}
-		if err := store.db.Model(&configurationRecord{}).Where("tenant_id = ? AND revision = ?", row.ID, record.Revision).Updates(map[string]any{"api_base_url": record.APIBaseURL, "local_development": record.LocalDevelopment}).Error; err != nil {
+		if err := store.db.WithContext(ctx.Request.Context()).Model(&configurationRecord{}).
+			Where(clause.Eq{Column: "tenant_id", Value: row.ID}).
+			Where(clause.Eq{Column: "revision", Value: record.Revision}).
+			Updates(map[string]any{"api_base_url": record.APIBaseURL, "local_development": record.LocalDevelopment, "operator_integration": record.OperatorIntegration}).Error; err != nil {
 			return result, nil, "", err
+		}
+		if advanceBinding {
+			if err := store.advancePasswordPolicyBinding(ctx.Request.Context(), row.ID, record.Revision); err != nil {
+				return result, nil, "", err
+			}
 		}
 		if row.State != "suspended" {
 			candidate, err = management.publishConfiguration(ctx, store, &row, file, record)

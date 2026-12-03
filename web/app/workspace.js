@@ -162,6 +162,10 @@ function showError(error) {
     const fields = {
       "management.session_ttl_invalid": ["session-ttl", "configuration"],
       "management.refresh_ttl_invalid": ["refresh-ttl", "configuration"],
+      "management.password_policy_invalid": [
+        "password-minimum-length",
+        "configuration",
+      ],
       "management.origin_invalid": ["frontend-origins", "configuration"],
       "management.name_invalid": ["new-name", ""],
     };
@@ -624,9 +628,17 @@ function writeConfiguration(value) {
   input("local-development").checked = value.local_development;
   input("session-ttl").value = value.session_ttl;
   input("refresh-ttl").value = value.refresh_ttl;
+  if (!Number.isNaN(value.password_policy.minimum_length)) {
+    input("password-minimum-length").value = value.password_policy.minimum_length
+      ? String(value.password_policy.minimum_length)
+      : "";
+  }
+  input("password-character-mix").checked =
+    value.password_policy.require_character_mix;
   configurationSnapshot = readConfiguration();
 }
 function readConfiguration() {
+  const minimum = input("password-minimum-length");
   return {
     google_web_client_id: input("google-client").value.trim(),
     frontend_origins: input("frontend-origins")
@@ -637,6 +649,10 @@ function readConfiguration() {
     local_development: input("local-development").checked,
     session_ttl: input("session-ttl").value.trim(),
     refresh_ttl: input("refresh-ttl").value.trim(),
+    password_policy: {
+      minimum_length: minimum.validity.badInput ? NaN : Number(minimum.value),
+      require_character_mix: input("password-character-mix").checked,
+    },
   };
 }
 /** @param {unknown} a @param {unknown} b */
@@ -652,6 +668,7 @@ async function persistConfiguration() {
   const local = readConfiguration(),
     fields = new Map(configurationFields),
     edits = editVersion;
+  if (Number.isNaN(local.password_policy.minimum_length)) return false;
   saveOperation = (async () => {
     pending(true);
     form.setAttribute("aria-busy", "true");
@@ -687,7 +704,7 @@ async function persistConfiguration() {
       writeConfiguration(next);
       editBase = configurationFields.size ? latest.config : null;
       render();
-      form.setAttribute("aria-busy", String(Boolean(editBase)));
+      form.setAttribute("aria-busy", String(Boolean(editBase) && !saveBlocked));
       notice("");
       return !editBase;
     } catch (error) {
@@ -733,11 +750,21 @@ form.addEventListener("input", () => {
   form
     .querySelectorAll("[aria-invalid]")
     .forEach((node) => node.removeAttribute("aria-invalid"));
-  saveBlocked = false;
+  saveBlocked = Number.isNaN(values.password_policy.minimum_length);
   clearTimeout(saveTimer);
-  form.setAttribute("aria-busy", "true");
+  form.setAttribute("aria-busy", String(!saveBlocked));
   notice("");
   pending(busy);
+  if (saveBlocked) {
+    el("field-error").textContent =
+      "Enter a whole number or leave the minimum blank.";
+    input("password-minimum-length").setAttribute("aria-invalid", "true");
+    input("password-minimum-length").setAttribute(
+      "aria-describedby",
+      "field-error",
+    );
+    return;
+  }
   saveTimer = window.setTimeout(
     () => void persistConfiguration(),
     AUTO_SAVE_DELAY,

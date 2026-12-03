@@ -243,10 +243,18 @@ Read the configuration ETag before each configuration PUT or activation POST.
 Read the tenant ETag before a metadata PATCH or suspension PATCH.
 A missing precondition returns `428`. A stale precondition returns `412`.
 Configuration PUT creates an immutable revision and applies it immediately to a tenant that is not suspended.
-It preserves imported provider and account fields outside the editable Google, origin, and lifetime settings.
+It preserves imported provider and account fields outside the editable Google, origin, lifetime, and password policy settings.
 A failed configuration update preserves the previous revision and runtime.
 Edits to a suspended tenant do not resume authentication.
 Session lifetimes range from one minute through one hour. Refresh lifetimes cannot exceed 90 days.
+
+### Password policy
+
+Select a tenant, open **Configuration**, and expand **Password policy**. The console automatically saves valid edits in a configuration revision.
+The `password_policy` object accepts `minimum_length` from zero through 1024 Unicode code points and an optional `require_character_mix` flag for uppercase, lowercase, a digit, and punctuation or a symbol.
+An empty policy accepts any nonempty password exactly as entered. Omit `password_policy` from Configuration PUT to preserve it, or send `{}` to remove its requirements.
+The console owns this setting. TAuth preserves it when a provisioning contribution changes other configuration. A contribution containing a policy is invalid.
+The policy applies to password signup, invitation acceptance, recovery, changes, and linking. Existing passwords continue to authenticate after a policy change.
 
 ### Native providers and email delivery
 

@@ -125,12 +125,12 @@ func (sessions *OAuthBrowserSessions) LoginPassword(
 		return false, nil
 	}
 	normalizedEmail, emailErr := normalizePasswordEmail(email)
-	if emailErr != nil || strings.TrimSpace(password) == "" || !isAllowedUser(normalizedEmail, config.AllowedUsers) {
+	if emailErr != nil || password == "" || !isAllowedUser(normalizedEmail, config.AllowedUsers) {
 		return false, nil
 	}
 	credential, authenticateErr := sessions.passwordCredentials.AuthenticatePassword(withRequestSource(ctx, request), tenantID, normalizedEmail, password)
 	if authenticateErr != nil {
-		if errors.Is(authenticateErr, ErrAuthenticationRateLimited) {
+		if errors.Is(authenticateErr, ErrAuthenticationRateLimited) || errors.Is(authenticateErr, ErrTransientCapacity) {
 			return false, authenticateErr
 		}
 		return false, nil
