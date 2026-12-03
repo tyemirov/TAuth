@@ -5,6 +5,15 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B150] (P1) Retry Google nonce issuance after temporary database contention.
+  Evidence: The PoodleScanner auth route returned HTTP 500 when SQLite reported a busy writer during nonce issuance.
+  Requirements:
+  - Return HTTP 503 when SQLite contention prevents nonce insertion.
+  - Retry nonce issuance up to three times after HTTP 503. Increase the delay between attempts and add jitter.
+  - Verify recovery after SQLite releases its writer lock, the four-attempt limit, and immediate failure for other statuses.
+  Implementation: The nonce route returns HTTP 503 before nonce insertion. The standalone and shared browser clients retry nonce issuance with increasing delays. Canceling the operation clears pending retries.
+  Focused validation: The HTTP tests reproduce contention in deferred and immediate SQLite transactions. Client tests verify the retry limit, cancellation, and permanent errors. Chromium verifies recovery and cancellation with the shared client. Final `make ci` passed.
+
 - [x] [B149] (P1) {F023} Keep password policy under tenant console control.
   Goal:
   Keep policy changes in the tenant owner Configuration workflow and apply the stored tenant policy to password requests.

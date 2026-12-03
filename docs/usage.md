@@ -657,6 +657,10 @@ Issues a one‑time nonce for the next GIS exchange.
   { "nonce": "..." }
   ```
 
+If temporary storage contention prevents nonce insertion, TAuth returns `503` with `{"error":"nonce_temporarily_unavailable"}`. The browser clients retry nonce issuance only on `503`. They make up to three retries with base delays of 250 ms, 500 ms, and 1,000 ms, plus up to 50% jitter.
+
+The standalone helper accepts an optional `AbortSignal` in `requestNonce(signal)`. Aborting it cancels the request or pending delay.
+
 ### 6.2 `POST /auth/google`
 
 Verifies a Google ID token and mints cookies.
