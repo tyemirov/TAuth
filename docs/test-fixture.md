@@ -102,10 +102,10 @@ The optional `password_users` mapping has this shape:
 
 All three password-user fields are required.
 Supply a nonempty password. The tool preserves the supplied value when it creates the credential.
-The tool stores Argon2id hashes in the encrypted tenant password configuration and prepares credentials, accounts, and profiles through current store APIs.
+Without recovery, the tool stores Argon2id hashes in the encrypted tenant password configuration. With recovery, it creates verified password accounts through current store APIs and keeps their hashes out of the startup configuration.
 The plaintext passwords and hashes never appear in the receipt or service YAML.
 Each password-user alias appears in the existing receipt `accounts` mapping with its canonical public user ID.
-Omitting `password_users` preserves the existing provider-only fixture behavior.
+Omitting `password_users` creates no seeded password accounts.
 Application signup stays disabled. Account management is enabled when `password_recovery` is supplied.
 This fixture preparation is separate from development or production owner enrollment.
 
@@ -139,6 +139,7 @@ The notification address uses exact `localhost` or a literal loopback IP address
 The ordinary service sends recovery email to that address with the fixed synthetic bearer key `test-only`.
 Run a Pingwin-compatible recorder in the same network namespace and retain captured messages in ignored test output.
 Recovery enables password authentication and account management. The tenant keeps public signup disabled and retains any configured invitation URL.
+With recovery enabled, the tool creates `password_users` as verified accounts outside the tenant's startup password seeds. A completed reset therefore keeps the new password across service restarts.
 The fixture selects `/_tauth-test-fixture/verify-email` and `/_tauth-test-fixture/link-password` as unused challenge paths required by the tenant configuration contract.
 The recovery message carries the actual reset token. Read its setup link from the notification recorder for browser acceptance.
 The ordinary reset-start response returns `202` with `{"status":"accepted"}` for both eligible and unknown accounts.
