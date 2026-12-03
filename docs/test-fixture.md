@@ -6,6 +6,7 @@ It creates a synthetic owner, App, and active application tenant.
 It also creates a separate reserved console tenant.
 An optional `accounts` mapping creates synthetic active or disabled application accounts.
 An optional `password_users` mapping prepares verified, active password accounts for real service login tests.
+An optional `password_invitation` prepares one pending invitation for a browser acceptance test.
 The production service and image do not contain this executable or a fixture command.
 
 ## Build and delivery
@@ -104,8 +105,24 @@ The tool stores Argon2id hashes in the encrypted tenant password configuration a
 The plaintext passwords and hashes never appear in the receipt or service YAML.
 Each password-user alias appears in the existing receipt `accounts` mapping with its canonical public user ID.
 Omitting `password_users` preserves the existing provider-only fixture behavior.
-Application signup, account management, and email delivery stay disabled.
+Application signup and account management stay disabled.
 This fixture preparation is separate from development or production owner enrollment.
+
+The optional `password_invitation` object has this shape:
+
+```json
+"password_invitation": {
+  "email": "invitee@example.com",
+  "setup_path": "/app/?auth=invitation"
+}
+```
+
+Both fields are required. The recipient must use `example.com` or an `.invalid` domain and differ from every configured account and password user after lowercase normalization.
+The setup path starts with one slash, can include a fixed query, and stays on the declared loopback origin. It excludes fragments and backslashes.
+The tool enables password authentication and the invitation URL, then creates a pending invitation through the existing TAuth store API.
+It writes the generated setup link to `invitation.json` and leaves the recipient account and credential pending until the ordinary service accepts the invitation.
+The configured notification target is the synthetic loopback address `127.0.0.1:1`. Fixture preparation makes no notification request.
+The generated link supports real invitation preview, acceptance, session issuance, logout, and subsequent password login through the ordinary service.
 
 Each account field is required.
 Account aliases use lowercase letters, digits, and hyphens.
@@ -154,9 +171,11 @@ Equivalent declarations produce equivalent logical state, not identical encrypte
 | `service.yaml` | Service settings with the generated encryption key and `sqlite:///tauth-fixture/tauth.db`. |
 | `validator.yaml` | The existing independent validator schema shown below. |
 | `receipt.json` | The schema, input SHA-256, build identity, App ID, tenant ID, and mount path. |
+| `invitation.json` | Present when `password_invitation` is supplied. Contains only `email` and `url`, including the single-use token in the URL fragment. |
 
 The service configuration does not contain a `tenants` field.
 The receipt does not contain signing keys or encryption material.
+The invitation token appears only in the dedicated invitation output. Keep that output in the consumer's ignored test directory with the other fixture material.
 The validator export contains only this shape:
 
 ```yaml
@@ -182,6 +201,7 @@ CI=1 make ci </dev/null
 ```
 
 The CLI acceptance verifies rejected inputs, existing-data preservation, encrypted secrets, and backend validator authorization.
+Invitation CLI acceptance verifies a persisted pending invitation, repeatable preview, single-use acceptance, chosen-password authentication, rejected declarations, and token exclusion from the receipt, configuration, and database bytes.
 The container acceptance builds the current production service image from source.
 It verifies the actual application tenant's nonce and an existing-store restart.
 Password coverage includes wrong-password rejection, login cookies, session restoration, logout, and a public subject matching the receipt before and after restart.
@@ -193,3 +213,4 @@ The real service accepts an active account and rejects disabled or unknown accou
 A nonce response proves active tenant configuration, not Google authentication.
 The backend authorization test uses synthetic signed claims.
 These checks do not prove live provider connectivity or a completed Google login.
+The generated invitation link provides browser setup input. Email transport and inbox receipt require their own selected checks.
