@@ -7,6 +7,7 @@ It also creates a separate reserved console tenant.
 An optional `accounts` mapping creates synthetic active or disabled application accounts.
 An optional `password_users` mapping prepares verified, active password accounts for real service login tests.
 An optional `password_invitation` prepares one pending invitation for a browser acceptance test.
+An optional `password_recovery` enables recovery email through a local notification recorder.
 The production service and image do not contain this executable or a fixture command.
 
 ## Build and delivery
@@ -105,7 +106,7 @@ The tool stores Argon2id hashes in the encrypted tenant password configuration a
 The plaintext passwords and hashes never appear in the receipt or service YAML.
 Each password-user alias appears in the existing receipt `accounts` mapping with its canonical public user ID.
 Omitting `password_users` preserves the existing provider-only fixture behavior.
-Application signup and account management stay disabled.
+Application signup stays disabled. Account management is enabled when `password_recovery` is supplied.
 This fixture preparation is separate from development or production owner enrollment.
 
 The optional `password_invitation` object has this shape:
@@ -121,8 +122,27 @@ Both fields are required. The recipient must use `example.com` or an `.invalid` 
 The setup path starts with one slash, can include a fixed query, and stays on the declared loopback origin. It excludes fragments and backslashes.
 The tool enables password authentication and the invitation URL, then creates a pending invitation through the existing TAuth store API.
 It writes the generated setup link to `invitation.json` and leaves the recipient account and credential pending until the ordinary service accepts the invitation.
-The configured notification target is the synthetic loopback address `127.0.0.1:1`. Fixture preparation makes no notification request.
+Invitation-only preparation selects the synthetic notification target `127.0.0.1:1` and writes the setup link locally.
 The generated link supports real invitation preview, acceptance, session issuance, logout, and subsequent password login through the ordinary service.
+
+Recovery setup uses this optional object.
+
+```json
+"password_recovery": {
+  "reset_path": "/app/?auth=reset",
+  "notification_address": "127.0.0.1:50051"
+}
+```
+
+Both fields are required. The reset path follows the same origin and path rules as invitation setup.
+The notification address uses exact `localhost` or a literal loopback IP address and a numeric port from 1 through 65535.
+The ordinary service sends recovery email to that address with the fixed synthetic bearer key `test-only`.
+Run a Pingwin-compatible recorder in the same network namespace and retain captured messages in ignored test output.
+Recovery enables password authentication and account management. The tenant keeps public signup disabled and retains any configured invitation URL.
+The fixture selects `/_tauth-test-fixture/verify-email` and `/_tauth-test-fixture/link-password` as unused challenge paths required by the tenant configuration contract.
+The recovery message carries the actual reset token. Read its setup link from the notification recorder for browser acceptance.
+The ordinary reset-start response returns `202` with `{"status":"accepted"}` for both eligible and unknown accounts.
+Successful reset consumes the challenge, changes the password, revokes earlier refresh credentials, and issues fresh cookies. Existing signed session cookies retain their expiry.
 
 Each account field is required.
 Account aliases use lowercase letters, digits, and hyphens.
@@ -202,6 +222,7 @@ CI=1 make ci </dev/null
 
 The CLI acceptance verifies rejected inputs, existing-data preservation, encrypted secrets, and backend validator authorization.
 Invitation CLI acceptance verifies a persisted pending invitation, repeatable preview, single-use acceptance, chosen-password authentication, rejected declarations, and token exclusion from the receipt, configuration, and database bytes.
+Recovery CLI acceptance verifies the active account settings, preserved invitation configuration, localhost and IPv4/IPv6 loopback destinations, and rejected external addresses and invalid paths.
 The container acceptance builds the current production service image from source.
 It verifies the actual application tenant's nonce and an existing-store restart.
 Password coverage includes wrong-password rejection, login cookies, session restoration, logout, and a public subject matching the receipt before and after restart.

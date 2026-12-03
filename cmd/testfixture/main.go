@@ -67,6 +67,7 @@ type fixtureRequest struct {
 	Accounts           map[string]fixtureAccount      `json:"accounts"`
 	PasswordUsers      map[string]fixturePasswordUser `json:"password_users"`
 	PasswordInvitation *fixturePasswordInvitation     `json:"password_invitation"`
+	PasswordRecovery   *fixturePasswordRecovery       `json:"password_recovery"`
 	Server             struct {
 		ListenAddr string `json:"listen_addr"`
 	} `json:"server"`
@@ -234,6 +235,9 @@ func validateRequest(request fixtureRequest) (tenants.FileTenant, error) {
 		return tenants.FileTenant{}, err
 	}
 	if err := addPasswordInvitation(request, &application, emails); err != nil {
+		return tenants.FileTenant{}, err
+	}
+	if err := addPasswordRecovery(request, &application); err != nil {
 		return tenants.FileTenant{}, err
 	}
 	if _, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{application}}); err != nil {

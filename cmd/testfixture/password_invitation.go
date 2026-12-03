@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -44,15 +43,15 @@ func addPasswordInvitation(request fixtureRequest, application *tenants.FileTena
 	if emails[email] {
 		return errors.New("password_invitation email must differ from fixture accounts and password_users")
 	}
-	setupPath, err := url.Parse(invitation.SetupPath)
-	if err != nil || !strings.HasPrefix(invitation.SetupPath, "/") || strings.HasPrefix(invitation.SetupPath, "//") || strings.ContainsAny(invitation.SetupPath, "\\#") || strings.TrimSpace(invitation.SetupPath) != invitation.SetupPath || setupPath.IsAbs() || setupPath.Host != "" || setupPath.User != nil {
-		return errors.New("password_invitation.setup_path requires a same-origin absolute path without a fragment")
+	setupURL, err := fixtureChallengeURL(request.Tenant.Origin, invitation.SetupPath, "password_invitation.setup_path")
+	if err != nil {
+		return err
 	}
 	application.PasswordAuth.Enabled = true
 	application.AccountManagement.EmailDelivery = tenants.FileEmailDelivery{
 		ServerAddress:            "127.0.0.1:1",
-		APIKey:                   "test-only",
-		PasswordInvitationURL:    request.Tenant.Origin + setupPath.String(),
+		APIKey:                   fixtureNotificationAPIKey,
+		PasswordInvitationURL:    setupURL,
 		ConnectionTimeoutSeconds: 1,
 		OperationTimeoutSeconds:  1,
 	}
