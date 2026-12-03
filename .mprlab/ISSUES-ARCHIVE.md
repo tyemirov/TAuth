@@ -6,6 +6,26 @@ The issue IDs and evidence stay unchanged.
 
 ## BugFixes
 
+- [x] [B152] (P1) Split the owner workspace browser test before its whole-case timeout.
+  Evidence: The case timed out twice at 60 seconds while second-owner setup was still progressing. Focused passes normally took about 45 seconds, leaving too little margin under concurrent build load.
+  Requirements:
+  - Separate seeded-workspace coverage from App/tenant creation and two-owner isolation in independent browser cases.
+  - Preserve the existing assertions and the shared seeded service; keep request interception state local to each case.
+  - Keep the timeout values unchanged.
+  Resolution: The seeded workspace and App/tenant lifecycle now run in separate Chromium cases, each with its own browser and request interception state. The generated tenant ID and exported key remain in the lifecycle case for the second-owner comparisons.
+  Validation: `make verify-js` passed. The focused browser-to-Pages run passed four browser cases and the Pages artifact comparison. Independent review found no lost assertion or shared-state defect. Final `make ci` passed.
+  Changed file: `tests/console-workspace.browser.cjs`.
+
+- [x] [B151] (P1) {B152} Make the Pages artifact check reliable in application CI.
+  Evidence: The console browser tests passed, then `make ci` failed twice in the Pages source-staging pipeline with `tar: Write error`. The focused Pages target and browser-to-Pages target sequence passed.
+  Requirements:
+  - Preserve the publication checkout's tracked and nonignored source selection.
+  - Stage those files without a streaming archive writer and reader dependency.
+  - Keep the Pages artifact content checks and the production deployment boundary unchanged.
+  Resolution: The test creates an archive file in its temporary directory, then extracts it as a separate step. The source selection, Docker context, artifact assertions, and cleanup remain in place.
+  Validation: `make test-console-pages` and the focused browser-to-Pages sequence passed. Independent review found no artifact or cleanup defect. Final `make ci` passed through Pages and all remaining targets.
+  Changed file: `tests/console-pages.sh`.
+
 - [x] [B148] (P1) Use the current Gateway deployment coordinator.
   Goal:
   Run the complete production pipeline through one make deploy command.
