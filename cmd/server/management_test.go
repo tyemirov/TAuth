@@ -197,9 +197,20 @@ func TestConsoleTenantManagement(t *testing.T) {
 	}
 }
 
-func withManagementService(t *testing.T, validator authkit.GoogleTokenValidator, scenario func(consoleHTTP)) {
+func withManagementService(t *testing.T, validator authkit.GoogleTokenValidator, scenario func(consoleHTTP), administratorEmails ...string) {
 	t.Helper()
-	config := testconfig.Prepare(t, appconfig.ApplicationConfig{Server: appconfig.ServerSettings{EnableCORS: true, EnableTenantHeaderOverride: true}})
+	config := testconfig.Prepare(t, appconfig.ApplicationConfig{
+		Admin:  appconfig.AdminSettings{Emails: administratorEmails},
+		Server: appconfig.ServerSettings{EnableCORS: true, EnableTenantHeaderOverride: true},
+	})
+	withPreparedManagementService(t, config, validator, func(owner consoleHTTP) {
+		owner.request("PUT", controlplane.OwnerPath, nil, 201)
+		scenario(owner)
+	})
+}
+
+func withPreparedManagementService(t *testing.T, config *appconfig.ApplicationConfig, validator authkit.GoogleTokenValidator, scenario func(consoleHTTP)) {
+	t.Helper()
 	store, err := controlplane.Open(context.Background(), config.Server.DatabaseURL, config.Server.TenantEncryptionKey)
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +234,6 @@ func withManagementService(t *testing.T, validator authkit.GoogleTokenValidator,
 		client.Jar, _ = cookiejar.New(nil)
 		owner := consoleHTTP{t: t, client: client, base: listener.URL, origin: console.TenantOrigins[0], gatewayURL: gatewayListener.URL, configuration: config}
 		owner.login("owner", "console-client")
-		owner.request("PUT", controlplane.OwnerPath, nil, 201)
 		scenario(owner)
 		return http.ErrServerClosed
 	})

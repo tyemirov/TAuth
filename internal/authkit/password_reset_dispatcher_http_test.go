@@ -30,6 +30,7 @@ func (store *blockedResetStore) StartPasswordReset(ctx context.Context, tenant, 
 }
 func TestPasswordResetResponseDoesNotWaitForStore(t *testing.T) {
 	config := newTestServerConfig()
+	config.PasswordAuthEnabled = true
 	config.AccountManagementEnabled = true
 	store := &blockedResetStore{NewMemoryPasswordCredentialStore(), make(chan struct{}), make(chan struct{})}
 	router := gin.New()
@@ -85,6 +86,7 @@ func TestPasswordResetDispatcherRecovery(t *testing.T) {
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
 			config := newTestServerConfig()
+			config.PasswordAuthEnabled = true
 			config.AccountManagementEnabled = true
 			config.EmailDeliveryEnabled = true
 			config.PasswordResetURL = "https://app.example/reset"
@@ -190,6 +192,7 @@ func TestPasswordResetDispatcherAdmissionAndShutdown(t *testing.T) {
 	dispatcher := newTestPasswordResetDispatcher(t)
 	store := &blockedResetStore{NewMemoryPasswordCredentialStore(), make(chan struct{}), make(chan struct{})}
 	config := newTestServerConfig()
+	config.PasswordAuthEnabled = true
 	config.AccountManagementEnabled = true
 	enqueue := func(tenant, email, source string) {
 		dispatcher.enqueue(passwordResetJob{tenantID: tenant, email: email, source: source, resetURL: config.PasswordResetURL, resetTTL: config.PasswordResetTTL, emailDeliveryEnabled: config.EmailDeliveryEnabled, store: store, clock: NewSystemClock()})
@@ -251,6 +254,7 @@ func TestPasswordResetStorageCapacityResponse(t *testing.T) {
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
 			config := newTestServerConfig()
+			config.PasswordAuthEnabled = true
 			config.AccountManagementEnabled = true
 			var store AccountManagementStore
 			var credentials PasswordCredentialStore
@@ -315,6 +319,7 @@ func TestPasswordResetStorageCapacityResponse(t *testing.T) {
 func TestPasswordResetCanceledDeliveryCleanup(t *testing.T) {
 	store := NewMemoryPasswordCredentialStore()
 	config := newTestServerConfig()
+	config.PasswordAuthEnabled = true
 	config.AccountManagementEnabled = true
 	config.EmailDeliveryEnabled = true
 	config.PasswordResetURL = "https://app.example/reset"

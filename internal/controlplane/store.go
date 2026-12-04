@@ -15,9 +15,10 @@ import (
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-const ConsoleTenantID = "tauth-console"
+const ConsoleTenantID = tenants.ConsoleTenantID
 
 // Owner is the public owner account representation.
 type Owner struct {
@@ -67,7 +68,7 @@ func Open(ctx context.Context, databaseURL, encodedKey string) (*Store, error) {
 	return store, nil
 }
 
-// OpenExisting connects without schema changes for diagnostic reads.
+// OpenExisting connects without schema changes.
 func OpenExisting(ctx context.Context, databaseURL, encodedKey string) (*Store, error) {
 	return connect(ctx, databaseURL, encodedKey, nil)
 }
@@ -125,8 +126,8 @@ func (store *Store) Bootstrap(ctx context.Context, file tenants.FileTenant) erro
 		return err
 	}
 	file = document.Tenants[0]
-	if file.ID != ConsoleTenantID || len(file.TenantOrigins) != 1 || file.GoogleWebClientID == "" || !bool(file.AccountManagement.Enabled) || bool(file.PasswordAuth.Enabled) || bool(file.AccountManagement.PasswordSignup.Enabled) || bool(file.AppleOAuth.Enabled) || bool(file.GitHubOAuth.Enabled) || file.GoogleNativeClientID != "" || len(file.GoogleNativeClients) > 0 || file.AllowedUsers != nil || file.CookieDomain != "" || file.SessionCookieName != "tauth_console_session" || file.RefreshCookieName != "tauth_console_refresh" {
-		return errors.New("management.console_configuration_invalid")
+	if err := validateReservedConsole(file); err != nil {
+		return err
 	}
 	data, err := json.Marshal(file)
 	if err != nil {
@@ -135,7 +136,7 @@ func (store *Store) Bootstrap(ctx context.Context, file tenants.FileTenant) erro
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing consoleBootstrap
-		err := tx.First(&existing, "id = ?", ConsoleTenantID).Error
+		err := tx.Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Take(&existing).Error
 		if err == nil {
 			if existing.Digest != digest {
 				return errors.New("management.bootstrap_conflict")
@@ -155,9 +156,13 @@ func (store *Store) Bootstrap(ctx context.Context, file tenants.FileTenant) erro
 // Console loads and decrypts the operator-owned console configuration.
 func (store *Store) Console(ctx context.Context) (tenants.FileTenant, error) {
 	var record consoleBootstrap
-	if err := store.db.WithContext(ctx).First(&record, "id = ?", ConsoleTenantID).Error; err != nil {
+	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Take(&record).Error; err != nil {
 		return tenants.FileTenant{}, fmt.Errorf("management.read_console: %w", err)
 	}
+	return store.decodeConsole(record)
+}
+
+func (store *Store) decodeConsole(record consoleBootstrap) (tenants.FileTenant, error) {
 	data, err := store.unseal(record.Configuration, ConsoleTenantID)
 	if err != nil {
 		return tenants.FileTenant{}, err

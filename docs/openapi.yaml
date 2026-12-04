@@ -284,6 +284,162 @@ paths:
         "422": {description: The status key is not canonical base64url for 32 bytes.}
         "500": {description: Operation persistence failed.}
         "503": {description: The mounted stores do not support durable erasure.}
+  /auth/account/link-authorizations:
+    post:
+      operationId: authorizeConsoleSignInLink
+      security: [{ConsoleSession: []}]
+      description: >-
+        Verify a Google or email and password credential already linked to the current
+        console owner. The response sets a short-lived browser cookie for one enrollment
+        attempt for the requested sign-in provider. Obtain a fresh Google ID token using
+        a nonce from POST /auth/nonce. Use Apple authorization with purpose
+        link-confirmation to confirm a linked Apple identity.
+      parameters:
+        - {$ref: '#/components/parameters/ConsoleOrigin'}
+        - {$ref: '#/components/parameters/ConsoleCSRF'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [provider, method, google_id_token, nonce_token]
+                  properties:
+                    provider: {type: string, enum: [google, password, apple]}
+                    method: {const: google}
+                    google_id_token: {type: string, minLength: 1}
+                    nonce_token: {type: string, minLength: 1}
+                - type: object
+                  additionalProperties: false
+                  required: [provider, method, email, password]
+                  properties:
+                    provider: {type: string, enum: [google, password, apple]}
+                    method: {const: password}
+                    email: {type: string, format: email}
+                    password: {type: string, format: password}
+      responses:
+        '204': {description: A single-use authorization cookie was issued for the current owner and requested provider.}
+        '400': {description: The request input is invalid.}
+        '401': {description: The console session or linked credential proof is invalid.}
+        '403': {description: Console request authorization failed or the requested provider or verification method is unavailable.}
+        '404': {description: The console tenant or account is unavailable.}
+        '415': {description: The request media type is unsupported.}
+        '429':
+          description: The credential attempt limit or transient authorization capacity requires a retry.
+          headers:
+            Retry-After: {description: Present for password attempt rate limits., schema: {type: integer, minimum: 1}}
+        '500': {description: The credential provider or account lookup failed.}
+        '503': {description: Authorization storage is unavailable.}
+  /auth/account/apple/authorizations:
+    post:
+      operationId: startConsoleAppleAuthorization
+      security: [{ConsoleSession: []}]
+      description: >-
+        Start an Apple browser authorization for the current console owner. Apple returns to
+        the API callback, which redirects to the console with the status and, for a
+        successful link, the link ID. Linking consumes an authorization from a linked owner
+        credential. Use link-confirmation to confirm a linked Apple identity and authorize
+        enrollment for the requested provider. Its return includes apple_provider.
+      parameters:
+        - {$ref: '#/components/parameters/ConsoleOrigin'}
+        - {$ref: '#/components/parameters/ConsoleCSRF'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [purpose, return_to]
+                  properties:
+                    purpose: {const: link}
+                    return_to: {type: string, format: uri, description: The configured console origin and /app/ path.}
+                - type: object
+                  additionalProperties: false
+                  required: [purpose, return_to, reauthentication_id]
+                  properties:
+                    purpose: {const: confirmation}
+                    return_to: {type: string, format: uri, description: The configured console origin and /app/ path.}
+                    reauthentication_id: {type: string}
+                - type: object
+                  additionalProperties: false
+                  required: [purpose, return_to, provider]
+                  properties:
+                    purpose: {const: link-confirmation}
+                    return_to: {type: string, format: uri, description: The configured console origin and /app/ path.}
+                    provider: {type: string, enum: [google, password, apple]}
+      responses:
+        '200':
+          description: The browser must navigate to the returned Apple authorization URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [authorization_url]
+                properties:
+                  authorization_url: {type: string, format: uri}
+        '400': {description: The authorization input is invalid.}
+        '401': {description: A console session is required.}
+        '403': {description: Console request authorization failed or the required link authorization is missing or invalid.}
+        '404': {description: Apple sign-in is unavailable.}
+  /auth/account/apple/links:
+    post:
+      operationId: completeConsoleAppleLink
+      security: [{ConsoleSession: []}]
+      description: Complete the Apple link using the callback link ID, the browser proof cookie, and the initiating owner session.
+      parameters:
+        - {$ref: '#/components/parameters/ConsoleOrigin'}
+        - {$ref: '#/components/parameters/ConsoleCSRF'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [link_id]
+              properties:
+                link_id: {type: string}
+      responses:
+        '204': {description: The Apple identity is linked to the initiating owner.}
+        '401': {description: The required session or link proof is invalid.}
+        '403': {description: The console origin or CSRF header is invalid.}
+        '404': {description: Apple sign-in is unavailable.}
+        '409': {description: The Apple identity is already linked to another account.}
+  /auth/account/password/confirmations:
+    post:
+      operationId: confirmConsoleOwnerPassword
+      security: [{ConsoleSession: []}]
+      description: Verify the email and password linked to the current console owner for a pending session-key export.
+      parameters:
+        - {$ref: '#/components/parameters/ConsoleOrigin'}
+        - {$ref: '#/components/parameters/ConsoleCSRF'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reauthentication_id, email, password]
+              properties:
+                reauthentication_id: {type: string}
+                email: {type: string, format: email}
+                password: {type: string, format: password}
+      responses:
+        '204': {description: A short-lived confirmation cookie was issued for this owner and challenge.}
+        '400': {description: The confirmation input is invalid.}
+        '401': {description: The required session or linked credentials are invalid.}
+        '403': {description: The console origin or CSRF header is invalid.}
+        '404': {description: Email sign-in is unavailable.}
+        '429':
+          description: The credential attempt limit requires a delay.
+          headers:
+            Retry-After: {schema: {type: integer, minimum: 1}}
   /auth/account-erasure:
     get:
       operationId: readAccountErasure
@@ -313,7 +469,7 @@ paths:
         - {name: tenant_id, in: path, required: true, schema: {type: string}}
       responses:
         "200":
-          description: No-store resource. Export keys occur only in the first successful export response.
+          description: No-store resource for the active revision and configured customer API origin. Google browser fields are empty when Google web sign-in is disabled.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Integration"}
@@ -337,6 +493,10 @@ paths:
                 properties:
                   enabled: {type: boolean}
                   items: {type: array, items: {$ref: "#/components/schemas/PasswordInvitation"}}
+                  unavailable_reason:
+                    type: string
+                    enum: [configuration_inactive, password_disabled, email_delivery_required, invitation_url_required]
+                    description: Present when disabled. Describes the first unmet prerequisite for the active tenant configuration.
         default: {$ref: "#/components/responses/ManagementFailure"}
     post:
       operationId: createTenantInvitation
@@ -409,6 +569,10 @@ paths:
   /api/management/tenants/{tenant_id}/key-exports:
     post:
       security: [{ConsoleSession: []}]
+      description: >-
+        Use a fresh Google ID token with the challenge nonce, or submit the challenge ID with
+        a linked Apple or email/password confirmation cookie. The challenge is bound to the
+        current console owner, tenant, operation, and active revision.
       parameters:
         - {name: tenant_id, in: path, required: true, schema: {type: string}}
         - {$ref: "#/components/parameters/ConsoleOrigin"}
@@ -521,11 +685,14 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [tenant_id, google_web_client_id, console_origin]
+                required: [tenant_id, google_web_client_id, console_origin, apple_enabled, password_enabled, password_signup_enabled]
                 properties:
                   tenant_id: {type: string, enum: [tauth-console]}
                   google_web_client_id: {type: string}
                   console_origin: {type: string, format: uri}
+                  apple_enabled: {type: boolean}
+                  password_enabled: {type: boolean}
+                  password_signup_enabled: {type: boolean}
   /api/management/provisioning-credentials:
     get:
       operationId: listProvisioningCredentials
@@ -847,7 +1014,10 @@ paths:
           $ref: "#/components/responses/ManagementFailure"
     put:
       operationId: replaceTenantConfiguration
-      description: Provisioning credentials require the exclusive provisioning shape. The console shape or a null provisioning value returns 422.
+      description: >-
+        Provisioning credentials require the exclusive provisioning shape. The console shape or a null provisioning value returns 422.
+        An owner edit returns 409 while a provider or provisioning revision awaits activation.
+        Sign-in policy changes apply to new sign-ins and preserve configured provider credentials and existing sessions.
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       parameters:
         - {$ref: "#/components/parameters/ConsoleCSRF"}
@@ -1731,19 +1901,20 @@ components:
 
     Integration:
       type: object
-      required: [tenant_id, revision, api_base_url, frontend_origins, google_web_client_id, script_url, session_cookie_name, session_ttl, browser_html, backend_configuration, auth_routes]
+      required: [tenant_id, revision, api_base_url, frontend_origins, google_web_client_id, script_url, session_cookie_name, session_ttl, browser_html, backend_configuration, auth_routes, setup_check_available]
       properties:
         tenant_id: {type: string}
         revision: {type: integer, minimum: 1}
         api_base_url: {type: string}
         frontend_origins: {type: array, items: {type: string}}
-        google_web_client_id: {type: string}
+        google_web_client_id: {type: string, description: Empty when Google web sign-in is disabled.}
         script_url: {type: string}
         session_cookie_name: {type: string}
         session_ttl: {type: string}
-        browser_html: {type: string}
+        browser_html: {type: string, description: Google browser example. Empty when Google web sign-in is disabled.}
         backend_configuration: {type: object, additionalProperties: {type: string}}
         auth_routes: {type: array, items: {type: string}}
+        setup_check_available: {type: boolean, description: True when the active revision has an HTTPS customer API origin and local development is disabled. The setup check verifies the destination.}
     ReauthenticationInput:
       type: object
       additionalProperties: false
@@ -1766,10 +1937,12 @@ components:
     KeyExportInput:
       type: object
       additionalProperties: false
-      required: [reauthentication_id, google_id_token]
+      required: [reauthentication_id]
       properties:
         reauthentication_id: {type: string}
-        google_id_token: {type: string}
+        google_id_token:
+          type: string
+          description: Supply for Google confirmation. Omit when sending the Apple or password confirmation cookie.
     KeyExport:
       type: object
       required: [id, tenant_id, revision, reauthentication_id, created_at]
@@ -1907,7 +2080,7 @@ components:
         active_revision: {type: [integer, "null"]}
     TenantConfiguration:
       type: object
-      required: [revision, google_web_client_id, frontend_origins, api_base_url, local_development, session_ttl, refresh_ttl, password_policy, session_cookie_name, refresh_cookie_name, providers]
+      required: [revision, google_web_client_id, frontend_origins, api_base_url, local_development, session_ttl, refresh_ttl, password_policy, sign_in_policy, session_cookie_name, refresh_cookie_name, providers]
       properties:
         provisioning: {$ref: '#/components/schemas/ProvisioningBinding'}
         revision: {type: integer, minimum: 1}
@@ -1918,9 +2091,10 @@ components:
         session_ttl: {type: string}
         refresh_ttl: {type: string}
         password_policy: {$ref: '#/components/schemas/PasswordPolicy'}
+        sign_in_policy: {$ref: '#/components/schemas/SignInPolicy'}
         session_cookie_name: {type: string}
         refresh_cookie_name: {type: string}
-        providers: {type: array, items: {type: string, enum: [google, apple, github, password]}}
+        providers: {type: array, items: {type: string, enum: [google, apple, github, password]}, description: Sign-in methods enabled by this revision.}
     OriginProof:
       type: object
       required: [id, tenant_id, revision, hostname, name, value, state, expires_at, verified_at]
@@ -2122,6 +2296,17 @@ components:
         password_policy:
           $ref: '#/components/schemas/PasswordPolicy'
           description: The tenant console saves this setting as part of the owner configuration. Omission preserves the current policy. An empty object clears all requirements.
+        sign_in_policy:
+          $ref: '#/components/schemas/SignInPolicy'
+          description: Omission preserves the owner policy. Include an object to replace it. An empty object restores all configured defaults.
+    SignInPolicy:
+      type: object
+      additionalProperties: false
+      description: Owner overrides for application sign-in. An omitted method follows its provider configuration.
+      properties:
+        google: {type: boolean, description: Google web and native sign-in. Enabling requires a configured Google client.}
+        apple: {type: boolean, description: Apple web and native sign-in. Enabling requires configured Apple credentials.}
+        password: {type: boolean, description: Email and password sign-in. Public signup and email delivery have separate settings.}
     PasswordPolicy:
       type: object
       additionalProperties: false

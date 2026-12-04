@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/tyemirov/tauth/internal/tenants"
 )
 
 const (
@@ -20,6 +22,7 @@ const (
 	accountChallengeEmailVerification = "email_verification"
 	accountChallengePasswordReset     = "password_reset"
 	accountChallengePasswordLink      = "password_link"
+	accountChallengeConsoleLink       = "console_password_link"
 )
 
 var (
@@ -30,6 +33,13 @@ var (
 	ErrAccountChallengeInvalid = errors.New("account.challenge_invalid")
 	ErrAccountLastIdentity     = errors.New("account.last_identity")
 )
+
+func passwordLinkChallengeKind(tenantID string) string {
+	if tenantID == tenants.ConsoleTenantID {
+		return accountChallengeConsoleLink
+	}
+	return accountChallengePasswordLink
+}
 
 // AccountPasswordRequest carries a first-party password account request.
 type AccountPasswordRequest struct {
@@ -223,7 +233,7 @@ func (store *MemoryPasswordCredentialStore) CancelAccountChallenge(_ context.Con
 	store.ensureAccountMaps(tenantID)
 	tokenHash := hashOpaque(strings.TrimSpace(token))
 	challenge := store.challenges[tenantID][tokenHash]
-	if challenge == nil || challenge.accountID != accountID || (challenge.kind != accountChallengePasswordReset && challenge.kind != accountChallengePasswordLink) {
+	if challenge == nil || challenge.accountID != accountID || (challenge.kind != accountChallengePasswordReset && challenge.kind != passwordLinkChallengeKind(tenantID)) {
 		return fmt.Errorf("account.challenge_cancel.invalid")
 	}
 	delete(store.challenges[tenantID], tokenHash)
@@ -427,7 +437,7 @@ func (store *MemoryPasswordCredentialStore) CreatePasswordLink(ctx context.Conte
 	}
 	store.challenges[tenantID][tokenHash] = &accountChallengeRecord{
 		accountID:    accountID,
-		kind:         accountChallengePasswordLink,
+		kind:         passwordLinkChallengeKind(tenantID),
 		tokenHash:    tokenHash,
 		userEmail:    credential.userEmail,
 		displayName:  credential.displayName,
@@ -451,7 +461,7 @@ func (store *MemoryPasswordCredentialStore) VerifyPasswordLink(ctx context.Conte
 	if account == nil {
 		return AccountProfile{}, ErrAccountNotFound
 	}
-	challenge, challengeErr := store.consumeChallengeLocked(tenantID, token, accountChallengePasswordLink)
+	challenge, challengeErr := store.consumeChallengeLocked(tenantID, token, passwordLinkChallengeKind(tenantID))
 	if challengeErr != nil {
 		return AccountProfile{}, challengeErr
 	}

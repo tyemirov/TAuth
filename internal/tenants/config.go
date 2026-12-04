@@ -39,6 +39,7 @@ type Tenant struct {
 	googleWebClientID    string
 	googleNativeClientID string
 	nativeGoogleClients  []NativeGoogleClient
+	googleSignInDisabled bool
 	appleOAuth           AppleOAuth
 	githubOAuth          GitHubOAuth
 	passwordAuthEnabled  bool
@@ -71,6 +72,7 @@ type NativeGoogleClient struct {
 // AppleOAuth represents tenant-level Sign in with Apple settings.
 type AppleOAuth struct {
 	enabled               bool
+	signInDisabled        bool
 	clientID              string
 	nativeClientIDs       []string
 	notificationAudience  string
@@ -331,7 +333,8 @@ func LoadResolvedConfig(document FileDocument) (Config, error) {
 		if _, exists := tenantIndex[tenant.id]; exists {
 			return Config{}, fmt.Errorf("%w: %s id=%s", ErrInvalidTenantConfig, errorCodeDuplicateTenantID, tenant.id)
 		}
-		for _, nativeGoogleClientID := range tenant.NativeGoogleClientIDs() {
+		for _, nativeGoogleClient := range tenant.nativeGoogleClients {
+			nativeGoogleClientID := nativeGoogleClient.clientID
 			if otherTenantID, exists := nativeGoogleClientIDs[nativeGoogleClientID]; exists {
 				return Config{}, fmt.Errorf(
 					duplicateGoogleIDErrorFormat,
@@ -469,19 +472,25 @@ func (tenant Tenant) AllowedUsers() []string {
 	return allowedUsersCopy
 }
 
-// GoogleWebClientID returns the OAuth client identifier.
+// GoogleWebClientID returns the OAuth client identifier accepted for web sign-in.
 func (tenant Tenant) GoogleWebClientID() string {
+	if tenant.googleSignInDisabled {
+		return ""
+	}
 	return tenant.googleWebClientID
 }
 
 // GoogleNativeClientID returns the installed-app OAuth client identifier.
 func (tenant Tenant) GoogleNativeClientID() string {
+	if tenant.googleSignInDisabled {
+		return ""
+	}
 	return tenant.googleNativeClientID
 }
 
 // NativeGoogleClients returns the accepted installed-app Google clients.
 func (tenant Tenant) NativeGoogleClients() []NativeGoogleClient {
-	if len(tenant.nativeGoogleClients) == 0 {
+	if tenant.googleSignInDisabled || len(tenant.nativeGoogleClients) == 0 {
 		return nil
 	}
 	clients := make([]NativeGoogleClient, len(tenant.nativeGoogleClients))
@@ -498,7 +507,7 @@ func (tenant Tenant) NativeGoogleClients() []NativeGoogleClient {
 
 // NativeGoogleClientIDs returns the accepted native Google audiences.
 func (tenant Tenant) NativeGoogleClientIDs() []string {
-	if len(tenant.nativeGoogleClients) == 0 {
+	if tenant.googleSignInDisabled || len(tenant.nativeGoogleClients) == 0 {
 		return nil
 	}
 	clientIDs := make([]string, 0, len(tenant.nativeGoogleClients))
@@ -516,9 +525,14 @@ func (tenant Tenant) AppleOAuth() AppleOAuth {
 	return config
 }
 
-// Enabled indicates whether Sign in with Apple is available.
+// Enabled indicates whether Apple is configured for provider operations.
 func (settings AppleOAuth) Enabled() bool {
 	return settings.enabled
+}
+
+// SignInEnabled reports whether this configured Apple provider accepts new sign-ins.
+func (settings AppleOAuth) SignInEnabled() bool {
+	return settings.enabled && !settings.signInDisabled
 }
 
 // ClientID returns the Apple Services ID or app client identifier.
@@ -771,7 +785,6 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	if nativeGoogleClientErr != nil {
 		return Tenant{}, nil, nativeGoogleClientErr
 	}
-	googleNativeClientID := firstNativeGoogleClientID(nativeGoogleClients)
 	allowInsecureHTTP := bool(raw.AllowInsecureHTTP)
 	appleOAuth, appleOAuthErr := parseAppleOAuth(raw.AppleOAuth, tenantID, allowInsecureHTTP)
 	if appleOAuthErr != nil {
@@ -781,25 +794,25 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	if githubErr != nil {
 		return Tenant{}, nil, githubErr
 	}
-	passwordAuthEnabled, passwordUsers, passwordAuthErr := parsePasswordAuth(raw.PasswordAuth, tenantID)
+	passwordUsers, passwordAuthErr := parsePasswordUsers(raw.PasswordAuth, tenantID)
 	if passwordAuthErr != nil {
 		return Tenant{}, nil, passwordAuthErr
 	}
 	if err := raw.PasswordAuth.Policy.Validate(); err != nil {
 		return Tenant{}, nil, fmt.Errorf("%w tenant=%s", err, tenantID)
 	}
-	googleWebClientID := strings.TrimSpace(raw.GoogleWebClientID)
-	if !githubOAuth.Enabled() && !tenantHasAuthProvider(googleWebClientID, nativeGoogleClients, appleOAuth, passwordAuthEnabled) {
-		return Tenant{}, nil, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeMissingAuthProvider, tenantID)
+	methods := raw.SignInMethods()
+	if err := methods.validate(raw.SignInPolicy, tenantID); err != nil {
+		return Tenant{}, nil, err
 	}
+	googleWebClientID := strings.TrimSpace(raw.GoogleWebClientID)
+	appleOAuth.signInDisabled = appleOAuth.enabled && !methods.Apple
 	accountManagement, accountManagementErr := parseAccountManagement(raw.AccountManagement, tenantID, bool(raw.AllowInsecureHTTP))
 	if accountManagementErr != nil {
 		return Tenant{}, nil, accountManagementErr
 	}
-	if invitationURL := accountManagement.emailDelivery.passwordInvitationURL; invitationURL != "" {
-		if !passwordAuthEnabled || !validPasswordInvitationURL(invitationURL, allowInsecureHTTP, origins) {
-			return Tenant{}, nil, fmt.Errorf("%w: tenant.invalid_password_invitation_url tenant=%s", ErrInvalidTenantConfig, tenantID)
-		}
+	if invitationURL := accountManagement.emailDelivery.passwordInvitationURL; invitationURL != "" && !validPasswordInvitationURL(invitationURL, allowInsecureHTTP, origins) {
+		return Tenant{}, nil, fmt.Errorf("%w: tenant.invalid_password_invitation_url tenant=%s", ErrInvalidTenantConfig, tenantID)
 	}
 	oauthAuthorization, oauthAuthorizationErr := parseOAuthAuthorization(raw.OAuth, tenantID, allowInsecureHTTP)
 	if oauthAuthorizationErr != nil {
@@ -810,8 +823,8 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 			return Tenant{}, nil, fmt.Errorf("%w: tenant.github_credentials_require_repository_scope tenant=%s", ErrInvalidTenantConfig, tenantID)
 		}
 	}
-	if oauthAuthorization.Enabled() && !passwordAuthEnabled && googleWebClientID == "" && !githubOAuth.Enabled() {
-		return Tenant{}, nil, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeOAuthMissingBrowserAuth, tenantID)
+	if oauthAuthorization.Enabled() && !methods.Password && (!methods.Google || googleWebClientID == "") && !methods.GitHub {
+		return Tenant{}, nil, fmt.Errorf("%w: %w tenant=%s", ErrInvalidTenantConfig, ErrOAuthSignInProviderRequired, tenantID)
 	}
 	cookieDomain := strings.TrimSpace(raw.CookieDomain)
 	sessionTTL, sessionErr := parseDuration(raw.SessionTTL)
@@ -856,11 +869,12 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 		origins:              origins,
 		allowedUsers:         allowedUsers,
 		googleWebClientID:    googleWebClientID,
-		googleNativeClientID: googleNativeClientID,
+		googleNativeClientID: firstNativeGoogleClientID(nativeGoogleClients),
 		nativeGoogleClients:  nativeGoogleClients,
+		googleSignInDisabled: !methods.Google,
 		appleOAuth:           appleOAuth,
 		githubOAuth:          githubOAuth,
-		passwordAuthEnabled:  passwordAuthEnabled,
+		passwordAuthEnabled:  methods.Password,
 		passwordUsers:        passwordUsers,
 		passwordPolicy:       raw.PasswordAuth.Policy,
 		accountManagement:    accountManagement,
@@ -987,13 +1001,6 @@ func firstNativeGoogleClientID(clients []NativeGoogleClient) string {
 		return ""
 	}
 	return clients[0].clientID
-}
-
-func tenantHasAuthProvider(googleWebClientID string, nativeGoogleClients []NativeGoogleClient, appleOAuth AppleOAuth, passwordAuthEnabled bool) bool {
-	return strings.TrimSpace(googleWebClientID) != "" ||
-		len(nativeGoogleClients) > 0 ||
-		appleOAuth.Enabled() ||
-		passwordAuthEnabled
 }
 
 func parseAppleOAuth(raw FileAppleOAuth, tenantID TenantID, allowInsecureHTTP bool) (AppleOAuth, error) {
@@ -1259,28 +1266,27 @@ func parseAllowedUsers(rawAllowedUsers []string, tenantID TenantID) ([]string, e
 	return normalizedUsers, nil
 }
 
-func parsePasswordAuth(raw FilePasswordAuth, tenantID TenantID) (bool, []PasswordUser, error) {
-	enabled := bool(raw.Enabled)
-	if !enabled {
+func parsePasswordUsers(raw FilePasswordAuth, tenantID TenantID) ([]PasswordUser, error) {
+	if !bool(raw.Enabled) {
 		if len(raw.Users) > 0 {
-			return false, nil, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodePasswordAuthDisabled, tenantID)
+			return nil, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodePasswordAuthDisabled, tenantID)
 		}
-		return false, nil, nil
+		return nil, nil
 	}
 	users := make([]PasswordUser, 0, len(raw.Users))
 	seenUsers := make(map[string]struct{}, len(raw.Users))
 	for _, rawUser := range raw.Users {
 		user, userErr := parsePasswordUser(rawUser, tenantID)
 		if userErr != nil {
-			return false, nil, userErr
+			return nil, userErr
 		}
 		if _, exists := seenUsers[user.email]; exists {
-			return false, nil, fmt.Errorf("%w: %s tenant=%s user=%s", ErrInvalidTenantConfig, errorCodeDuplicatePasswordUser, tenantID, user.email)
+			return nil, fmt.Errorf("%w: %s tenant=%s user=%s", ErrInvalidTenantConfig, errorCodeDuplicatePasswordUser, tenantID, user.email)
 		}
 		seenUsers[user.email] = struct{}{}
 		users = append(users, user)
 	}
-	return true, users, nil
+	return users, nil
 }
 
 func parsePasswordUser(raw FilePasswordUser, tenantID TenantID) (PasswordUser, error) {
@@ -1793,6 +1799,7 @@ type FileTenant struct {
 	GoogleNativeClients  []FileNativeGoogleClient `json:"google_native_clients" yaml:"google_native_clients"`
 	AppleOAuth           FileAppleOAuth           `json:"apple_oauth" yaml:"apple_oauth"`
 	PasswordAuth         FilePasswordAuth         `json:"password_auth" yaml:"password_auth"`
+	SignInPolicy         SignInPolicy             `json:"sign_in_policy,omitzero" yaml:"sign_in_policy,omitempty"`
 	AccountManagement    FileAccountManagement    `json:"account_management" yaml:"account_management"`
 	OAuth                FileOAuthAuthorization   `json:"oauth" yaml:"oauth"`
 	JWTSigningKey        string                   `json:"jwt_signing_key" yaml:"jwt_signing_key"`

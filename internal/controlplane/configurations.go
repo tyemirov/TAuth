@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/tyemirov/tauth/internal/tenants"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const configurationPurpose = "configuration"
@@ -35,6 +37,34 @@ type configurationRecord struct {
 }
 
 func (configurationRecord) TableName() string { return "tenant_configurations" }
+
+func (store *Store) requireNoExplicitDraft(ctx context.Context, tenant tenantRecord, revision int64) error {
+	var activeRevision int64
+	if tenant.ActiveRevision != nil {
+		activeRevision = *tenant.ActiveRevision
+	}
+	if activeRevision == revision {
+		return nil
+	}
+	var pending auditEvent
+	err := store.db.WithContext(ctx).
+		Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}).
+		Where(clause.Gt{Column: "revision", Value: activeRevision}).
+		Where(clause.Lte{Column: "revision", Value: revision}).
+		Where(clause.IN{Column: "operation", Values: []any{providerConfigurationOperation, provisioningConfigurationOperation}}).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "revision"}, Desc: true}).
+		Take(&pending).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("management.read_pending_configuration tenant=%s: %w", tenant.ID, err)
+	}
+	if pending.Operation == provisioningConfigurationOperation {
+		return failure(409, "configuration_provisioning_pending")
+	}
+	return failure(409, "configuration_draft_conflict")
+}
 
 type configurationReference struct {
 	SecretID string `json:"secret_id"`

@@ -58,6 +58,7 @@ func failure(status int, code string) error {
 type configurationInput struct {
 	Provisioning      *provisioningInput      `json:"provisioning,omitempty"`
 	PasswordPolicy    *tenants.PasswordPolicy `json:"password_policy,omitempty"`
+	SignInPolicy      *tenants.SignInPolicy   `json:"sign_in_policy,omitempty"`
 	GoogleWebClientID string                  `json:"google_web_client_id"`
 	FrontendOrigins   []string                `json:"frontend_origins"`
 	APIBaseURL        string                  `json:"api_base_url"`
@@ -122,20 +123,41 @@ func (store *Store) configuration(ctx context.Context, id string, revision int64
 	return file, row, err
 }
 func publicConfiguration(file tenants.FileTenant, row configurationRecord) configurationView {
+	methods := file.SignInMethods()
 	providers := []string{}
-	if file.GoogleWebClientID != "" || file.GoogleNativeClientID != "" || len(file.GoogleNativeClients) > 0 {
+	if methods.Google {
 		providers = append(providers, "google")
 	}
-	if bool(file.AppleOAuth.Enabled) {
+	if methods.Apple {
 		providers = append(providers, "apple")
 	}
-	if bool(file.GitHubOAuth.Enabled) {
+	if methods.GitHub {
 		providers = append(providers, "github")
 	}
-	if bool(file.PasswordAuth.Enabled) {
+	if methods.Password {
 		providers = append(providers, "password")
 	}
-	return configurationView{configurationInput: configurationInput{PasswordPolicy: &file.PasswordAuth.Policy, GoogleWebClientID: file.GoogleWebClientID, FrontendOrigins: file.TenantOrigins, APIBaseURL: row.APIBaseURL, LocalDevelopment: row.LocalDevelopment, SessionTTL: file.SessionTTL, RefreshTTL: file.RefreshTTL}, Revision: row.Revision, SessionCookieName: file.SessionCookieName, RefreshCookieName: file.RefreshCookieName, Providers: providers}
+	return configurationView{
+		configurationInput: configurationInput{
+			PasswordPolicy: &file.PasswordAuth.Policy, SignInPolicy: &file.SignInPolicy,
+			GoogleWebClientID: file.GoogleWebClientID, FrontendOrigins: file.TenantOrigins,
+			APIBaseURL: row.APIBaseURL, LocalDevelopment: row.LocalDevelopment, SessionTTL: file.SessionTTL, RefreshTTL: file.RefreshTTL,
+		},
+		Revision: row.Revision, SessionCookieName: file.SessionCookieName, RefreshCookieName: file.RefreshCookieName, Providers: providers,
+	}
+}
+
+func configurationValidationFailure(err error) error {
+	switch {
+	case errors.Is(err, tenants.ErrSignInProviderNotConfigured):
+		return failure(422, "sign_in_provider_not_configured")
+	case errors.Is(err, tenants.ErrNoSignInProvider):
+		return failure(422, "sign_in_provider_required")
+	case errors.Is(err, tenants.ErrOAuthSignInProviderRequired):
+		return failure(422, "oauth_sign_in_provider_required")
+	default:
+		return failure(422, "runtime_invalid")
+	}
 }
 func canonicalAddress(raw string, local bool) (*url.URL, error) {
 	address, err := url.Parse(raw)

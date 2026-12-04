@@ -19,6 +19,13 @@ import (
 	"gorm.io/gorm"
 )
 
+const consolePrincipalContextKey = "management.console-principal"
+
+type consolePrincipal struct {
+	subject string
+	config  authkit.ServerConfig
+}
+
 type resourceResult struct {
 	Status         int
 	Body           any
@@ -127,16 +134,16 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 				respondError(ctx, failure(401, "console_session_required"))
 				return
 			}
-			_, active, err := sessions.Resolve(ctx.Request, ConsoleTenantID)
+			subject, active, err := sessions.Resolve(ctx.Request, ConsoleTenantID)
 			if err != nil {
 				respondError(ctx, err)
 				return
 			}
-			if !active {
+			if !active || subject != claims.Subject {
 				respondError(ctx, failure(401, "console_session_required"))
 				return
 			}
-			owner, err = management.store.OwnerForSubject(ctx.Request.Context(), claims.Issuer, claims.Subject)
+			owner, err = management.store.OwnerForSubject(ctx.Request.Context(), claims.Issuer, subject)
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				err = failure(404, "owner_not_found")
 			}
@@ -144,7 +151,7 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 				respondError(ctx, err)
 				return
 			}
-
+			ctx.Set(consolePrincipalContextKey, consolePrincipal{subject: subject, config: config})
 		}
 		if strings.HasPrefix(ctx.Request.URL.Path, CredentialsPath) {
 			if provisioningPrincipal(ctx) != nil {

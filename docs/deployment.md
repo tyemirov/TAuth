@@ -192,9 +192,7 @@ Authorize `http://localhost:8081` in that client's Google configuration before l
 
 Every verified Google user can enroll, regardless of login order.
 The local `admin.emails` configuration controls access to the account directory.
-The console uses Google login only. Its required email configuration is inactive.
-
-The local stack does not start Pingwin.
+The local stack starts with Google sign-in. Apple and email/password require a console provider profile, and email flows require a running Pingwin service. [Console owner sign-in setup](tenant-console-operations.md#console-owner-sign-in)
 
 Run `make test-local-lifecycle` to verify startup, browser initialization, restart, data retention, and shutdown.
 This test uses a separate Compose project, temporary keys, and ports 18082 and 18083.
