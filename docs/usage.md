@@ -52,7 +52,7 @@ Use the [service and tenant reference](service-configuration.md) for YAML fields
 
 Use the [deployment guide](deployment.md#production-lifecycle) for the production lifecycle and standalone startup.
 The database URL and retained server encryption key are required.
-The [console runbook](tenant-console-operations.md#bootstrap-order) defines standalone console bootstrap and owner enrollment.
+The local console starts with Google. Operators can add Apple or email and password to the reserved console. [Console owner sign-in setup](tenant-console-operations.md#console-owner-sign-in)
 
 ### 2.4 Local Docker Compose
 
@@ -280,7 +280,7 @@ The required sequence for custom clients is:
 
 The helper supplies `requestNonce()` and `exchangeGoogleCredential()`.
 Your page must initialize Google Identity Services and render its button.
-The console Integration tab supplies a complete page for this sequence.
+In the tenant console, expand **Browser and backend integration** in Configuration for a complete page for this sequence.
 See the [customer example](../examples/tenant-app/README.md#prepare-the-tenant) for its proxy and backend setup.
 
 For direct integration, use this sequence after both scripts load:

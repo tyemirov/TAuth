@@ -21,7 +21,7 @@ server:
   enable_tenant_header_override: true
 ```
 
-The console origin must match the bootstrapped console tenant.
+The console origin must match the bootstrapped console tenant. Enable Apple or email/password for the reserved tenant with a private console provider profile. [Console sign-in configuration](tenant-console-operations.md#console-owner-sign-in)
 The runtime adds active tenant origins to its CORS policy automatically.
 Explicit non-tenant origins require `cors_allowed_origin_exceptions`.
 
@@ -255,14 +255,15 @@ Rules enforced at the tenant configuration boundary:
 - Each tenant must configure at least one authentication provider. The provider can be browser Google, native Google, Apple, GitHub, or password login.
 - `google_native_client_id` and `google_native_clients` enable the native Google endpoints. Each native Google client ID must be unique across tenants.
 - `google_native_clients[].acquisition_flow` defaults to `authorization_code` for all platforms, including Android. Explicit `google_credential_manager` requires Android and rejects `redirect_uris`; its `client_id` is the server/Web OAuth audience, which can match this tenant’s `google_web_client_id`. Configure the Android package and signing certificate separately in Google. Discovery returns the effective `acquisition_flow` at the response and client levels.
-- `apple_oauth.enabled` gates the browser Apple routes. `apple_oauth.native_client_ids` gates the native Apple routes. Each native Apple client ID must be unique across tenants.
+- `apple_oauth.enabled` configures Apple for browser sign-in and provider lifecycle operations. `apple_oauth.native_client_ids` adds native Apple sign-in. Each native Apple client ID must be unique across tenants.
 - Enabled Apple providers require a Services ID, Team ID, and Key ID. They also require a PKCS8 ECDSA private key and an HTTPS callback URI.
 - Durations use Go's `time.ParseDuration` syntax, for example `15m` or `720h`. Zero or negative values are invalid.
 - `cookie_domain` can be blank for host-only cookies. A specified value must be a valid registrable domain, for example `.example.com`.
-- `password_auth.enabled` gates `POST /auth/password/login`. Startup seeds configured password users into the active store.
+- `password_auth.enabled` provides the default for password sign-in. Startup seeds configured password users into the active store.
   Persistent deployments keep credentials, refresh tokens, and profiles in the same database. Startup seeding reconciles the credential table, so users removed from `password_auth.users` can no longer authenticate after restart.
   Startup keeps inactive account credentials and profiles unchanged. An inactive configured account does not prevent startup or pending account disablement recovery.
 - Tenant owners configure password policy in [Configuration](tenant-console-operations.md#password-policy). TAuth stores the policy under `password_auth.policy` in the tenant configuration. An empty policy accepts any nonempty password exactly as entered.
+- TAuth stores owner [sign-in availability](tenant-console-operations.md#sign-in-availability) under `sign_in_policy`. Optional `google`, `apple`, and `password` booleans override the tenant's provider defaults. The console owns these overrides, and deployment contributions retain them.
 - `account_management.enabled` enables the complete account lifecycle. `password_signup.enabled` requires account management.
 - Owners can update native Google, Apple, password, and email-delivery settings through the [provider draft resource](tenant-console-operations.md#native-providers-and-email-delivery). Omitted fields preserve stored settings. A changed email destination requires an explicit new API key. Activate the configuration as a separate operation.
 - `email_delivery` configures Pingwin for signup verification, password reset, password linking, and owner invitations. The API key selects the Pingwin tenant that supplies the sender. TAuth adds the single-use token to the URL fragment of the matching public page.
