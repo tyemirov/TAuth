@@ -7,7 +7,7 @@
   --hover: #3b3f48;
   --ink: #e3e5ec;
   --muted: #c4c7d1;
-  --quiet: #727887;
+  --quiet: #858d9e;
   --accent: #5d93ff;
   --success: #95c23d;
   --danger: #cc4b4b;
@@ -18,6 +18,7 @@
     sans-serif;
   color: var(--ink);
   background: var(--page);
+  scroll-padding-block-start: 3.5rem;
 }
 :root[data-mpr-theme="light"] {
   color-scheme: light;
@@ -197,11 +198,60 @@ pre {
   background: var(--page);
 }
 #signed-out {
-  max-width: 40rem;
-  margin: 2rem auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: clamp(1.25rem, 3vw, 2.25rem);
+  align-items: center;
+  max-width: 60rem;
+  margin: clamp(1.5rem, 5vw, 3.5rem) auto;
 }
 #signed-out h1 {
-  font-size: 1.1rem;
+  font-size: clamp(1.65rem, 3.8vw, 2.55rem);
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+#signed-out > div > p {
+  max-width: 52ch;
+  font-size: 1rem;
+  margin: 0.85rem 0 1.15rem;
+}
+.product-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  font-size: 0.87rem;
+  font-weight: 600;
+}
+.product-link-primary {
+  display: inline-block;
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line));
+  border-radius: 6px;
+  padding: 0.45rem 0.7rem;
+  background: color-mix(in srgb, var(--accent) 9%, var(--raised));
+  text-decoration: none;
+}
+.product-link-primary:hover {
+  background: color-mix(in srgb, var(--accent) 17%, var(--raised));
+}
+.console-overview {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  padding: 0.9rem 1.05rem;
+}
+.console-overview h2 {
+  font-size: 1rem;
+}
+.console-overview ul {
+  margin: 0;
+  padding-left: 1.15rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.console-overview li + li {
+  margin-top: 0.35rem;
 }
 #notice {
   color: var(--accent);
@@ -277,6 +327,47 @@ pre {
   white-space: nowrap;
   flex: 1;
 }
+.app-icon,
+.tenant-icon {
+  position: relative;
+  flex: 0 0 0.85rem;
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  color: var(--accent);
+}
+.app-icon::before {
+  content: "";
+  position: absolute;
+  inset: 0.06rem auto auto 0.06rem;
+  width: 0.28rem;
+  height: 0.28rem;
+  background: currentColor;
+  border-radius: 1px;
+  box-shadow:
+    0.4rem 0,
+    0 0.4rem,
+    0.4rem 0.4rem;
+}
+.tenant-icon::before,
+.tenant-icon::after {
+  content: "";
+  position: absolute;
+  inset: 0.05rem 0.04rem auto;
+  height: 0.24rem;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.tenant-icon::after {
+  inset-block-start: 0.48rem;
+}
+#app-list :is(.app-icon, .tenant-icon) {
+  color: var(--quiet);
+}
+#app-list [aria-expanded="true"] .app-icon,
+#app-list [aria-current="page"] .tenant-icon {
+  color: var(--accent);
+}
 .tenant-count {
   font-size: 0.65rem;
   color: var(--quiet);
@@ -297,6 +388,24 @@ pre {
   border-color: transparent;
   padding: 0.3rem 0.35rem;
 }
+.app-tenants [data-tenant] {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.tenant-row-label {
+  display: grid;
+  min-width: 0;
+}
+.tenant-row-name,
+.tenant-row-environment {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tenant-row-environment {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
 .app-tenants .create-tenant {
   color: var(--quiet);
 }
@@ -315,16 +424,30 @@ pre {
   overflow-wrap: anywhere;
   margin: 0.2rem 0;
 }
-.eyebrow {
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--quiet);
-  margin: 0;
+.tenant-environment {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 0.08rem 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.7rem;
 }
-#tenant-id {
-  color: var(--quiet);
-  font-size: 0.68rem;
+.tenant-identifier {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.tenant-identifier code {
+  color: var(--ink);
+  user-select: all;
+}
+.tenant-identifier button {
+  min-height: 24px;
+  padding: 0.1rem 0.35rem;
 }
 #authentication-toggle {
   display: inline-flex;
@@ -360,6 +483,9 @@ pre {
   border-radius: 6px;
   padding: 0.75rem;
 }
+#configuration {
+  container-type: inline-size;
+}
 .lifetime-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -367,25 +493,114 @@ pre {
   max-width: 36rem;
   margin-bottom: 0.6rem;
 }
-.configuration-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-.configuration-fields > section {
-  min-width: 0;
-}
-#session-settings {
+.configuration-group + .configuration-group {
   border-top: 1px solid var(--line);
-  margin-top: 0.65rem;
+  margin-top: 0.7rem;
   padding-top: 0.65rem;
 }
-#session-settings summary {
+#editable-configuration {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0 0 0.6rem;
+}
+#editable-configuration + .configuration-group {
+  border-top: 1px solid var(--line);
+  padding-top: 0.65rem;
+}
+#configuration-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  align-items: center;
+  margin-bottom: 0.7rem;
+}
+#configuration-status p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+.configuration-group summary {
   cursor: pointer;
   font-weight: 600;
 }
-#session-settings[open] summary {
-  margin-bottom: 0.65rem;
+.configuration-group[open] summary {
+  margin-bottom: 0.55rem;
+}
+.provider-heading {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+}
+.provider-heading h3,
+.provider-switch {
+  margin: 0;
+}
+input[role="switch"] {
+  accent-color: var(--accent);
+}
+.provider-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem 0.8rem;
+  margin: 0.5rem 0;
+}
+.provider-settings dt {
+  font-weight: 600;
+}
+.provider-settings dd {
+  margin: 0.16rem 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#apple-settings-status {
+  margin: 0 0 0.35rem;
+}
+#apple-settings-status:empty {
+  display: none;
+}
+.setting-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+.application-fields {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.9fr);
+}
+.setting-fields label,
+.setting-fields .field-label {
+  margin: 0 0 0.2rem;
+}
+.setting-fields .check {
+  min-height: 30px;
+  margin: 1.35rem 0 0;
+}
+.field-label {
+  color: var(--ink);
+  font-weight: 600;
+}
+.field-hint {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.setting-fields .field-hint {
+  margin: 0.22rem 0 0;
+}
+#google-origins {
+  min-height: 30px;
+  margin: 0;
+  padding: 0.35rem 0.5rem;
+}
+@container (max-width: 32rem) {
+  .setting-fields,
+  .provider-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setting-fields .check {
+    margin-top: 0;
+  }
 }
 .lifetime-fields label {
   margin-top: 0;
@@ -440,6 +655,64 @@ dialog::backdrop {
   font-size: 1.05rem;
   border-color: transparent;
 }
+#console-header [data-mpr-auth-actions="controls"] {
+  justify-content: flex-end;
+}
+#console-header:has([data-mpr-auth-email-panel]) .mpr-header__inner {
+  align-items: flex-start;
+}
+#console-header [data-mpr-auth-actions="root"] > [data-mpr-auth-email-panel] {
+  position: static;
+  inline-size: min(20rem, calc(100vw - 6rem));
+  box-shadow: none;
+}
+#console-header[data-email-enrollment="closed"] .mpr-auth-actions__email-modes {
+  display: none;
+}
+.owner-method-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0.55rem 0;
+}
+#owner-methods-list {
+  padding-inline-start: 1.15rem;
+}
+#owner-method-form:not(:empty) {
+  margin-block: 0.7rem;
+}
+.owner-password-form {
+  display: grid;
+  gap: 0.4rem;
+  margin-block: 0.65rem;
+}
+.owner-password-form button {
+  justify-self: start;
+  margin-top: 0.2rem;
+}
+#reauth-google:empty {
+  display: none;
+}
+.challenge-page {
+  display: grid;
+  align-content: start;
+  justify-content: center;
+}
+.challenge-panel {
+  width: min(91vw, 29rem);
+  margin-block: clamp(1rem, 5vw, 3rem);
+  padding: 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+.challenge-panel h1 {
+  margin-bottom: 0.6rem;
+}
+.challenge-panel label:has(input[name="token"]),
+.challenge-panel .mpr-auth-form__title {
+  display: none;
+}
 #admin-dialog {
   width: min(92vw, 36rem);
 }
@@ -459,8 +732,9 @@ dialog::backdrop {
   min-width: 0;
 }
 @media (max-width: 760px) {
-  .configuration-fields {
+  #signed-out {
     grid-template-columns: minmax(0, 1fr);
+    margin-inline: 0.5rem;
   }
   main {
     padding: 0.65rem 0.5rem 1rem;

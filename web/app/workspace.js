@@ -1,12 +1,29 @@
 // @ts-check
 import "./integration.js";
 import "./invitations-view.js";
+import "./provider-settings.js";
 import { initializePalette } from "./palette.js";
+import {
+  APPLE_CONFIRMATION_KEY,
+  AUTHENTICATED,
+  AUTH_STATUS,
+  CONSOLE_AUTH_TARGET,
+  OWNER_METHODS_MENU,
+  OWNER_READY,
+  clearSignInBookmark,
+  mountOwnerAuth,
+  ownerAuthOptions,
+  readAppleReturn,
+  restoreSignInBookmark,
+  saveSignInBookmark,
+} from "./owner-auth.js";
+import { ownerMethodsDialog } from "./owner-methods.js";
 import {
   Client,
   app,
   PATHS,
   RequestError,
+  SIGN_IN_METHODS,
   configuration,
   loadClient,
   ownerAccount,
@@ -28,12 +45,23 @@ const dialog = /** @type {HTMLDialogElement} */ (el("tenant-dialog"));
 const suspendDialog = /** @type {HTMLDialogElement} */ (el("suspend-dialog"));
 const adminDialog = /** @type {HTMLDialogElement} */ (el("admin-dialog"));
 const appDialog = /** @type {HTMLDialogElement} */ (el("app-dialog"));
+const integration = /** @type {HTMLDetailsElement} */ (
+  el("integration-settings")
+);
 let apps = /** @type {import('./client.js').App[]} */ ([]);
 let expandedAppID = "";
 let appID = "",
   appKey = "";
 const userMenu = el("console-user");
 const ADMIN_MENU_ACTION = "admin";
+let appleReturn = readAppleReturn();
+let ownerID = "";
+let consoleConfig = /** @type {import('./client.js').ConsoleBootstrap|null} */ (
+  null
+);
+let ownerMethods = /** @type {ReturnType<typeof ownerMethodsDialog>|null} */ (
+  null
+);
 const AUTO_SAVE_DELAY = 500;
 const AUTO_REFRESH_DELAY = 15000;
 const RETRY_DELAY = 5000;
@@ -59,9 +87,21 @@ let nameDraft =
   /** @type {{kind:"tenant"|"app",id:string,name:string}|null} */ (null);
 let nameOperation = /** @type {Promise<boolean>|null} */ (null);
 let nameBlocked = false;
-let saveBlocked = false,
+let saveBlock = /** @type {"invalid"|"activation"|null} */ (null),
   synchronizing = false;
 const sections = ["configuration", "integration", "invitations"];
+const configurationMessages = Object.freeze({
+  "management.sign_in_provider_not_configured":
+    "Configure the provider's credentials before allowing sign-in.",
+  "management.sign_in_provider_required":
+    "Allow at least one sign-in method. Use Pause authentication to stop all sign-ins.",
+  "management.oauth_sign_in_provider_required":
+    "Allow Google web, email and password, or GitHub sign-in for the OAuth authorization page.",
+  "management.configuration_draft_conflict":
+    "Activate the pending provider configuration before changing these settings.",
+  "management.configuration_provisioning_pending":
+    "Activate the pending deployment configuration before changing these settings.",
+});
 let client = /** @type {Client|null} */ (null),
   selected = /** @type {Selected|null} */ (null);
 let tenants = /** @type {Tenant[]} */ ([]),
@@ -69,6 +109,7 @@ let tenants = /** @type {Tenant[]} */ ([]),
   epoch = 0,
   hasSession = false,
   authenticated = false,
+  awaitingAppleSignIn = false,
   administrator = false,
   busy = false;
 let section = "configuration",
@@ -90,10 +131,12 @@ function clearProtected() {
   nameOperation = null;
   nameBlocked = false;
   editBase = null;
-  saveBlocked = false;
+  saveBlock = null;
   saveOperation = null;
   editVersion++;
   adminDialog.close();
+  ownerMethods?.close();
+  ownerID = "";
   controller.abort();
   controller = new AbortController();
   epoch++;
@@ -121,9 +164,9 @@ function clearProtected() {
   for (const id of [
     "tenant-name",
     "tenant-id",
+    "tenant-id-status",
     "field-error",
     "google-origins",
-    "provider-summary",
     "tenant-state",
     "next-step",
     "dialog-error",
@@ -134,13 +177,16 @@ function clearProtected() {
   document.dispatchEvent(new Event("tauth-console:clear-secrets"));
 }
 function signOut() {
-  if (hasSession)
+  if (hasSession) {
     history.replaceState(null, "", location.pathname + location.search);
+    clearSignInBookmark();
+    sessionStorage.removeItem(APPLE_CONFIRMATION_KEY);
+  }
   hasSession = false;
   authenticated = false;
   clearProtected();
   el("signed-out").hidden = false;
-  notice("Sign in to manage your tenants.");
+  notice("");
 }
 /** @param {unknown} error */
 function showError(error) {
@@ -152,9 +198,11 @@ function showError(error) {
   const message =
     error instanceof RequestError && error.status === 412
       ? "This configuration changed in another session. Checking current values…"
-      : error instanceof Error
-        ? error.message
-        : "The request failed.";
+      : error instanceof RequestError && configurationMessages[error.code]
+        ? configurationMessages[error.code]
+        : error instanceof Error
+          ? error.message
+          : "The request failed.";
   notice(message);
   el("field-error").textContent = message;
   el("dialog-error").textContent = message;
@@ -184,7 +232,11 @@ function showError(error) {
   }
 }
 function canResume() {
-  return selected && selected.tenant.state === "suspended" && !editBase;
+  return (
+    selected &&
+    selected.tenant.state === "suspended" &&
+    (!editBase || saveBlock === "activation")
+  );
 }
 function validCreation() {
   const name = input("new-name").value.trim();
@@ -247,6 +299,13 @@ async function action(operation) {
 function tenantLabel(item) {
   return item.name === "" ? item.id : item.name;
 }
+/** @param {"app"|"tenant"} kind */
+function resourceIcon(kind) {
+  const icon = document.createElement("span");
+  icon.className = `${kind}-icon`;
+  icon.setAttribute("aria-hidden", "true");
+  return icon;
+}
 function drawCollection() {
   const active = /** @type {HTMLElement|null} */ (document.activeElement);
   const focusSelector = active?.dataset.app
@@ -267,14 +326,17 @@ function drawCollection() {
     const expanded = expandedAppID === item.id;
     button.setAttribute("aria-expanded", String(expanded));
     button.setAttribute("aria-controls", `app-tenants-${item.id}`);
+    button.setAttribute(
+      "aria-label",
+      `App ${item.name}, ${members.length} ${members.length === 1 ? "tenant" : "tenants"}`,
+    );
     const title = document.createElement("span");
     title.className = "app-name";
     title.textContent = item.name;
     const count = document.createElement("span");
     count.className = "tenant-count";
     count.textContent = String(members.length);
-    count.setAttribute("aria-label", `${members.length} tenants`);
-    button.append(title, count);
+    button.append(resourceIcon("app"), title, count);
     button.onclick = () => {
       if (appID === item.id) {
         expandedAppID = expanded ? "" : item.id;
@@ -293,7 +355,25 @@ function drawCollection() {
         const tenantButton = document.createElement("button");
         tenantButton.type = "button";
         tenantButton.dataset.tenant = member.id;
-        tenantButton.textContent = tenantLabel(member);
+        tenantButton.setAttribute(
+          "aria-label",
+          ["Tenant " + tenantLabel(member), member.environment]
+            .filter(Boolean)
+            .join(", "),
+        );
+        const label = document.createElement("span");
+        label.className = "tenant-row-label";
+        const name = document.createElement("span");
+        name.className = "tenant-row-name";
+        name.textContent = tenantLabel(member);
+        label.append(name);
+        if (member.environment) {
+          const environment = document.createElement("span");
+          environment.className = "tenant-row-environment";
+          environment.textContent = member.environment;
+          label.append(environment);
+        }
+        tenantButton.append(resourceIcon("tenant"), label);
         tenantButton.setAttribute(
           "aria-current",
           selected?.tenant.id === member.id ? "page" : "false",
@@ -332,20 +412,21 @@ function drawCollection() {
 /** @param {string} next */
 function showSection(next) {
   section = sections.includes(next) ? next : "configuration";
+  const panel = section === "invitations" ? section : "configuration";
   document.querySelectorAll("[data-panel]").forEach((node) => {
     /** @type {HTMLElement} */ (node).hidden =
-      node.getAttribute("data-panel") !== section;
+      node.getAttribute("data-panel") !== panel;
   });
   document
     .querySelectorAll("[data-section]")
     .forEach((node) =>
       node.setAttribute(
         "aria-current",
-        node.getAttribute("data-section") === section ? "page" : "false",
+        node.getAttribute("data-section") === panel ? "page" : "false",
       ),
     );
-  el("save-actions").hidden = section !== "configuration";
-  form.hidden = section === "invitations";
+  form.hidden = panel === "invitations";
+  integration.open = section === "integration";
   document.dispatchEvent(
     new CustomEvent("tauth-console:section", { detail: section }),
   );
@@ -356,12 +437,47 @@ function showSection(next) {
       `#${new URLSearchParams({ app: appID, tenant: selected.tenant.id, section })}`,
     );
 }
+integration.addEventListener("toggle", () => {
+  if (!selected || section === "invitations") return;
+  const next = integration.open ? "integration" : "configuration";
+  if (next !== section) showSection(next);
+});
+el("copy-tenant-id").addEventListener("click", async () => {
+  const id = selected?.tenant.id;
+  if (id === undefined) return;
+  const signal = controller.signal;
+  let message;
+  try {
+    await navigator.clipboard.writeText(id);
+    message = "Copied tenant ID.";
+  } catch {
+    message = "Clipboard unavailable. Select the tenant ID to copy it.";
+  }
+  if (!signal.aborted) el("tenant-id-status").textContent = message;
+});
+el("invitation-setup-action").addEventListener("click", () => {
+  const action = el("invitation-setup-action").dataset.setting;
+  showSection("configuration");
+  if (action === "invitation-delivery") {
+    const delivery = /** @type {HTMLDetailsElement} */ (el(action));
+    delivery.open = true;
+    delivery.querySelector("summary").focus();
+  } else {
+    el(action).focus();
+  }
+});
 function render() {
   if (!selected) return;
   const { tenant: current, config } = selected;
+  const needsActivation =
+    current.state !== "suspended" &&
+    current.active_revision !== config.revision;
+  const pendingDraft = needsActivation && current.state === "active";
   el("tenant-detail").hidden = false;
   el("tenant-name").textContent = tenantLabel(current);
   el("tenant-id").textContent = current.id;
+  el("tenant-environment").textContent = current.environment;
+  el("tenant-environment").hidden = current.environment === "";
   const authentication = {
     active: {
       label: "Authentication active",
@@ -376,7 +492,7 @@ function render() {
     draft: {
       label: "Authentication unavailable",
       explanation:
-        "This tenant has no active configuration. Its saved settings are not currently used for sign-in. Valid configuration changes apply automatically.",
+        "This tenant has no active configuration. Activate the saved settings to start authentication.",
     },
   }[current.state];
   el("tenant-state").textContent = authentication.label;
@@ -396,12 +512,20 @@ function render() {
     "d",
     current.state === "active" ? "M8 5v14 M16 5v14" : "m8 5 11 7-11 7Z",
   );
-  el("next-step").textContent = authentication.explanation;
-  el("next-step").hidden = current.state === "active";
+  el("configuration-status").hidden =
+    current.state === "active" && !needsActivation;
+  const explanation = pendingDraft
+    ? `Revision ${config.revision} is saved. Activate it to apply the pending changes.`
+    : authentication.explanation;
+  el("next-step").textContent =
+    saveBlock === "activation"
+      ? `${explanation} Your edits will save after activation.`
+      : explanation;
+  el("activate-configuration").hidden = !needsActivation;
+  /** @type {HTMLFieldSetElement} */ (el("editable-configuration")).disabled =
+    pendingDraft || saveBlock === "activation";
   if (!editBase) writeConfiguration(config);
   el("google-origins").textContent = config.frontend_origins.join("\n");
-  el("provider-summary").textContent =
-    `Current providers: ${config.providers.join(", ") || "none"}. This form preserves other provider settings.`;
   drawCollection();
   showSection(section);
   pending(busy);
@@ -411,19 +535,39 @@ function render() {
         tenant: current,
         config,
         apiOrigin: client.origin,
+        client,
+        consoleConfig,
+        ownerID,
         signal: controller.signal,
       },
     }),
   );
 }
-/** @param {string} id @param {AbortSignal} signal */
-async function refreshSelected(id, signal) {
+/** @param {string} id @param {AbortSignal} signal @param {boolean} [includePendingEdits] */
+async function refreshSelected(id, signal, includePendingEdits = false) {
   const result = await client.selected(id, signal);
   if (signal.aborted || selected?.tenant.id !== id) return;
-  if (editBase) return;
+  if (editBase && !includePendingEdits) return;
   const changed = !same(selected, result);
   selected = result;
   tenants = tenants.map((item) => (item.id === id ? result.tenant : item));
+  if (editBase) {
+    editBase = result.config;
+    updateUneditedConfiguration(result.config);
+    if (
+      saveBlock === "activation" &&
+      result.tenant.state === "active" &&
+      result.config.revision === result.tenant.active_revision
+    ) {
+      saveBlock = null;
+      form.setAttribute("aria-busy", "true");
+      clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(
+        () => void persistConfiguration(),
+        AUTO_SAVE_DELAY,
+      );
+    }
+  }
   if (changed) render();
   else drawCollection();
 }
@@ -437,7 +581,7 @@ async function selectTenant(id, focus) {
   editBase = null;
   configurationFields.clear();
   configurationSnapshot = null;
-  saveBlocked = false;
+  saveBlock = null;
   controller.abort();
   controller = new AbortController();
   epoch++;
@@ -449,6 +593,8 @@ async function selectTenant(id, focus) {
   dialog.close();
   suspendDialog.close();
   el("tenant-detail").hidden = true;
+  el("tenant-id").textContent = "";
+  el("tenant-id-status").textContent = "";
   form.reset();
   form.setAttribute("aria-busy", "false");
   el("field-error").textContent = "";
@@ -471,6 +617,7 @@ async function openWorkspace() {
   authenticated = true;
   clearProtected();
   el("signed-out").hidden = true;
+  restoreSignInBookmark();
   notice("Loading your tenants…");
   const version = epoch;
   try {
@@ -481,13 +628,29 @@ async function openWorkspace() {
       controller.signal,
     );
     if (version !== epoch) return;
-    administrator = owner.administrator;
-    userMenu.setAttribute(
-      "menu-items",
-      JSON.stringify(
-        administrator ? [{ label: "Admin", action: ADMIN_MENU_ACTION }] : [],
-      ),
-    );
+    ownerID = owner.id;
+    updateOwnerMenu(owner);
+    const completedApple = appleReturn;
+    appleReturn = null;
+    let appleLinkMessage = "";
+    if (completedApple?.purpose === "link") {
+      if (completedApple.status === "success") {
+        try {
+          await client.linkApple(completedApple.linkID, controller.signal);
+          appleLinkMessage = "Apple sign-in linked to this owner account.";
+        } catch (error) {
+          appleLinkMessage =
+            error instanceof Error
+              ? error.message
+              : "Apple sign-in could not be linked.";
+        }
+      } else {
+        appleLinkMessage =
+          completedApple.status === "cancelled"
+            ? "Apple sign-in linking was cancelled."
+            : "Apple sign-in could not be linked. Try again from Sign-in methods.";
+      }
+    }
     const appItems = await client.collection(
       PATHS.apps,
       app,
@@ -509,6 +672,11 @@ async function openWorkspace() {
     else if (items.some((item) => item.app_id === appID))
       await selectTenant(items.find((item) => item.app_id === appID).id, false);
     else notice("");
+    if (!authenticated || ownerID !== owner.id) return;
+    if (appleLinkMessage) ownerMethods.open(appleLinkMessage);
+    document.dispatchEvent(
+      new CustomEvent(OWNER_READY, { detail: completedApple }),
+    );
   } catch (error) {
     if (version === epoch) {
       authenticated = false;
@@ -543,14 +711,37 @@ async function loadAccounts() {
     if (error instanceof RequestError && error.status === 401) signOut();
   }
 }
+/** @param {ReturnType<typeof ownerAccount>} owner */
+function updateOwnerMenu(owner) {
+  administrator = owner.administrator;
+  const items = [];
+  if (consoleConfig.appleEnabled || consoleConfig.passwordEnabled)
+    items.push({ label: "Sign-in methods", action: OWNER_METHODS_MENU });
+  if (administrator) items.push({ label: "Admin", action: ADMIN_MENU_ACTION });
+  userMenu.setAttribute("menu-items", JSON.stringify(items));
+}
 el("console-header").addEventListener("mpr-user:menu-item", (event) => {
-  if (
-    /** @type {CustomEvent} */ (event).detail.action !== ADMIN_MENU_ACTION ||
-    !administrator
-  )
-    return;
+  const { action } = /** @type {CustomEvent} */ (event).detail;
+  if (action === OWNER_METHODS_MENU && authenticated) ownerMethods.open();
+  if (action !== ADMIN_MENU_ACTION || !administrator) return;
   adminDialog.showModal();
   void loadAccounts();
+});
+document.addEventListener("mpr-ui:account:updated", (event) => {
+  if (
+    !authenticated ||
+    /** @type {CustomEvent} */ (event).detail.action !== "google-link"
+  )
+    return;
+  const { signal } = controller;
+  void client
+    .enroll(signal)
+    .then((owner) => {
+      if (!signal.aborted && ownerID === owner.id) updateOwnerMenu(owner);
+    })
+    .catch((error) => {
+      if (!signal.aborted) showError(error);
+    });
 });
 adminDialog.addEventListener("close", () => {
   el("account-list").replaceChildren();
@@ -565,6 +756,7 @@ async function openTenantDialog() {
   dialogKey = crypto.randomUUID();
   returnFocus = /** @type {HTMLElement} */ (document.activeElement);
   input("new-name").value = "";
+  input("new-environment").value = "";
   input("new-origin").value = "";
   input("new-google-client").value = "";
   pending(busy);
@@ -601,6 +793,7 @@ el("tenant-form").addEventListener("submit", (event) => {
     const body = {
       app_id: appID,
       name: input("new-name").value.trim(),
+      environment: input("new-environment").value.trim(),
       application_origin: input("new-origin").value,
       google_web_client_id: input("new-google-client").value,
     };
@@ -629,12 +822,15 @@ function writeConfiguration(value) {
   input("session-ttl").value = value.session_ttl;
   input("refresh-ttl").value = value.refresh_ttl;
   if (!Number.isNaN(value.password_policy.minimum_length)) {
-    input("password-minimum-length").value = value.password_policy.minimum_length
+    input("password-minimum-length").value = value.password_policy
+      .minimum_length
       ? String(value.password_policy.minimum_length)
       : "";
   }
   input("password-character-mix").checked =
     value.password_policy.require_character_mix;
+  for (const method of SIGN_IN_METHODS)
+    input(`${method}-sign-in`).checked = value[`${method}_sign_in`];
   configurationSnapshot = readConfiguration();
 }
 function readConfiguration() {
@@ -649,6 +845,9 @@ function readConfiguration() {
     local_development: input("local-development").checked,
     session_ttl: input("session-ttl").value.trim(),
     refresh_ttl: input("refresh-ttl").value.trim(),
+    google_sign_in: input("google-sign-in").checked,
+    apple_sign_in: input("apple-sign-in").checked,
+    password_sign_in: input("password-sign-in").checked,
     password_policy: {
       minimum_length: minimum.validity.badInput ? NaN : Number(minimum.value),
       require_character_mix: input("password-character-mix").checked,
@@ -657,10 +856,17 @@ function readConfiguration() {
 }
 /** @param {unknown} a @param {unknown} b */
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** @param {import('./client.js').ConfigurationInput} current */
+function updateUneditedConfiguration(current) {
+  const next = readConfiguration();
+  for (const key of Object.keys(next))
+    if (!configurationFields.has(key)) next[key] = current[key];
+  writeConfiguration(next);
+}
 async function persistConfiguration() {
   if (saveOperation) return saveOperation;
   if (!selected || !editBase) return true;
-  if (busy || saveBlocked) return false;
+  if (busy || saveBlock) return false;
   clearTimeout(saveTimer);
   const version = epoch,
     id = selected.tenant.id,
@@ -673,8 +879,9 @@ async function persistConfiguration() {
     pending(true);
     form.setAttribute("aria-busy", "true");
     el("field-error").textContent = "";
+    let current;
     try {
-      const current = await client.selected(id, signal);
+      current = await client.selected(id, signal);
       if (version !== epoch) return false;
       const merged = { ...local };
       for (const key of Object.keys(local))
@@ -683,11 +890,28 @@ async function persistConfiguration() {
         (key) => !same(merged[key], current.config[key]),
       );
       if (changed) {
+        const {
+          google_sign_in,
+          apple_sign_in,
+          password_sign_in,
+          ...configurationInput
+        } = merged;
+        const signInPolicy = { ...current.config.sign_in_policy };
+        let policyChanged = false;
+        for (const method of SIGN_IN_METHODS) {
+          const key = `${method}_sign_in`;
+          if (fields.has(key) && merged[key] !== current.config[key]) {
+            signInPolicy[method] = merged[key];
+            policyChanged = true;
+          }
+        }
         const result = await client.request(
           "PUT",
           tenantPath(id) + "/configuration",
           signal,
-          merged,
+          policyChanged
+            ? { ...configurationInput, sign_in_policy: signInPolicy }
+            : configurationInput,
           current.configETag,
         );
         configuration(result.value);
@@ -698,13 +922,10 @@ async function persistConfiguration() {
       for (const [key, revision] of fields)
         if (configurationFields.get(key) === revision)
           configurationFields.delete(key);
-      const next = readConfiguration();
-      for (const key of Object.keys(next))
-        if (!configurationFields.has(key)) next[key] = latest.config[key];
-      writeConfiguration(next);
+      updateUneditedConfiguration(latest.config);
       editBase = configurationFields.size ? latest.config : null;
       render();
-      form.setAttribute("aria-busy", String(Boolean(editBase) && !saveBlocked));
+      form.setAttribute("aria-busy", String(Boolean(editBase) && !saveBlock));
       notice("");
       return !editBase;
     } catch (error) {
@@ -715,16 +936,31 @@ async function persistConfiguration() {
         edits === editVersion &&
         !(error instanceof RequestError && error.status === 412)
       ) {
+        if (
+          current &&
+          error instanceof RequestError &&
+          [
+            "management.configuration_draft_conflict",
+            "management.configuration_provisioning_pending",
+          ].includes(error.code)
+        ) {
+          selected = current;
+          editBase = current.config;
+          saveBlock = "activation";
+          updateUneditedConfiguration(current.config);
+          render();
+        } else {
+          saveBlock = permanentFailure(error) ? "invalid" : null;
+        }
         showError(error);
-        saveBlocked = permanentFailure(error);
-        form.setAttribute("aria-busy", String(!saveBlocked));
+        form.setAttribute("aria-busy", String(!saveBlock));
       }
       return false;
     } finally {
       if (version === epoch) {
         saveOperation = null;
         pending(false);
-        if (editBase && !saveBlocked)
+        if (editBase && !saveBlock)
           saveTimer = window.setTimeout(
             () => void persistConfiguration(),
             edits !== editVersion ? AUTO_SAVE_DELAY : RETRY_DELAY,
@@ -750,12 +986,14 @@ form.addEventListener("input", () => {
   form
     .querySelectorAll("[aria-invalid]")
     .forEach((node) => node.removeAttribute("aria-invalid"));
-  saveBlocked = Number.isNaN(values.password_policy.minimum_length);
+  saveBlock = Number.isNaN(values.password_policy.minimum_length)
+    ? "invalid"
+    : null;
   clearTimeout(saveTimer);
-  form.setAttribute("aria-busy", String(!saveBlocked));
+  form.setAttribute("aria-busy", String(!saveBlock));
   notice("");
   pending(busy);
-  if (saveBlocked) {
+  if (saveBlock) {
     el("field-error").textContent =
       "Enter a whole number or leave the minimum blank.";
     input("password-minimum-length").setAttribute("aria-invalid", "true");
@@ -955,7 +1193,9 @@ async function synchronize() {
     }
     if (adminDialog.open) await loadAccounts();
     if (editBase) {
-      await persistConfiguration();
+      if (saveBlock === "activation")
+        await refreshSelected(selected.tenant.id, controller.signal, true);
+      else await persistConfiguration();
       return;
     }
     const items = await client.collection(
@@ -985,28 +1225,45 @@ async function synchronize() {
 window.addEventListener("focus", () => void synchronize());
 window.addEventListener("online", () => void synchronize());
 document.addEventListener("visibilitychange", () => void synchronize());
-const refreshTimer = window.setInterval(
-  () => void synchronize(),
-  AUTO_REFRESH_DELAY,
-);
-function resumeAuthentication() {
+const startWorkspaceRefresh = () =>
+  window.setInterval(() => void synchronize(), AUTO_REFRESH_DELAY);
+let refreshTimer = startWorkspaceRefresh();
+function activateConfiguration() {
+  const { tenant: current, config, configETag } = selected;
   void action(async (api, signal) => {
-    const id = selected.tenant.id;
-    await api.request(
-      "POST",
-      tenantPath(id) + "/activations",
-      signal,
-      { revision: selected.config.revision },
-      selected.configETag,
-      crypto.randomUUID(),
+    try {
+      await api.request(
+        "POST",
+        tenantPath(current.id) + "/activations",
+        signal,
+        { revision: config.revision },
+        configETag,
+        crypto.randomUUID(),
+      );
+    } catch (error) {
+      if (
+        error instanceof RequestError &&
+        error.status === 412 &&
+        !signal.aborted
+      ) {
+        await refreshSelected(current.id, signal, true);
+      }
+      throw error;
+    }
+    await refreshSelected(current.id, signal, true);
+    if (signal.aborted) return;
+    if (current.state !== "suspended") el("tenant-name").focus();
+    notice(
+      current.state === "suspended"
+        ? "Tenant resumed."
+        : "Configuration activated.",
     );
-    await refreshSelected(id, signal);
-    notice("Tenant resumed.");
   });
 }
+el("activate-configuration").onclick = activateConfiguration;
 el("authentication-toggle").onclick = () => {
   if (selected.tenant.state === "suspended") {
-    resumeAuthentication();
+    activateConfiguration();
     return;
   }
   returnFocus = /** @type {HTMLElement} */ (document.activeElement);
@@ -1027,14 +1284,27 @@ el("confirm-suspend").onclick = () =>
     returnFocus?.focus();
     notice("Tenant suspended.");
   });
-document.addEventListener("mpr-ui:auth:authenticated", () => {
+document.addEventListener(AUTHENTICATED, () => {
+  awaitingAppleSignIn = false;
   hasSession = true;
   void openWorkspace();
 });
 document.addEventListener("mpr-ui:auth:unauthenticated", signOut);
-document.addEventListener("mpr-ui:auth:status-change", (event) => {
-  if (/** @type {CustomEvent} */ (event).detail?.status === "unauthenticated")
+document.addEventListener(AUTH_STATUS, (event) => {
+  const { status, source, provider } = /** @type {CustomEvent} */ (event)
+    .detail;
+  if (status === "unauthenticated") {
+    awaitingAppleSignIn = false;
     signOut();
+  }
+  if (
+    status === "authenticating" &&
+    source === "redirect-provider" &&
+    provider === "apple"
+  ) {
+    awaitingAppleSignIn = true;
+    saveSignInBookmark();
+  }
 });
 window.addEventListener("hashchange", () => {
   if (authenticated) {
@@ -1046,8 +1316,24 @@ window.addEventListener("hashchange", () => {
   }
 });
 window.addEventListener("pagehide", () => {
+  el("console-header")
+    .querySelectorAll('input[type="password"]')
+    .forEach((field) => {
+      /** @type {HTMLInputElement} */ (field).value = "";
+    });
   clearInterval(refreshTimer);
+  authenticated = false;
   clearProtected();
+});
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  if (awaitingAppleSignIn) {
+    el("console-header").hidden = true;
+    location.reload();
+    return;
+  }
+  refreshTimer = startWorkspaceRefresh();
+  if (hasSession) void openWorkspace();
 });
 async function start() {
   try {
@@ -1059,32 +1345,18 @@ async function start() {
       if (!event.persisted) disposePalette();
     });
     client = await loadClient();
-    const publicConfig = await client.bootstrap(controller.signal);
-    const config = {
-      tauthUrl: client.origin,
-      tenantId: publicConfig.tenantId,
-      logoutPath: "/auth/logout",
-      sessionPath: "/auth/session",
-      providers: {
-        google: {
-          enabled: true,
-          clientId: publicConfig.clientId,
-          loginPath: "/auth/google",
-          noncePath: "/auth/nonce",
-        },
-        apple: { enabled: false },
-        password: { enabled: false },
-      },
-    };
-    el("console-header").setAttribute("auth-config", JSON.stringify(config));
-    await new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = "./vendor/mpr-ui.js";
-      script.onload = resolve;
-      script.onerror = () =>
-        reject(new Error("Account controls could not load"));
-      document.head.append(script);
-    });
+    consoleConfig = await client.bootstrap(controller.signal);
+    const surface = /** @type {HTMLElement} */ (
+      document.querySelector(CONSOLE_AUTH_TARGET)
+    );
+    const options = JSON.stringify(
+      ownerAuthOptions(client.origin, consoleConfig),
+    );
+    surface.dataset.emailEnrollment = consoleConfig.passwordSignupEnabled
+      ? "open"
+      : "closed";
+    ownerMethods = ownerMethodsDialog(client, consoleConfig, options);
+    await mountOwnerAuth(surface, options);
   } catch (error) {
     showError(error);
   }
@@ -1122,6 +1394,7 @@ async function selectApp(id) {
   form.setAttribute("aria-busy", "false");
   el("tenant-detail").hidden = true;
   el("tenant-id").textContent = "";
+  el("tenant-id-status").textContent = "";
   history.replaceState(null, "", `#${new URLSearchParams({ app: id })}`);
   drawCollection();
   notice("");
