@@ -22,6 +22,8 @@ func TestConsoleOwnerAuthorizationUsesVerifiedGoogleBinding(t *testing.T) {
 	const allowedEmail = "operator@example.com"
 	const retainedSubject = "google:retained-operator"
 	const googleSubject = "provider-operator"
+	const otherGoogleSubject = "other-google-owner"
+	const otherGoogleEmail = "other-google@example.com"
 	const tenantID = controlplane.ConsoleTenantID
 	ctx := context.Background()
 	config := testconfig.Prepare(t, appconfig.ApplicationConfig{
@@ -74,6 +76,9 @@ func TestConsoleOwnerAuthorizationUsesVerifiedGoogleBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := users.UpsertAccountUser(ctx, tenantID, other.AccountID, other.UserEmail, other.DisplayName, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := users.LinkProviderIdentity(ctx, tenantID, other.AccountID, authkit.AccountProviderIdentity{Provider: "google", Subject: otherGoogleSubject, UserEmail: otherGoogleEmail}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.Provision(ctx, appconfig.DefaultJWTIssuer, other.UserID, other.UserEmail, other.DisplayName); err != nil {
@@ -166,7 +171,12 @@ func TestConsoleOwnerAuthorizationUsesVerifiedGoogleBinding(t *testing.T) {
 			original, _ := alternate.request("GET", controlplane.OwnerPath, nil, 200)
 			nonce, _ = alternate.request("POST", "/auth/nonce", nil, 200)
 			linkIdentity, _ := json.Marshal(map[string]any{"aud": "console-client", "iss": "https://accounts.google.com", "sub": "linked-google-owner", "email": allowedEmail, "email_verified": true, "nonce": nonce["nonce"]})
-			alternate.request("POST", "/auth/account/google/link", map[string]any{"google_id_token": string(linkIdentity), "nonce_token": nonce["nonce"]}, 200)
+			linkInput := map[string]any{"google_id_token": string(linkIdentity), "nonce_token": nonce["nonce"]}
+			alternate.request("POST", "/auth/account/google/link", linkInput, http.StatusForbidden)
+			approvalNonce, _ := alternate.request("POST", "/auth/nonce", nil, 200)
+			approvalIdentity, _ := json.Marshal(map[string]any{"aud": "console-client", "iss": "https://accounts.google.com", "sub": otherGoogleSubject, "email": otherGoogleEmail, "email_verified": true, "nonce": approvalNonce["nonce"], "iat": time.Now().Unix()})
+			alternate.request("POST", authkit.ConsoleLinkAuthorizationsPath, map[string]any{"provider": "google", "method": "google", "google_id_token": string(approvalIdentity), "nonce_token": approvalNonce["nonce"]}, http.StatusNoContent)
+			alternate.request("POST", "/auth/account/google/link", linkInput, 200)
 			if current, _ := alternate.request("GET", controlplane.OwnerPath, nil, 200); current["administrator"] != true || current["id"] != original["id"] {
 				t.Fatalf("verified Google link did not grant directory access to the existing owner: %v", current)
 			}

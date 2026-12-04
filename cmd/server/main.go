@@ -383,12 +383,10 @@ func seedPasswordUsers(ctx context.Context, tenantConfig tenants.Config, userSto
 		return nil
 	}
 	for _, tenant := range tenantConfig.Tenants() {
-		if !tenant.PasswordAuthEnabled() {
-			continue
-		}
 		tenantID := string(tenant.ID())
-		configuredEmails := make([]string, 0, len(tenant.PasswordUsers()))
-		for _, passwordUser := range tenant.PasswordUsers() {
+		configuredUsers := tenant.PasswordUsers()
+		configuredEmails := make([]string, 0, len(configuredUsers))
+		for _, passwordUser := range configuredUsers {
 			configuredEmails = append(configuredEmails, passwordUser.Email())
 			credentialErr := passwordCredentialStore.UpsertPasswordCredential(ctx, tenantID, authkit.PasswordCredentialSeed{
 				UserEmail:    passwordUser.Email(),

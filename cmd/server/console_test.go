@@ -48,7 +48,8 @@ func (consoleGoogleValidator) Validate(_ context.Context, token, audience string
 	if claims["aud"] != audience {
 		return nil, errors.New("wrong audience")
 	}
-	return &idtoken.Payload{Claims: claims}, nil
+	issuedAt, _ := claims["iat"].(float64)
+	return &idtoken.Payload{Claims: claims, IssuedAt: int64(issuedAt)}, nil
 }
 
 func TestConsoleEnrollmentAndRestart(t *testing.T) {

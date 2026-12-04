@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http/cookiejar"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/tyemirov/pingwin/pkg/grpcapi"
@@ -12,8 +13,20 @@ import (
 )
 
 func TestConsoleSignInPolicyHTTP(t *testing.T) {
+	const apiOrigin = "https://api.sign-in-tenant.example"
+	resolver := &setupResolver{}
+	resolver.addresses.Store([]net.IPAddr{{IP: net.ParseIP("127.0.0.1")}})
+	originalNetwork := managementSetupNetwork
+	managementSetupNetwork = func() controlplane.SetupNetwork {
+		network := controlplane.DefaultSetupNetwork()
+		network.Resolver = resolver
+		return network
+	}
+	t.Cleanup(func() { managementSetupNetwork = originalNetwork })
+
 	withManagementService(t, consoleGoogleValidator{}, func(owner consoleHTTP) {
 		input := owner.tenantInput("Sign-in methods")
+		input["application_origin"] = "https://sign-in-tenant.example"
 		created, headers := owner.request("POST", controlplane.TenantsPath, input, 201, "Idempotency-Key", "sign-in-methods")
 		path := headers.Get("Location")
 		configurationPath := path + "/configuration"
@@ -22,7 +35,7 @@ func TestConsoleSignInPolicyHTTP(t *testing.T) {
 		checkConsoleInvitationAvailability(owner, path, "password_disabled")
 
 		body := passwordPolicyConfigurationInput(initial)
-		body["api_base_url"] = input["application_origin"]
+		body["api_base_url"] = apiOrigin
 		etag := headers.Get("ETag")
 		for _, malformed := range []any{nil, map[string]any{"apple": nil}, map[string]any{"other": true}, map[string]any{"password": "enabled"}} {
 			body["sign_in_policy"] = malformed
@@ -56,10 +69,29 @@ func TestConsoleSignInPolicyHTTP(t *testing.T) {
 		if saved["google_web_client_id"] != initial["google_web_client_id"] {
 			t.Fatal("disabling Google removed its configured client ID")
 		}
-		integration, _ := owner.request("GET", path+"/integration", nil, 409)
-		if integration["code"] != "management.google_web_sign_in_disabled" {
-			t.Fatalf("browser example reported %v after disabling Google", integration["code"])
+		integration, activeHeaders := owner.request("GET", path+"/integration", nil, 200)
+		if integration["revision"] != saved["revision"] || activeHeaders.Get("ETag") != headers.Get("ETag") || integration["api_base_url"] != apiOrigin {
+			t.Fatalf("integration did not use the active revision: %v", integration)
 		}
+		if integration["browser_html"] != "" || integration["google_web_client_id"] != "" {
+			t.Fatal("disabled Google web sign-in has a browser example")
+		}
+		if integration["setup_check_available"] != true {
+			t.Fatal("HTTPS setup checks must be available without Google sign-in")
+		}
+		backend := integration["backend_configuration"].(map[string]any)
+		if backend["TAUTH_TENANT_ID"] != created["id"] || backend["TAUTH_API_ORIGIN"] != integration["api_base_url"] {
+			t.Fatalf("backend configuration missing after disabling Google: %v", backend)
+		}
+		routes := integration["auth_routes"].([]any)
+		if !slices.Contains(routes, any("POST /auth/nonce")) || !slices.Contains(routes, any("GET /me")) || !slices.Contains(routes, any("POST /auth/password/login")) || slices.Contains(routes, any("POST /auth/google")) {
+			t.Fatalf("unexpected auth routes after disabling Google: %v", routes)
+		}
+		setup, setupHeaders := owner.request("POST", path+"/setup-checks", map[string]any{"revision": saved["revision"]}, 201, "If-Match", activeHeaders.Get("ETag"), "Idempotency-Key", "password-only-setup")
+		if setup["revision"] != saved["revision"] || setup["evidence"].([]any)[0].(map[string]any)["code"] != "destination_denied" {
+			t.Fatalf("setup check did not inspect the password-only revision: %v", setup)
+		}
+		owner.request("GET", setupHeaders.Get("Location"), nil, 200)
 		checkConsoleInvitationAvailability(owner, path, "email_delivery_required")
 		persisted := providerFile(owner, created["id"].(string))
 		if persisted.GoogleWebClientID != initial["google_web_client_id"] {
@@ -68,8 +100,21 @@ func TestConsoleSignInPolicyHTTP(t *testing.T) {
 
 		delete(body, "sign_in_policy")
 		body["session_ttl"] = "16m"
+		body["local_development"] = true
 		saved, headers = owner.request("PUT", configurationPath, body, 200, "If-Match", headers.Get("ETag"))
 		checkConsoleSignInPolicy(t, saved, policy, []any{"password"})
+		local, localHeaders := owner.request("GET", path+"/integration", nil, 200)
+		if local["revision"] != saved["revision"] || localHeaders.Get("ETag") != headers.Get("ETag") || local["setup_check_available"] != false {
+			t.Fatalf("local development must report unavailable setup checks for the active revision: %v", local)
+		}
+		if local["backend_configuration"].(map[string]any)["TAUTH_API_ORIGIN"] != apiOrigin || local["browser_html"] != "" {
+			t.Fatalf("unexpected local development integration: %v", local)
+		}
+		denied, _ := owner.request("POST", path+"/setup-checks", map[string]any{"revision": saved["revision"]}, 422, "If-Match", localHeaders.Get("ETag"), "Idempotency-Key", "local-setup")
+		if denied["code"] != "management.verified_https_destination_required" {
+			t.Fatalf("unexpected local setup check rejection: %v", denied)
+		}
+		owner.request("GET", setupHeaders.Get("Location"), nil, 200)
 		_, tenantHeaders := owner.request("GET", path, nil, 200)
 		owner.request("PATCH", path, map[string]any{"state": "suspended"}, 200, "If-Match", tenantHeaders.Get("ETag"))
 		checkConsoleInvitationAvailability(owner, path, "configuration_inactive")

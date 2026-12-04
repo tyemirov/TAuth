@@ -208,8 +208,8 @@ func TestConsoleOwnerSignInBrowser(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if crossSiteAppleCallbacks.Load() != 3 {
-		t.Fatal("Apple link, sign-in, and confirmation must work across a form POST without the original console session")
+	if crossSiteAppleCallbacks.Load() != 4 {
+		t.Fatal("Apple linking, sign-in, and both confirmations must work across a form POST without the original console session")
 	}
 }
 

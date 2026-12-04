@@ -342,7 +342,7 @@ func consoleAuthenticationRoute(method, path string) bool {
 			"/auth/password/login", "/auth/password/signup", "/auth/password/verify-email",
 			"/auth/password/reset/start", "/auth/password/reset/complete",
 			"/auth/account/google/link", "/auth/account/password/link/start", "/auth/account/password/link/verify",
-			authkit.ConsolePasswordConfirmationsPath, authkit.ConsoleAppleAuthorizationsPath, authkit.ConsoleAppleLinksPath:
+			authkit.ConsoleLinkAuthorizationsPath, authkit.ConsolePasswordConfirmationsPath, authkit.ConsoleAppleAuthorizationsPath, authkit.ConsoleAppleLinksPath:
 			return true
 		}
 	}
