@@ -136,6 +136,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	config.AllowInsecureHTTP = false
 	config.SameSiteMode = NewSameSiteResolver(true)(config.AllowInsecureHTTP)
 	config.AccountManagementEnabled = true
+	config.PasswordAuthEnabled = true
 	config.AppleOAuth = AppleOAuthConfig{
 		Enabled: true, ClientID: "com.example.console", TeamID: "TEAM", KeyID: "KEY", PrivateKey: generateTestAppleClientPrivateKeyPEM(t),
 		RedirectURI: "https://auth.example.com" + AppleCallbackPath, AuthorizationEndpoint: provider.URL + "/auth/authorize",
@@ -158,6 +159,16 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	}
 	owner, session := ownerSession("owner", "owner@example.com")
 	other, otherSession := ownerSession("other", "other@example.com")
+	const password = "fixture console password"
+	passwordLink, err := accounts.CreatePasswordLink(context.Background(), config.TenantID, owner.AccountID, AccountPasswordRequest{
+		UserEmail: owner.UserEmail, Password: password,
+	}, time.Now().Add(time.Minute).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.VerifyPasswordLink(context.Background(), config.TenantID, owner.AccountID, passwordLink.Token); err != nil {
+		t.Fatal(err)
+	}
 	router := gin.New()
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), accounts, NewMemoryRefreshTokenStore(), nil, accounts, newTestPasswordResetDispatcher(t), nil, nil)
 	request := func(path, body, contentType string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -178,13 +189,33 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 		return result
 	}
 	returnTo := config.TenantOrigins[0] + "/app/#tenant=fixture&section=configuration"
-	start := func(purpose, challengeID, target string) (*url.URL, *http.Cookie) {
+	unapprovedLink, err := json.Marshal(map[string]string{"purpose": "link", "return_to": returnTo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := request(ConsoleAppleAuthorizationsPath, string(unapprovedLink), "application/json", session); result.Code != http.StatusForbidden {
+		t.Fatalf("Apple link without fresh proof returned %d, want %d", result.Code, http.StatusForbidden)
+	}
+	start := func(purpose, challengeID, provider string) (*url.URL, *http.Cookie) {
 		t.Helper()
-		input, err := json.Marshal(map[string]string{"purpose": purpose, "reauthentication_id": challengeID, "return_to": target})
+		input, err := json.Marshal(map[string]string{"purpose": purpose, "reauthentication_id": challengeID, "return_to": returnTo, "provider": provider})
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := request(ConsoleAppleAuthorizationsPath, string(input), "application/json", session)
+		requestCookies := []*http.Cookie{session}
+		if purpose == "link" {
+			confirmation, err := json.Marshal(map[string]string{"provider": "apple", "method": "password", "email": owner.UserEmail, "password": password})
+			if err != nil {
+				t.Fatal(err)
+			}
+			approval := request(ConsoleLinkAuthorizationsPath, string(confirmation), "application/json", session)
+			cookies := approval.Result().Cookies()
+			if approval.Code != http.StatusNoContent || len(cookies) != 1 {
+				t.Fatalf("linked password approval returned %d with %d cookies", approval.Code, len(cookies))
+			}
+			requestCookies = append(requestCookies, cookies[0])
+		}
+		result := request(ConsoleAppleAuthorizationsPath, string(input), "application/json", requestCookies...)
 		if result.Code != http.StatusOK {
 			t.Fatalf("Apple %s authorization: %d", purpose, result.Code)
 		}
@@ -195,11 +226,14 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		location, err := url.Parse(output.URL)
-		cookies := result.Result().Cookies()
-		if err != nil || location.Query().Get("state") == "" || location.Query().Get("nonce") == "" || len(cookies) != 1 || cookies[0].SameSite != http.SameSiteNoneMode || !cookies[0].HttpOnly || !cookies[0].Secure {
+		if err != nil || location.Query().Get("state") == "" || location.Query().Get("nonce") == "" {
+			t.Fatalf("invalid Apple authorization redirect: %v", err)
+		}
+		cookie := collectCookies(result.Result().Cookies())[appleBrowserCookie(location.Query().Get("state"))]
+		if cookie == nil || cookie.SameSite != http.SameSiteNoneMode || !cookie.HttpOnly || !cookie.Secure {
 			t.Fatal("Apple authorization must bind the signed redirect to the browser")
 		}
-		return location, cookies[0]
+		return location, cookie
 	}
 	callback := func(location *url.URL, browserCookie *http.Cookie, subject, providerError, status string) (url.Values, []*http.Cookie) {
 		t.Helper()
@@ -224,7 +258,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	}
 	appleSubject := "fixture-apple-account"
 	appleIdentity := AccountProviderIdentity{Provider: accountProviderApple, Subject: appleSubject, UserEmail: "other@example.com"}
-	location, browser := start("link", "", returnTo)
+	location, browser := start("link", "", "")
 	query, cookies := callback(location, browser, appleSubject, "", "success")
 	linkID := query.Get("apple_link_id")
 	if linkID == "" || query.Get("apple_return") != "link" || len(cookies) != 2 {
@@ -257,7 +291,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 		t.Fatal("Apple link must persist its encrypted grant")
 	}
 	started := time.Now()
-	location, browser = start("confirmation", testConsoleConfirmationID, returnTo)
+	location, browser = start("confirmation", testConsoleConfirmationID, "")
 	query, cookies = callback(location, browser, appleSubject, "", "success")
 	if query.Get("apple_return") != "confirmation" || query.Get("apple_link_id") != "" || len(cookies) != 2 {
 		t.Fatal("Apple confirmation must write only its scoped proof")
@@ -289,7 +323,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 			}
 		})
 	}
-	location, browser = start("confirmation", testConsoleConfirmationID, returnTo)
+	location, browser = start("confirmation", testConsoleConfirmationID, "")
 	_, cookies = callback(location, browser, "unlinked-apple-account", "", "failed")
 	if len(cookies) != 1 {
 		t.Fatal("unlinked Apple identity received a confirmation proof")
@@ -298,7 +332,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	if _, err := accounts.LinkProviderIdentity(context.Background(), config.TenantID, other.AccountID, occupied); err != nil {
 		t.Fatal(err)
 	}
-	location, browser = start("link", "", returnTo)
+	location, browser = start("link", "", "")
 	query, cookies = callback(location, browser, occupied.Subject, "", "success")
 	occupiedLink := `{"link_id":"` + query.Get("apple_link_id") + `"}`
 	if result := request(ConsoleAppleLinksPath, occupiedLink, "application/json", session, cookies[1]); result.Code != http.StatusConflict {
@@ -311,9 +345,33 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	if err := accounts.db.Model(&databaseAppleGrant{}).Where(&databaseAppleGrant{TenantID: config.TenantID, AccountID: owner.AccountID, SubjectHash: hashOpaque(occupied.Subject)}).Count(&incorrectGrants).Error; err != nil || incorrectGrants != 0 {
 		t.Fatal("a failed identity link left an Apple grant")
 	}
-	location, browser = start("link", "", returnTo)
+	location, browser = start("link", "", "")
 	query, cookies = callback(location, browser, "", "user_cancelled_authorize", "cancelled")
 	if len(cookies) != 1 || query.Get("apple_link_id") != "" {
 		t.Fatal("cancelled callback left a link proof")
+	}
+	location, browser = start("link-confirmation", "", "password")
+	query, cookies = callback(location, browser, appleSubject, "", "success")
+	if query.Get("apple_return") != "link-confirmation" || query.Get("apple_provider") != "password" || query.Get("apple_link_id") != "" || len(cookies) != 2 {
+		t.Fatal("linked Apple identity must return a password link authorization")
+	}
+	passwordInput := `{"email":"new-password@example.com","password":"a distinct new password"}`
+	if result := request("/auth/account/password/link/start", passwordInput, "application/json", session, cookies[1]); result.Code != http.StatusAccepted {
+		t.Fatalf("linked Apple approval for password returned %d", result.Code)
+	}
+	location, browser = start("link-confirmation", "", "password")
+	_, cookies = callback(location, browser, occupied.Subject, "", "failed")
+	if len(cookies) != 1 {
+		t.Fatal("another owner's Apple identity received a link authorization")
+	}
+	legacyState, err := signAppleOAuthState(NewSystemClock(), config, appleOAuthState{
+		TenantID: config.TenantID, Nonce: "unconsumed-nonce", ReturnTo: returnTo, BrowserHash: "browser-hash",
+		Console: consoleAppleAuthorization{Purpose: consoleAppleLink, Subject: owner.UserID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := validateAppleOAuthState(NewSingleTenantRegistry(config), legacyState); !errors.Is(err, errAppleOAuthInvalidState) {
+		t.Fatalf("accepted an Apple link started before proof was required: %v", err)
 	}
 }

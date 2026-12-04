@@ -19,6 +19,35 @@ type retainedConsoleOwnerSubject struct {
 
 func (retainedConsoleOwnerSubject) TableName() string { return "owner_login_bindings" }
 
+// ConfirmConsoleGoogleIdentity records a verified email for a matching active console account within the caller's transaction.
+func ConfirmConsoleGoogleIdentity(ctx context.Context, tx *gorm.DB, publicSubject string, identity GoogleAccountIdentity) (bool, error) {
+	verified, err := normalizeAccountProviderIdentity(googleProviderIdentity(identity))
+	if err != nil {
+		return false, nil
+	}
+	db := tx.WithContext(ctx)
+	activeAccount := db.Model(&databaseAccountRecord{}).Select("account_id").Where(
+		clause.Eq{Column: "tenant_id", Value: tenants.ConsoleTenantID},
+		clause.Eq{Column: "user_id", Value: publicSubject},
+		clause.Eq{Column: "account_state", Value: accountStateActive},
+	)
+	result := db.Model(&databaseAccountIdentityRecord{}).Where(
+		clause.Eq{Column: "tenant_id", Value: tenants.ConsoleTenantID},
+		clause.Eq{Column: "account_id", Value: []any{activeAccount}},
+		clause.Eq{Column: "provider", Value: verified.Provider},
+		clause.Eq{Column: "provider_id", Value: verified.Subject},
+	).Update("verified_email", verified.UserEmail)
+	if result.Error != nil {
+		return false, fmt.Errorf("account.console_google_attestation.confirm: %w", result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// ConfirmConsoleGoogleIdentity records a verified Google email for a matching active console account.
+func (store *DatabaseUserStore) ConfirmConsoleGoogleIdentity(ctx context.Context, publicSubject string, identity GoogleAccountIdentity) (bool, error) {
+	return ConfirmConsoleGoogleIdentity(ctx, store.db, publicSubject, identity)
+}
+
 // BackfillConsoleGoogleAttestations records provider evidence from retained Google-only owner accounts once.
 func (store *DatabaseUserStore) BackfillConsoleGoogleAttestations(ctx context.Context, issuer string) error {
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

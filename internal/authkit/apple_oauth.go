@@ -33,6 +33,8 @@ const (
 	appleStatePurposeClaim      = "purpose"
 	appleStateSubjectClaim      = "console_subject"
 	appleStateChallengeClaim    = "console_challenge"
+	appleStateLinkAuthorized    = "console_link_authorized"
+	appleStateLinkProvider      = "console_link_provider"
 	appleDefaultClientSecretTTL = 5 * time.Minute
 	appleOAuthRequestTimeout    = 5 * time.Second
 )
@@ -145,6 +147,8 @@ func signAppleOAuthState(clock Clock, config ServerConfig, state appleOAuthState
 		claims[appleStatePurposeClaim] = string(console.Purpose)
 		claims[appleStateSubjectClaim] = console.Subject
 		claims[appleStateChallengeClaim] = console.ChallengeID
+		claims[appleStateLinkAuthorized] = console.LinkAuthorized
+		claims[appleStateLinkProvider] = console.LinkProvider
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signedToken, signErr := token.SignedString(config.AppJWTSigningKey)
@@ -195,13 +199,15 @@ func validateAppleOAuthState(registry TenantRegistry, state string) (ServerConfi
 	if browserHash == "" {
 		return ServerConfig{}, appleOAuthState{}, fmt.Errorf("%w: missing_browser", errAppleOAuthInvalidState)
 	}
+	linkAuthorized, _ := verifiedClaims[appleStateLinkAuthorized].(bool)
 	console := consoleAppleAuthorization{
 		Purpose: consoleApplePurpose(readStringMapClaim(verifiedClaims, appleStatePurposeClaim)),
 		Subject: readStringMapClaim(verifiedClaims, appleStateSubjectClaim), ChallengeID: readStringMapClaim(verifiedClaims, appleStateChallengeClaim),
+		LinkAuthorized: linkAuthorized, LinkProvider: readStringMapClaim(verifiedClaims, appleStateLinkProvider),
 	}
-	if console.Purpose != "" || console.Subject != "" || console.ChallengeID != "" {
+	if console.Purpose != "" || console.Subject != "" || console.ChallengeID != "" || console.LinkAuthorized || console.LinkProvider != "" {
 		console.ReturnTo, verifyErr = validateConsoleAppleReturnTo(config, returnTo)
-		if verifyErr != nil || !console.valid() {
+		if verifyErr != nil || !console.valid(config) {
 			return ServerConfig{}, appleOAuthState{}, fmt.Errorf("%w: invalid_console_authorization", errAppleOAuthInvalidState)
 		}
 	}

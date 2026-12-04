@@ -39,7 +39,11 @@ type ConsoleConfirmation struct {
 
 // MatchesIdentity reports whether the confirmed provider identity is still linked.
 func (proof ConsoleConfirmation) MatchesIdentity(identity AccountIdentity) bool {
-	return identity.Provider == proof.Method && subtle.ConstantTimeCompare([]byte(proof.identityHash), []byte(hashOpaque(identity.ProviderID))) == 1
+	return matchesConfirmedIdentity(proof.Method, proof.identityHash, identity)
+}
+
+func matchesConfirmedIdentity(method, identityHash string, identity AccountIdentity) bool {
+	return identity.Provider == method && subtle.ConstantTimeCompare([]byte(identityHash), []byte(hashOpaque(identity.ProviderID))) == 1
 }
 
 type consoleConfirmationClaims struct {
@@ -142,6 +146,7 @@ func (actions consoleProviderActions) mount(routes *gin.RouterGroup) {
 		return
 	}
 	routes.POST(strings.TrimPrefix(ConsolePasswordConfirmationsPath, accountProfilePath), actions.authorize, actions.confirmPassword)
+	routes.POST(strings.TrimPrefix(ConsoleLinkAuthorizationsPath, accountProfilePath), actions.authorize, actions.authorizeLink)
 	routes.POST(strings.TrimPrefix(ConsoleAppleAuthorizationsPath, accountProfilePath), actions.authorize, actions.authorizeApple)
 	routes.POST(strings.TrimPrefix(ConsoleAppleLinksPath, accountProfilePath), actions.authorize, actions.linkApple)
 }
@@ -154,11 +159,16 @@ func (actions consoleProviderActions) authorize(ctx *gin.Context) {
 		return
 	}
 	config := actions.registry.Config(tenantID)
-	if len(config.TenantOrigins) != 1 || ctx.GetHeader("Origin") != config.TenantOrigins[0] || ctx.GetHeader(ConsoleCSRFHeader) != "1" {
+	if !isConsoleOrigin(ctx.Request, config) || ctx.GetHeader(ConsoleCSRFHeader) != "1" {
 		ctx.AbortWithStatus(http.StatusForbidden)
 		return
 	}
 	ctx.Next()
+}
+
+func isConsoleOrigin(request *http.Request, config ServerConfig) bool {
+	origins := request.Header.Values("Origin")
+	return len(config.TenantOrigins) == 1 && len(origins) == 1 && origins[0] == config.TenantOrigins[0]
 }
 
 func (actions consoleProviderActions) currentAccount(ctx *gin.Context) (ServerConfig, AccountProfile, bool) {
@@ -178,24 +188,37 @@ func (actions consoleProviderActions) confirmPassword(ctx *gin.Context) {
 	if !ok || !requirePasswordSignIn(ctx, config) {
 		return
 	}
-	if actions.credentials == nil {
-		ctx.AbortWithStatus(http.StatusServiceUnavailable)
-		return
-	}
 	var input consolePasswordConfirmationInput
 	if !decodeAuthJSON(ctx.Request.Body, &input) || !validConsoleChallengeID(input.ReauthenticationID) || input.Password == "" {
 		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
 		return
 	}
-	email, err := normalizePasswordEmail(input.Email)
+	identity, ok := actions.confirmLinkedPassword(ctx, config, account, input.Email, input.Password)
+	if !ok {
+		return
+	}
+	if err := issueConsoleConfirmation(ctx, config, account.UserID, input.ReauthenticationID, identity, actions.clock.Now()); err != nil {
+		logAuthError("auth.console.confirmation.sign", err)
+		ctx.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+	ctx.Status(http.StatusNoContent)
+}
+
+func (actions consoleProviderActions) confirmLinkedPassword(ctx *gin.Context, config ServerConfig, account AccountProfile, suppliedEmail, password string) (AccountIdentity, bool) {
+	if actions.credentials == nil {
+		ctx.AbortWithStatus(http.StatusServiceUnavailable)
+		return AccountIdentity{}, false
+	}
+	email, err := normalizePasswordEmail(suppliedEmail)
 	if err != nil {
 		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_email"})
-		return
+		return AccountIdentity{}, false
 	}
 	identities, err := actions.accounts.AccountIdentities(ctx.Request.Context(), config.TenantID, account.AccountID)
 	if err != nil {
 		writeAccountError(ctx, err)
-		return
+		return AccountIdentity{}, false
 	}
 	linked := false
 	for _, identity := range identities {
@@ -206,28 +229,22 @@ func (actions consoleProviderActions) confirmPassword(ctx *gin.Context) {
 	}
 	if !linked {
 		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": consoleConfirmationError})
-		return
+		return AccountIdentity{}, false
 	}
 	requestContext := withRequestSource(ctx.Request.Context(), ctx.Request)
-	credential, err := actions.credentials.AuthenticatePassword(requestContext, config.TenantID, email, input.Password)
+	credential, err := actions.credentials.AuthenticatePassword(requestContext, config.TenantID, email, password)
 	if errors.Is(err, ErrAuthenticationRateLimited) {
 		ctx.Header("Retry-After", strconv.Itoa(AuthenticationRetryAfter(err)))
 		ctx.AbortWithStatus(http.StatusTooManyRequests)
-		return
+		return AccountIdentity{}, false
 	}
 	if err != nil && !errors.Is(err, ErrPasswordCredentialInvalid) {
 		writeAccountError(ctx, err)
-		return
+		return AccountIdentity{}, false
 	}
 	if credential.AccountID != account.AccountID || err != nil {
 		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": consoleConfirmationError})
-		return
+		return AccountIdentity{}, false
 	}
-	identity := AccountIdentity{Provider: accountProviderPassword, ProviderID: email}
-	if err := issueConsoleConfirmation(ctx, config, account.UserID, input.ReauthenticationID, identity, actions.clock.Now()); err != nil {
-		logAuthError("auth.console.confirmation.sign", err)
-		ctx.AbortWithStatus(http.StatusInternalServerError)
-		return
-	}
-	ctx.Status(http.StatusNoContent)
+	return AccountIdentity{Provider: accountProviderPassword, ProviderID: email}, true
 }

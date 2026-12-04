@@ -5,8 +5,6 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"github.com/tyemirov/tauth/internal/tenants"
-
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tyemirov/tauth/internal/tenants"
 	"github.com/tyemirov/tauth/internal/web"
 	sessionvalidator "github.com/tyemirov/tauth/pkg/sessionvalidator"
 	"go.uber.org/zap"
@@ -1542,6 +1541,11 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		clearCookie(contextGin, config, config.SessionCookieName, "/")
 		clearCookie(contextGin, config, config.RefreshCookieName, "/auth")
+		if tenantID == tenants.ConsoleTenantID {
+			for _, target := range []string{accountProviderGoogle, accountProviderApple, accountProviderPassword} {
+				setConsoleProofCookie(contextGin, config.SameSiteMode, consoleLinkCookiePrefix+target, "", accountProfilePath, -1)
+			}
+		}
 		contextGin.Status(http.StatusNoContent)
 		recordMetric(metricAuthLogoutSuccess)
 	})
@@ -1584,7 +1588,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	})
 
 	accountRoutes.POST("/password/link/start", func(contextGin *gin.Context) {
-		tenantID, config, accountID, store, ok := currentAccountContext(contextGin, registry, accountStore)
+		tenantID, config, account, store, ok := activeAccountContext(contextGin, registry, accountStore)
 		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
@@ -1596,7 +1600,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		if !requireNewPasswordPolicy(contextGin, config.PasswordPolicy, inbound.Password) {
 			return
 		}
-		challenge, linkErr := store.CreatePasswordLink(contextGin.Request.Context(), tenantID, accountID, AccountPasswordRequest{
+		if !consoleActions.requireLinkAuthorization(contextGin, config, account, accountProviderPassword) {
+			return
+		}
+		challenge, linkErr := store.CreatePasswordLink(contextGin.Request.Context(), tenantID, account.AccountID, AccountPasswordRequest{
 			UserEmail:   inbound.Email,
 			Password:    inbound.Password,
 			DisplayName: inbound.DisplayName,
@@ -1636,6 +1643,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
+		if tenantID == tenants.ConsoleTenantID && !isConsoleOrigin(contextGin.Request, config) {
+			contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": consoleLinkRequired})
+			return
+		}
 		inbound, ok := bindChallengeTokenInbound(contextGin)
 		if !ok {
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
@@ -1650,7 +1661,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	})
 
 	accountRoutes.POST("/google/link", func(contextGin *gin.Context) {
-		tenantID, config, accountID, store, ok := currentAccountContext(contextGin, registry, accountStore)
+		tenantID, config, account, store, ok := activeAccountContext(contextGin, registry, accountStore)
 		if !ok {
 			return
 		}
@@ -1665,6 +1676,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		if strings.TrimSpace(inbound.NonceToken) == "" {
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_nonce"})
+			return
+		}
+		if !consoleActions.requireLinkAuthorization(contextGin, config, account, accountProviderGoogle) {
 			return
 		}
 		validator, validatorErr := resolveGoogleValidator(contextGin.Request.Context())
@@ -1686,7 +1700,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unverified_identity"})
 			return
 		}
-		profile, linkErr := store.LinkProviderIdentity(contextGin.Request.Context(), tenantID, accountID, AccountProviderIdentity{
+		profile, linkErr := store.LinkProviderIdentity(contextGin.Request.Context(), tenantID, account.AccountID, AccountProviderIdentity{
 			Provider:    accountProviderGoogle,
 			Subject:     identity.Sub,
 			UserEmail:   identity.Email,
@@ -2229,19 +2243,24 @@ func currentAccountProfile(contextGin *gin.Context, registry TenantRegistry, acc
 }
 
 func currentAccountContext(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, string, AccountManagementStore, bool) {
+	tenantID, config, profile, store, ok := activeAccountContext(contextGin, registry, accountStore)
+	return tenantID, config, profile.AccountID, store, ok
+}
+
+func activeAccountContext(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, AccountProfile, AccountManagementStore, bool) {
 	tenantID, config, profile, store, ok := currentAccountProfile(contextGin, registry, accountStore)
 	if !ok {
-		return "", ServerConfig{}, "", nil, false
+		return "", ServerConfig{}, AccountProfile{}, nil, false
 	}
 	if profile.State == accountStateDisabled {
 		writeAccountError(contextGin, ErrAccountDisabled)
-		return "", ServerConfig{}, "", nil, false
+		return "", ServerConfig{}, AccountProfile{}, nil, false
 	}
 	if profile.State != accountStateActive {
 		writeAccountError(contextGin, ErrAccountNotActive)
-		return "", ServerConfig{}, "", nil, false
+		return "", ServerConfig{}, AccountProfile{}, nil, false
 	}
-	return tenantID, config, profile.AccountID, store, true
+	return tenantID, config, profile, store, true
 }
 
 func currentAccountDisableContext(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, string, AccountManagementStore, bool) {

@@ -19,11 +19,12 @@ const (
 	ConsoleAppleLinksPath       = accountProfilePath + "/apple/links"
 	consoleAppleReturnPath      = "/app/"
 	consoleAppleLinkCookie      = "tauth_console_apple_link_"
-	consoleAppleLinkBinding     = "tauth.console.apple_link"
+	consoleAppleLinkBinding     = "tauth.console.apple_link.authorized"
 	consoleAppleLinkCookieLimit = 3500
 	consoleAppleReturnPurpose   = "apple_return"
 	consoleAppleReturnStatus    = "apple_status"
 	consoleAppleReturnLinkID    = "apple_link_id"
+	consoleAppleReturnProvider  = "apple_provider"
 	consoleAppleSuccess         = "success"
 	consoleAppleCancelled       = "cancelled"
 	consoleAppleFailed          = "failed"
@@ -32,27 +33,32 @@ const (
 type consoleApplePurpose string
 
 const (
-	consoleAppleLink         consoleApplePurpose = "link"
-	consoleAppleConfirmation consoleApplePurpose = "confirmation"
+	consoleAppleLink             consoleApplePurpose = "link"
+	consoleAppleConfirmation     consoleApplePurpose = "confirmation"
+	consoleAppleLinkConfirmation consoleApplePurpose = "link-confirmation"
 )
 
 type consoleAppleAuthorization struct {
-	Purpose     consoleApplePurpose
-	Subject     string
-	ChallengeID string
-	ReturnTo    *url.URL
-	LinkID      string
+	Purpose        consoleApplePurpose
+	Subject        string
+	ChallengeID    string
+	ReturnTo       *url.URL
+	LinkID         string
+	LinkAuthorized bool
+	LinkProvider   string
 }
 
-func (authorization consoleAppleAuthorization) valid() bool {
+func (authorization consoleAppleAuthorization) valid(config ServerConfig) bool {
 	if authorization.Subject == "" {
 		return false
 	}
 	switch authorization.Purpose {
 	case consoleAppleLink:
-		return authorization.ChallengeID == ""
+		return authorization.ChallengeID == "" && authorization.LinkAuthorized && authorization.LinkProvider == ""
 	case consoleAppleConfirmation:
-		return validConsoleChallengeID(authorization.ChallengeID)
+		return validConsoleChallengeID(authorization.ChallengeID) && !authorization.LinkAuthorized && authorization.LinkProvider == ""
+	case consoleAppleLinkConfirmation:
+		return authorization.ChallengeID == "" && !authorization.LinkAuthorized && consoleLinkProviderBinding(config, authorization.LinkProvider) != ""
 	default:
 		return false
 	}
@@ -62,6 +68,7 @@ type consoleAppleAuthorizationInput struct {
 	Purpose            consoleApplePurpose `json:"purpose"`
 	ReauthenticationID string              `json:"reauthentication_id"`
 	ReturnTo           string              `json:"return_to"`
+	Provider           string              `json:"provider"`
 }
 
 type consoleAppleLinkProof struct {
@@ -96,6 +103,9 @@ func redirectConsoleApple(ctx *gin.Context, authorization consoleAppleAuthorizat
 	if authorization.LinkID != "" {
 		query.Set(consoleAppleReturnLinkID, authorization.LinkID)
 	}
+	if authorization.Purpose == consoleAppleLinkConfirmation {
+		query.Set(consoleAppleReturnProvider, authorization.LinkProvider)
+	}
 	target.RawQuery = query.Encode()
 	ctx.Header("Cache-Control", "no-store")
 	ctx.Redirect(http.StatusSeeOther, target.String())
@@ -120,9 +130,15 @@ func (actions consoleProviderActions) authorizeApple(ctx *gin.Context) {
 		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleReturnToInvalid})
 		return
 	}
-	authorization := consoleAppleAuthorization{Purpose: input.Purpose, Subject: account.UserID, ChallengeID: input.ReauthenticationID}
-	if !authorization.valid() {
+	authorization := consoleAppleAuthorization{
+		Purpose: input.Purpose, Subject: account.UserID, ChallengeID: input.ReauthenticationID,
+		LinkAuthorized: input.Purpose == consoleAppleLink, LinkProvider: input.Provider,
+	}
+	if !authorization.valid(config) {
 		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_apple_authorization"})
+		return
+	}
+	if authorization.LinkAuthorized && !actions.requireLinkAuthorization(ctx, config, account, accountProviderApple) {
 		return
 	}
 	nonce, err := actions.nonces.Issue(ctx.Request.Context(), config.TenantID)
@@ -165,8 +181,15 @@ func (actions consoleProviderActions) completeAppleAuthorization(ctx *gin.Contex
 	switch authorization.Purpose {
 	case consoleAppleLink:
 		authorization.LinkID, err = actions.stageAppleLink(ctx, config, authorization.Subject, identity, token)
-	case consoleAppleConfirmation:
-		err = actions.confirmApple(ctx, config, authorization, identity)
+	case consoleAppleConfirmation, consoleAppleLinkConfirmation:
+		var confirmed AccountIdentity
+		confirmed, err = actions.confirmLinkedApple(ctx, config, authorization.Subject, identity)
+		if err == nil && authorization.Purpose == consoleAppleConfirmation {
+			err = issueConsoleConfirmation(ctx, config, authorization.Subject, authorization.ChallengeID, confirmed, actions.clock.Now())
+		}
+		if err == nil && authorization.Purpose == consoleAppleLinkConfirmation {
+			err = actions.issueLinkAuthorization(ctx, config, authorization.Subject, authorization.LinkProvider, confirmed)
+		}
 	}
 	if err != nil {
 		logAuthWarning("auth.console.apple_authorization.complete", err)
@@ -176,20 +199,19 @@ func (actions consoleProviderActions) completeAppleAuthorization(ctx *gin.Contex
 	redirectConsoleApple(ctx, authorization, consoleAppleSuccess)
 }
 
-func (actions consoleProviderActions) confirmApple(ctx *gin.Context, config ServerConfig, authorization consoleAppleAuthorization, identity appleIdentity) error {
+func (actions consoleProviderActions) confirmLinkedApple(ctx *gin.Context, config ServerConfig, subject string, identity appleIdentity) (AccountIdentity, error) {
 	if actions.accounts == nil {
-		return ErrConsoleConfirmationInvalid
+		return AccountIdentity{}, ErrConsoleConfirmationInvalid
 	}
 	providerIdentity := AccountProviderIdentity{Provider: accountProviderApple, Subject: identity.Subject, UserEmail: identity.Email}
 	account, found, err := actions.accounts.AuthenticateProviderAccount(ctx.Request.Context(), config.TenantID, providerIdentity)
 	if err != nil {
-		return err
+		return AccountIdentity{}, err
 	}
-	if !found || account.UserID != authorization.Subject || account.State != accountStateActive {
-		return ErrConsoleConfirmationInvalid
+	if !found || account.UserID != subject || account.State != accountStateActive {
+		return AccountIdentity{}, ErrConsoleConfirmationInvalid
 	}
-	confirmed := AccountIdentity{Provider: accountProviderApple, ProviderID: identity.Subject}
-	return issueConsoleConfirmation(ctx, config, authorization.Subject, authorization.ChallengeID, confirmed, actions.clock.Now())
+	return AccountIdentity{Provider: accountProviderApple, ProviderID: identity.Subject}, nil
 }
 
 func (actions consoleProviderActions) stageAppleLink(ctx *gin.Context, config ServerConfig, subject string, identity appleIdentity, token appleTokenResponse) (string, error) {

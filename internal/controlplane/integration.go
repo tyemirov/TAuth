@@ -25,7 +25,6 @@ const recentAuthenticationWindow = 5 * time.Minute
 
 // ConsoleAccountLookup resolves verified provider bindings for key export.
 type ConsoleAccountLookup interface {
-	AuthenticateGoogleAccount(context.Context, string, authkit.GoogleAccountIdentity) (authkit.AccountProfile, bool, error)
 	ResolveAccountForUser(context.Context, string, string) (authkit.AccountProfile, error)
 	AccountIdentities(context.Context, string, string) ([]authkit.AccountIdentity, error)
 }
@@ -79,6 +78,7 @@ type integrationView struct {
 	BrowserHTML          string            `json:"browser_html"`
 	BackendConfiguration map[string]string `json:"backend_configuration"`
 	AuthRoutes           []string          `json:"auth_routes"`
+	SetupCheckAvailable  bool              `json:"setup_check_available"`
 }
 
 func (store *Store) activeConfiguration(ctx context.Context, owner, id string) (tenantRecord, tenants.FileTenant, configurationRecord, error) {
@@ -97,16 +97,50 @@ func (store *Store) integrationView(ctx context.Context, owner, id string) (reso
 	if err != nil {
 		return resourceResult{}, err
 	}
-	webClientID := strings.TrimSpace(file.GoogleWebClientID)
-	if config.APIBaseURL == "" || webClientID == "" {
+	if config.APIBaseURL == "" {
 		return resourceResult{}, failure(409, "customer_api_configuration_required")
 	}
-	if !file.SignInMethods().Google {
-		return resourceResult{}, failure(409, "google_web_sign_in_disabled")
+	view := integrationView{
+		TenantID:            row.ID,
+		Revision:            config.Revision,
+		APIBaseURL:          config.APIBaseURL,
+		FrontendOrigins:     file.TenantOrigins,
+		ScriptURL:           BrowserHelperURL,
+		SessionCookieName:   file.SessionCookieName,
+		SessionTTL:          file.SessionTTL,
+		SetupCheckAvailable: config.setupCheckAvailable(),
+		BackendConfiguration: map[string]string{
+			"TAUTH_TENANT_ID":          row.ID,
+			"TAUTH_SESSION_COOKIE":     file.SessionCookieName,
+			"TAUTH_SESSION_KEY_BASE64": "<install exported key in the backend secret store>",
+			"TAUTH_API_ORIGIN":         config.APIBaseURL,
+			"TAUTH_FRONTEND_ORIGIN":    file.TenantOrigins[0],
+		},
+		AuthRoutes: []string{"POST /auth/nonce"},
 	}
-	settings, _ := json.Marshal(map[string]string{"baseUrl": config.APIBaseURL, "tenantId": row.ID})
+	methods := file.SignInMethods()
+	if webClientID := strings.TrimSpace(file.GoogleWebClientID); methods.Google && webClientID != "" {
+		view.GoogleWebClientID = webClientID
+		view.BrowserHTML = googleBrowserExample(config.APIBaseURL, row.ID, webClientID)
+		view.AuthRoutes = append(view.AuthRoutes, "POST /auth/google")
+	}
+	if methods.Password {
+		view.AuthRoutes = append(view.AuthRoutes, "POST /auth/password/login")
+	}
+	if methods.Apple {
+		view.AuthRoutes = append(view.AuthRoutes, "GET /auth/apple/start", "GET "+authkit.AppleCallbackPath, "POST "+authkit.AppleCallbackPath)
+	}
+	if methods.GitHub {
+		view.AuthRoutes = append(view.AuthRoutes, "GET "+tenants.GitHubStartPath, "GET "+tenants.GitHubCallbackPath)
+	}
+	view.AuthRoutes = append(view.AuthRoutes, "GET /auth/session", "POST /auth/refresh", "POST /auth/logout", "GET /me")
+	return resourceResult{Status: 200, Body: view, ETag: configETag(config.Revision)}, nil
+}
+
+func googleBrowserExample(apiOrigin, tenantID, webClientID string) string {
+	settings, _ := json.Marshal(map[string]string{"baseUrl": apiOrigin, "tenantId": tenantID})
 	clientID, _ := json.Marshal(webClientID)
-	snippet := fmt.Sprintf(`<!doctype html>
+	return fmt.Sprintf(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Application sign-in</title>
 <div id="google-signin"></div><p id="status" role="status"></p>
 <button id="private">Call protected API</button><button id="logout">Sign out</button>
@@ -135,8 +169,6 @@ window.addEventListener('load', async () => {
   document.getElementById('logout').onclick = () => logout();
 });
 </script></html>`, BrowserHelperURL, settings, clientID)
-	view := integrationView{TenantID: row.ID, Revision: config.Revision, APIBaseURL: config.APIBaseURL, FrontendOrigins: file.TenantOrigins, GoogleWebClientID: webClientID, ScriptURL: BrowserHelperURL, SessionCookieName: file.SessionCookieName, SessionTTL: file.SessionTTL, BrowserHTML: snippet, BackendConfiguration: map[string]string{"TAUTH_TENANT_ID": row.ID, "TAUTH_SESSION_COOKIE": file.SessionCookieName, "TAUTH_SESSION_KEY_BASE64": "<install exported key in the backend secret store>", "TAUTH_API_ORIGIN": config.APIBaseURL, "TAUTH_FRONTEND_ORIGIN": file.TenantOrigins[0]}, AuthRoutes: []string{"POST /auth/nonce", "POST /auth/google", "GET /auth/session", "POST /auth/refresh", "POST /auth/logout", "GET /me"}}
-	return resourceResult{Status: 200, Body: view, ETag: configETag(config.Revision)}, nil
 }
 func (management *Management) integrationWrite(ctx *gin.Context, store *Store, owner string, parts []string, data []byte) (resourceResult, error) {
 	row, file, config, err := store.activeConfiguration(ctx.Request.Context(), owner, parts[0])
@@ -196,7 +228,7 @@ func (management *Management) integrationWrite(ctx *gin.Context, store *Store, o
 	if !ok {
 		return resourceResult{}, failure(403, "reauthentication_invalid")
 	}
-	if err := management.integration.confirmKeyExport(ctx.Request, principal, proof, input.GoogleIDToken, now); err != nil {
+	if err := management.integration.confirmKeyExport(ctx.Request, store.db, principal, proof, input.GoogleIDToken, now); err != nil {
 		return resourceResult{}, err
 	}
 	if err := store.db.Model(&proof).Update("consumed_at", now).Error; err != nil {
@@ -218,9 +250,9 @@ func (management *Management) integrationWrite(ctx *gin.Context, store *Store, o
 		SessionKey string `json:"session_key_base64"`
 	}{receipt, base64.StdEncoding.EncodeToString(effective.Tenants()[0].SigningKey())}, ReceiptBody: receipt, Location: TenantsPath + "/" + row.ID + "/key-exports/" + receipt.ID}, nil
 }
-func (integration *Integration) confirmKeyExport(request *http.Request, principal consolePrincipal, proof reauthentication, googleIDToken string, now time.Time) error {
+func (integration *Integration) confirmKeyExport(request *http.Request, tx *gorm.DB, principal consolePrincipal, proof reauthentication, googleIDToken string, now time.Time) error {
 	if googleIDToken != "" {
-		return integration.confirmGoogleKeyExport(request.Context(), principal, proof, googleIDToken, now)
+		return integration.confirmGoogleKeyExport(request.Context(), tx, principal, proof, googleIDToken, now)
 	}
 	confirmation, err := authkit.ReadConsoleConfirmation(request, principal.config, principal.subject, proof.ID, proof.CreatedAt, now)
 	if err != nil {
@@ -242,7 +274,7 @@ func (integration *Integration) confirmKeyExport(request *http.Request, principa
 	return failure(403, "reauthentication_owner_mismatch")
 }
 
-func (integration *Integration) confirmGoogleKeyExport(ctx context.Context, principal consolePrincipal, proof reauthentication, token string, now time.Time) error {
+func (integration *Integration) confirmGoogleKeyExport(ctx context.Context, tx *gorm.DB, principal consolePrincipal, proof reauthentication, token string, now time.Time) error {
 	if principal.config.GoogleWebClientID == "" {
 		return failure(403, "reauthentication_invalid")
 	}
@@ -260,11 +292,11 @@ func (integration *Integration) confirmGoogleKeyExport(ctx context.Context, prin
 	if (issuer != "https://accounts.google.com" && issuer != "accounts.google.com") || subject == "" || nonce != proof.Nonce || !verified || !ok || issued < float64(now.Add(-recentAuthenticationWindow).Unix()) || issued > float64(now.Add(30*time.Second).Unix()) || issued < float64(proof.CreatedAt.Unix()) {
 		return failure(403, "reauthentication_invalid")
 	}
-	profile, found, err := integration.accounts.AuthenticateGoogleAccount(ctx, ConsoleTenantID, authkit.GoogleAccountIdentity{Subject: subject, UserEmail: readClaimString(payload.Claims, "email")})
+	matched, err := authkit.ConfirmConsoleGoogleIdentity(ctx, tx, principal.subject, authkit.GoogleAccountIdentity{Subject: subject, UserEmail: readClaimString(payload.Claims, "email")})
 	if err != nil {
 		return keyExportProviderLookupError(err)
 	}
-	if !found || profile.UserID != principal.subject {
+	if !matched {
 		return failure(403, "reauthentication_owner_mismatch")
 	}
 	return nil
