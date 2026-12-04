@@ -21,7 +21,7 @@ const initialPassword = "first linked browser passphrase 46#";
 const newPassword = "replacement browser passphrase 86#";
 
 test(
-  "email and Apple reach the same owner and confirm a tenant key export",
+  "owners confirm and link Google, Apple, and email and export a tenant key",
   { timeout: 65000 },
   async (t) => {
     const browser = await puppeteer.launch({
@@ -40,6 +40,7 @@ test(
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setRequestInterception(true);
     let pauseApple = false;
+    let appleRedirects = 0;
     page.on("request", (request) => {
       const target = new URL(request.url());
       if (target.origin === "https://accounts.google.com") {
@@ -53,6 +54,7 @@ test(
         target.origin === "https://appleid.apple.com" &&
         target.pathname === "/auth/authorize"
       ) {
+        appleRedirects++;
         const callback = api + "/auth/apple/callback";
         const state = target.searchParams.get("state");
         const nonce = target.searchParams.get("nonce");
@@ -129,12 +131,68 @@ test(
     await page.setViewport({ width: 1100, height: 820 });
     await page.locator(googleControl).click();
     await assertCurrentOwner(page);
+    await waitForAdminMenu(page, true);
+
+    await queueTenantEdit(page, true, "24m");
+    await openLinkedMethods(page);
+    pauseApple = true;
+    await page.click("#link-apple");
+    await page.evaluate(() => {
+      window.fixtureEmail = "renamed-owner@example.com";
+    });
+    await page.locator("#owner-method-form #fixture-google-login").click();
+    await page.waitForFunction(() =>
+      document
+        .getElementById("owner-methods-status")
+        ?.textContent.includes("pending tenant edits"),
+    );
+    await waitForAdminMenu(page, false);
+    await page.evaluate(() => {
+      delete window.fixtureEmail;
+    });
+    await page.click("#owner-methods-dialog > form button");
+    assert.equal(
+      await page.$eval("#session-ttl", (input) => input.value),
+      "24m",
+    );
+    await applyQueuedTenantEdit(page, "24m");
+    pauseApple = false;
+
+    await openLinkedMethods(page);
+    await page.click("#link-apple");
+    await page.evaluate(() => {
+      window.fixtureSubject = "unlinked-approval";
+    });
+    await page.locator("#owner-method-form #fixture-google-login").click();
+    await page.waitForFunction(() =>
+      document
+        .getElementById("owner-methods-status")
+        ?.textContent.includes("Confirmation failed"),
+    );
+    await page.evaluate(() => {
+      delete window.fixtureSubject;
+    });
+    await page.locator("#owner-method-form #fixture-google-login").click();
+    await page.waitForFunction(() =>
+      document
+        .getElementById("owner-methods-status")
+        ?.textContent.includes("Apple sign-in linked"),
+    );
+    assert.equal(new URL(page.url()).search, "");
+    assert.match(
+      await page.$eval("#owner-methods-list", (list) => list.textContent),
+      /Apple/,
+    );
+    await page.click("#owner-methods-dialog > form button");
+    await assertCurrentOwner(page);
 
     await openLinkedMethods(page);
     await page.click("#link-password");
+    await page.click('#owner-method-form [data-approve-link="apple"]');
+    await page.click('#owner-method-form [data-confirm-owner-link="apple"]');
     await fillEmailForm(
       page,
-      "#owner-method-form",
+      "#owner-method-form mpr-account-panel",
       linkedEmail,
       initialPassword,
     );
@@ -150,26 +208,6 @@ test(
     });
     assert.equal(new URL(page.url()).hash, "");
     await page.click('#challenge-control button[type="submit"]');
-    await assertCurrentOwner(page);
-
-    await openLinkedMethods(page);
-    await page.waitForFunction(() =>
-      document
-        .getElementById("owner-methods-list")
-        .textContent.includes("Email and password"),
-    );
-    await page.click("#link-apple");
-    await page.waitForFunction(() =>
-      document
-        .getElementById("owner-methods-status")
-        ?.textContent.includes("Apple sign-in linked"),
-    );
-    assert.equal(new URL(page.url()).search, "");
-    assert.match(
-      await page.$eval("#owner-methods-list", (list) => list.textContent),
-      /Apple/,
-    );
-    await page.click("#owner-methods-dialog form button");
     await assertCurrentOwner(page);
     await signOut(page);
 
@@ -214,12 +252,52 @@ test(
     await assertCurrentOwner(page);
     assert.match(page.url(), /section=integration$/);
 
-    // Back from Apple can restore the same workspace document after its pagehide cleanup.
+    // A provider draft blocks navigation while preserving the valid queued input.
+    await queueTenantEdit(page, false, "25m");
     pauseApple = true;
+    await page.click("#export-session-key");
+    await page.waitForSelector("#choose-apple", { visible: true });
+    await page.click("#choose-apple");
+    await page.waitForFunction(() =>
+      document
+        .getElementById("export-message")
+        ?.textContent.includes("pending tenant edits"),
+    );
+    await page.click("#dismiss-export");
+    assert.equal(
+      await page.$eval("#session-ttl", (input) => input.value),
+      "25m",
+    );
+    assert.match(page.url(), /section=integration$/);
+    await applyQueuedTenantEdit(page, "25m");
+
     await page.waitForSelector(
       "#integration-settings[open] #export-session-key",
       { visible: true },
     );
+    // The Apple action flushes a queued save and retires its stale revision challenge.
+    const redirectsBeforeSave = appleRedirects;
+    await page.click("#export-session-key");
+    await page.waitForSelector("#choose-apple", { visible: true });
+    await page.evaluate(() => {
+      const lifetime = document.getElementById("session-ttl");
+      lifetime.value = "26m";
+      lifetime.dispatchEvent(new Event("input", { bubbles: true }));
+      document.getElementById("choose-apple").click();
+    });
+    await page.waitForFunction(() =>
+      document
+        .getElementById("export-message")
+        ?.textContent.includes("Start a new export for the active revision"),
+    );
+    assert.equal(appleRedirects, redirectsBeforeSave);
+    assert.equal(
+      await page.$eval("#session-ttl", (input) => input.value),
+      "26m",
+    );
+    await page.click("#dismiss-export");
+
+    // Back from Apple can restore the same workspace document after its pagehide cleanup.
     await page.evaluate(() => {
       window.restoredFromApple = false;
       window.addEventListener(
@@ -253,6 +331,24 @@ test(
     await page.waitForFunction(
       () => document.getElementById("export-key").textContent === "",
     );
+
+    // A fresh Google export updates directory access in the running workspace.
+    await page.evaluate(() => {
+      window.fixtureEmail = "renamed-owner@example.com";
+    });
+    await page.click("#export-session-key");
+    await page.locator("#reauth-google #fixture-google-login").click();
+    await assertKeyVisible(page);
+    await waitForAdminMenu(page, false);
+    await page.click("#dismiss-export");
+    await page.evaluate(() => {
+      delete window.fixtureEmail;
+    });
+    await page.click("#export-session-key");
+    await page.locator("#reauth-google #fixture-google-login").click();
+    await assertKeyVisible(page);
+    await waitForAdminMenu(page, true);
+    await page.click("#dismiss-export");
     await signOut(page);
 
     await openEmailSignIn(page);
@@ -316,9 +412,73 @@ test(
     assert.notEqual(profile.id, owner);
     assert.equal(profile.administrator, false);
     assert.equal(await page.$(`[data-tenant="${tenant}"]`), null);
+
+    // A password-only owner can approve a link to a distinct Google identity.
+    await openLinkedMethods(page);
+    await page.click("#link-google");
+    await fillEmailForm(page, "#owner-method-form", newEmail, initialPassword);
+    await page.evaluate(() => {
+      window.fixtureSubject = "new-linked-google";
+    });
+    await page
+      .locator("#owner-method-form mpr-account-panel #fixture-google-login")
+      .click();
+    await page.waitForFunction(() =>
+      document
+        .getElementById("owner-methods-status")
+        ?.textContent.includes("Google sign-in linked"),
+    );
+    assert.equal((await ownerRecord(page)).id, profile.id);
     assert.deepEqual(errors, []);
   },
 );
+
+async function queueTenantEdit(page, enablePassword, lifetime) {
+  await page.evaluate(
+    async ({ api, tenant, enablePassword, lifetime }) => {
+      const endpoint =
+        api + "/api/management/tenants/" + tenant + "/configuration/providers";
+      const current = await fetch(endpoint, { credentials: "include" });
+      const response = await fetch(endpoint, {
+        method: "PATCH",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-TAuth-CSRF": "1",
+          "If-Match": current.headers.get("ETag"),
+        },
+        body: JSON.stringify({ password: { enabled: enablePassword } }),
+      });
+      if (!response.ok)
+        throw new Error("Unable to stage the concurrent provider revision");
+      const input = document.getElementById("session-ttl");
+      input.value = lifetime;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    { api, tenant, enablePassword, lifetime },
+  );
+  await page.waitForFunction(() =>
+    document
+      .getElementById("next-step")
+      .textContent.includes("Your edits will save after activation"),
+  );
+}
+
+async function applyQueuedTenantEdit(page, lifetime) {
+  await page.click("#activate-configuration");
+  await page.waitForFunction(
+    async ({ api, tenant, lifetime }) => {
+      const response = await fetch(
+        api + "/api/management/tenants/" + tenant + "/configuration",
+        { credentials: "include" },
+      );
+      const config = await response.json();
+      return config.session_ttl === lifetime;
+    },
+    {},
+    { api, tenant, lifetime },
+  );
+}
 
 async function openEmailSignIn(page) {
   await page.waitForSelector(emailProvider, { visible: true });
@@ -357,6 +517,22 @@ async function ownerRecord(page) {
     if (!response.ok) throw new Error("Could not read console owner");
     return response.json();
   }, api);
+}
+
+async function waitForAdminMenu(page, shown) {
+  await page.waitForFunction(
+    (shown) => {
+      const menu = document
+        .getElementById("console-user")
+        ?.getAttribute("menu-items");
+      return (
+        !!menu &&
+        JSON.parse(menu).some((item) => item.label === "Admin") === shown
+      );
+    },
+    {},
+    shown,
+  );
 }
 
 async function assertCurrentOwner(page) {

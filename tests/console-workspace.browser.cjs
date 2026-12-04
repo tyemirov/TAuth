@@ -871,7 +871,7 @@ test(
     await page.waitForFunction(() =>
       document
         .getElementById("integration-status")
-        .textContent.includes("Set a customer API origin"),
+        .textContent.includes("Set the customer API origin for backend settings"),
     );
     assert.equal(
       await page.$eval("#integration-ready", (node) => node.hidden),
