@@ -3,8 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
@@ -192,6 +197,19 @@ func TestConsoleBrowserWorkspace(t *testing.T) {
 	another.TenantOrigins = []string{"https://another.example.com"}
 	another.SessionCookieName = "another_session"
 	another.RefreshCookieName = "another_refresh"
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	another.AppleOAuth = tenants.FileAppleOAuth{
+		Enabled: true, ClientID: "com.example.browser", NativeClientIDs: []string{"com.example.native"},
+		TeamID: "BROWSERTEAM", KeyID: "BROWSERKEY", RedirectURI: apiOrigin + "/auth/apple/callback",
+		PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKey})),
+	}
 	if _, err := migrations.Apply(context.Background(), config.Server.DatabaseURL, config.Server.TenantEncryptionKey, "other-app-import", owner.ID, "z-fixture-app", "Other App", tenants.FileDocument{Tenants: []tenants.FileTenant{another}}); err != nil {
 		t.Fatal(err)
 	}
