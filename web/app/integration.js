@@ -10,11 +10,12 @@ import {
 } from "./client.js";
 import {
   APPLE_CONFIRMATION_KEY,
+  OWNER_GOOGLE_VERIFIED,
   OWNER_READY,
   appleReturnURL,
 } from "./owner-auth.js";
 /** @typedef {{accounts:{id:{initialize:(options:{client_id:string,nonce:string,auto_select:boolean,callback:(response:{credential:string})=>void})=>void,renderButton:(element:HTMLElement,options:{type:string,size:string})=>void}}}} GoogleIdentity */
-/** @typedef {{tenant:import('./client.js').Tenant,config:import('./client.js').Configuration,apiOrigin:string,client:import('./client.js').Client,consoleConfig:import('./client.js').ConsoleBootstrap,ownerID:string,signal:AbortSignal}} Selection */
+/** @typedef {{tenant:import('./client.js').Tenant,config:import('./client.js').Configuration,apiOrigin:string,client:import('./client.js').Client,consoleConfig:import('./client.js').ConsoleBootstrap,ownerID:string,prepareAppleRedirect:()=>Promise<boolean>,signal:AbortSignal}} Selection */
 /** @typedef {import('./client.js').SignInMethod} SignInMethod */
 /** @typedef {{ownerID:string,tenantID:string,revision:number,id:string,expiresAt:number}} PendingAppleConfirmation */
 /** @param {string} id */
@@ -37,10 +38,12 @@ const methodButtons = {
 let etag = "",
   generation = 0,
   exportController = /** @type {AbortController|null} */ (null),
+  applePreparation = /** @type {AbortSignal|null} */ (null),
   expiryTimer = 0;
 function clearSecret() {
   exportController?.abort();
   exportController = null;
+  applePreparation = null;
   clearTimeout(expiryTimer);
   element("export-key").textContent = "";
   resetConfirmationControls();
@@ -59,22 +62,27 @@ function resetConfirmationControls() {
   passwordForm.onsubmit = null;
   passwordForm.reset();
   passwordForm.hidden = true;
+  passwordForm.setAttribute("aria-busy", "false");
   button("confirm-password").disabled = false;
 }
 function clearSelection() {
-  generation++;
   selection = null;
-  view = null;
-  etag = "";
   clearSecret();
   dialog.close();
+  resetIntegrationView();
+}
+function resetIntegrationView() {
+  generation++;
+  view = null;
+  etag = "";
   element("browser-example").textContent = "";
+  element("integration-browser-example").hidden = true;
   element("backend-example").textContent = "";
   element("proxy-routes").textContent = "";
   element("integration-ready").hidden = true;
   element("key-export-ready").hidden = true;
   element("setup-result").textContent = "";
-  button("run-setup-check").disabled = false;
+  button("run-setup-check").disabled = true;
   element("integration-status").textContent =
     "Select an active tenant to prepare its integration.";
 }
@@ -95,10 +103,22 @@ element("dismiss-export").onclick = () => {
 document.addEventListener("tauth-console:clear-secrets", clearSelection);
 window.addEventListener("pagehide", clearSelection);
 document.addEventListener("tauth-console:selected", (event) => {
-  clearSelection();
-  selection = /** @type {CustomEvent<Selection>} */ (event).detail;
+  const selected = /** @type {CustomEvent<Selection>} */ (event).detail;
+  const preparingCurrentExport =
+    dialog.open &&
+    applePreparation &&
+    !applePreparation.aborted &&
+    selected.signal === selection?.signal &&
+    selected.ownerID === selection.ownerID &&
+    selected.tenant.id === selection.tenant.id &&
+    selected.tenant.state === "active";
+  if (!preparingCurrentExport) {
+    clearSecret();
+    dialog.close();
+  }
+  resetIntegrationView();
+  selection = selected;
   const version = generation;
-  const selected = selection;
   const { client } = selected;
   if (selected.tenant.state !== "active") {
     element("integration-status").textContent =
@@ -120,12 +140,17 @@ document.addEventListener("tauth-console:selected", (event) => {
       element("integration-status").textContent =
         `Settings from active revision ${view.revision}. Session lifetime: ${view.session_ttl}.`;
       element("browser-example").textContent = view.browser_html;
+      element("integration-browser-example").hidden = !view.browser_html;
       element("backend-example").textContent = JSON.stringify(
         view.backend_configuration,
         null,
         2,
       );
       element("proxy-routes").textContent = view.auth_routes.join("\n");
+      button("run-setup-check").disabled = !view.setup_check_available;
+      element("setup-check-guidance").textContent = view.setup_check_available
+        ? "Check the API destination, tenant binding, CORS, and signed-out routes. Complete a browser sign-in separately."
+        : "Setup checks require a public HTTPS customer API origin with local development turned off.";
       element("integration-ready").hidden = false;
       return client
         .collection(
@@ -149,11 +174,8 @@ document.addEventListener("tauth-console:selected", (event) => {
       element("integration-status").textContent =
         error instanceof RequestError &&
         error.code === "management.customer_api_configuration_required"
-          ? "Set a customer API origin and Google client ID for browser examples and setup checks."
-          : error instanceof RequestError &&
-              error.code === "management.google_web_sign_in_disabled"
-            ? "Allow Google web sign-in in Configuration to generate the Google browser example."
-            : error.message;
+          ? "Set the customer API origin for backend settings and setup checks."
+          : error.message;
     });
 });
 /** @param {Selection} chosen */
@@ -212,6 +234,7 @@ async function revealKey(chosen, signal, id, credential) {
   exportMessage(
     "Install this base64 key in your backend secret store, then clear it.",
   );
+  if (credential) document.dispatchEvent(new Event(OWNER_GOOGLE_VERIFIED));
 }
 
 element("export-session-key").onclick = async () => {
@@ -325,13 +348,36 @@ element("export-session-key").onclick = async () => {
     methodButtons.password.onclick = usePassword;
     methodButtons.apple.onclick = () => {
       void verify(async () => {
+        let canRedirect;
+        applePreparation = signal;
+        try {
+          canRedirect = await chosen.prepareAppleRedirect();
+        } finally {
+          if (applePreparation === signal) applePreparation = null;
+        }
+        if (signal.aborted || !dialog.open) return;
+        if (selection?.tenant.active_revision !== revision) {
+          clearSecret();
+          exportMessage(
+            canRedirect
+              ? "Tenant edits saved. Start a new export for the active revision."
+              : "Resolve your pending tenant edits, then start a new export.",
+          );
+          return;
+        }
+        if (!canRedirect) {
+          exportMessage(
+            "Resolve your pending tenant edits before confirming with Apple.",
+          );
+          return;
+        }
         const target = await api.authorizeApple(
           "confirmation",
           appleReturnURL(location.hash),
           signal,
-          challenge.id,
+          { reauthentication_id: challenge.id },
         );
-        if (signal.aborted) return;
+        if (signal.aborted || !dialog.open) return;
         /** @type {PendingAppleConfirmation} */
         const pending = {
           ownerID: chosen.ownerID,
@@ -400,16 +446,29 @@ function button(id) {
 }
 /** @param {import('./client.js').SetupCheck|null} check */
 function renderCheck(check) {
-  element("setup-result").textContent = check
-    ? `Revision ${check.revision}: ${check.state} at ${new Date(check.created_at).toLocaleString()}\n${check.evidence.map((e) => `${e.path || "Destination"}: ${e.code} (${e.status})`).join("\n")}${selection?.config.revision !== check.revision ? "\nConfiguration changed. Run a new check." : ""}`
-    : "No setup check for this active revision.";
+  const result = element("setup-result");
+  if (!check) {
+    result.textContent = view?.setup_check_available
+      ? "No setup check for this active revision."
+      : "";
+    return;
+  }
+  const details = [
+    `Revision ${check.revision}: ${check.state} at ${new Date(check.created_at).toLocaleString()}`,
+    ...check.evidence.map(
+      (item) => `${item.path || "Destination"}: ${item.code} (${item.status})`,
+    ),
+  ];
+  if (view?.setup_check_available && selection?.config.revision !== check.revision)
+    details.push("Configuration changed. Run a new check.");
+  result.textContent = details.join("\n");
 }
 button("run-setup-check").onclick = async () => {
   const selected = selection,
     active = view,
     api = selected?.client,
     version = generation;
-  if (!selected || !active || !api) return;
+  if (!selected || !active?.setup_check_available || !api) return;
   button("run-setup-check").disabled = true;
   element("setup-result").textContent = "Checking the active revision…";
   try {
@@ -428,6 +487,7 @@ button("run-setup-check").onclick = async () => {
       element("setup-result").textContent =
         error instanceof Error ? error.message : "Setup check failed.";
   } finally {
-    if (version === generation) button("run-setup-check").disabled = false;
+    if (version === generation && !selected.signal.aborted)
+      button("run-setup-check").disabled = false;
   }
 };

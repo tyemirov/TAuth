@@ -1,5 +1,5 @@
 // @ts-check
-import { OWNER_AUTH_PATHS } from "./client.js";
+import { OWNER_AUTH_PATHS, SIGN_IN_METHODS } from "./client.js";
 
 /** @typedef {import('./client.js').ConsoleBootstrap} ConsoleBootstrap */
 export const CONSOLE_HOME = "/app/";
@@ -7,12 +7,15 @@ export const CONSOLE_AUTH_TARGET = "#console-header";
 const BOOKMARK_KEY = "tauth.console.apple_bookmark";
 const BOOKMARK_TTL = 10 * 60 * 1000;
 export const APPLE_CONFIRMATION_KEY = "tauth.console.apple_confirmation";
+export const APPLE_LINK_APPROVAL_KEY = "tauth.console.apple_link_approval";
 export const OWNER_METHODS_MENU = "sign-in-methods";
-/** @typedef {{purpose:"link"|"confirmation",status:"success"|"cancelled"|"failed",linkID:string}} AppleReturn */
+/** @typedef {"success"|"cancelled"|"failed"} AppleStatus */
+/** @typedef {{purpose:"link"|"confirmation",status:AppleStatus,linkID:string}|{purpose:"link-confirmation",status:AppleStatus,provider:import('./client.js').SignInMethod}} AppleReturn */
 
 export const AUTHENTICATED = "mpr-ui:auth:authenticated";
 export const AUTH_STATUS = "mpr-ui:auth:status-change";
 export const OWNER_READY = "tauth-console:owner-ready";
+export const OWNER_GOOGLE_VERIFIED = "tauth-console:owner-google-verified";
 export const METHOD_LABELS = Object.freeze({
   google: "Google",
   apple: "Apple",
@@ -134,14 +137,21 @@ export function readAppleReturn() {
   const purpose = url.searchParams.get("apple_return");
   const status = url.searchParams.get("apple_status");
   const linkID = url.searchParams.get("apple_link_id") || "";
-  if (purpose === null && status === null && !linkID) return null;
+  const provider = url.searchParams.get("apple_provider");
+  if (purpose === null && status === null && !linkID && provider === null)
+    return null;
   url.searchParams.delete("apple_return");
   url.searchParams.delete("apple_status");
   url.searchParams.delete("apple_link_id");
+  url.searchParams.delete("apple_provider");
   history.replaceState(null, "", url.pathname + url.search + url.hash);
-  if (purpose !== "link" && purpose !== "confirmation") return null;
   if (status !== "success" && status !== "failed" && status !== "cancelled")
     return null;
+  if (purpose === "link-confirmation") {
+    const method = SIGN_IN_METHODS.find((item) => item === provider);
+    return method ? { purpose, status, provider: method } : null;
+  }
+  if (purpose !== "link" && purpose !== "confirmation") return null;
   const outcome =
     purpose === "link" && status === "success" && !linkID ? "failed" : status;
   return { purpose, status: outcome, linkID };

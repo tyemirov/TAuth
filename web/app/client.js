@@ -20,6 +20,7 @@ export const PATHS = Object.freeze({
 export const OWNER_AUTH_PATHS = Object.freeze({
   appleStart: "/auth/apple/start",
   appleAuthorizations: "/auth/account/apple/authorizations",
+  linkAuthorizations: "/auth/account/link-authorizations",
   appleLinks: "/auth/account/apple/links",
   passwordConfirmations: "/auth/account/password/confirmations",
   account: "/auth/account",
@@ -306,8 +307,18 @@ export class Client {
       throw new Error("Invalid owner sign-in methods");
     return /** @type {SignInMethod[]} */ (methods);
   }
-  /** @param {"link"|"confirmation"} purpose @param {string} returnTo @param {AbortSignal} signal @param {string} [id] */
-  async authorizeApple(purpose, returnTo, signal, id) {
+  /** @param {SignInMethod} provider @param {{method:"google", google_id_token:string, nonce_token:string}|{method:"password", email:string, password:string}} proof @param {AbortSignal} signal */
+  async authorizeOwnerLink(provider, proof, signal) {
+    await this.authRequest(
+      "POST",
+      OWNER_AUTH_PATHS.linkAuthorizations,
+      signal,
+      "Confirmation failed. Use a sign-in method already linked to this owner account.",
+      { provider, ...proof },
+    );
+  }
+  /** @param {"link"|"confirmation"|"link-confirmation"} purpose @param {string} returnTo @param {AbortSignal} signal @param {{reauthentication_id?:string, provider?:SignInMethod}} [options] */
+  async authorizeApple(purpose, returnTo, signal, options = {}) {
     const value = await this.authRequest(
       "POST",
       OWNER_AUTH_PATHS.appleAuthorizations,
@@ -316,7 +327,7 @@ export class Client {
       {
         purpose,
         return_to: returnTo,
-        ...(id ? { reauthentication_id: id } : {}),
+        ...options,
       },
     );
     const url = new URL(text(value.authorization_url));
@@ -368,6 +379,11 @@ export class Client {
     const { value } = await this.request("PUT", PATHS.owner, signal);
     return ownerAccount(value);
   }
+  /** @param {AbortSignal} signal */
+  async readOwnerAccount(signal) {
+    const { value } = await this.request("GET", PATHS.owner, signal);
+    return ownerAccount(value);
+  }
   /** @param {string} id @param {AbortSignal} signal */
   async selected(id, signal) {
     const [resource, config] = await Promise.all([
@@ -398,11 +414,13 @@ export async function loadClient() {
   return new Client(text(v.api_origin));
 }
 
-/** @typedef {{tenant_id:string,revision:number,api_base_url:string,frontend_origins:string[],google_web_client_id:string,script_url:string,session_cookie_name:string,session_ttl:string,browser_html:string,backend_configuration:Record<string,string>,auth_routes:string[]}} IntegrationView */
+/** @typedef {{tenant_id:string,revision:number,api_base_url:string,frontend_origins:string[],google_web_client_id:string,script_url:string,session_cookie_name:string,session_ttl:string,browser_html:string,backend_configuration:Record<string,string>,auth_routes:string[],setup_check_available:boolean}} IntegrationView */
 /** @param {unknown} value @returns {IntegrationView} */
 export function integrationView(value) {
   const v = object(value);
   const backend = object(v.backend_configuration);
+  if (typeof v.setup_check_available !== "boolean")
+    throw new Error("Setup check availability is missing");
   return {
     tenant_id: text(v.tenant_id),
     revision: integer(v.revision),
@@ -417,6 +435,7 @@ export function integrationView(value) {
       Object.entries(backend).map(([key, value]) => [key, text(value)]),
     ),
     auth_routes: texts(v.auth_routes),
+    setup_check_available: v.setup_check_available,
   };
 }
 /** @param {unknown} value */

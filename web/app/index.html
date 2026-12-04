@@ -395,39 +395,42 @@
                 </div>
                 <div id="integration-content">
                   <p id="integration-status">
-                    Set the customer API origin for browser examples and setup
+                    Set the customer API origin for backend settings and setup
                     checks.
                   </p>
                   <div id="integration-ready" hidden>
-                    <h4>Browser</h4>
-                    <p>
-                      Save this example as an HTML page. It sends the Google
-                      credential to your customer API at
-                      <code>/auth/google</code>.
-                    </p>
-                    <pre id="browser-example"></pre>
+                    <section id="integration-browser-example" hidden>
+                      <h4>Google browser example</h4>
+                      <p>
+                        Save this example as an HTML page. It sends the Google
+                        credential to your customer API at
+                        <code>/auth/google</code>.
+                      </p>
+                      <pre id="browser-example"></pre>
+                    </section>
                     <h4>Backend</h4>
                     <p>
-                      Use the
+                      Set these values and install the exported key in your
+                      backend's secret store. See the
                       <a
-                        href="https://github.com/tyemirov/TAuth/tree/master/examples/tenant-app"
-                        >runnable Go customer API example</a
-                      >. Set the public values below and install the exported
-                      key in its secret store.
+                        href="https://github.com/tyemirov/TAuth/tree/master/examples/tenant-app#start-the-customer-api"
+                        >Go example for session validation</a
+                      >.
                     </p>
                     <pre id="backend-example"></pre>
                     <p>
-                      Proxy these exact auth routes and /me to TAuth. The
-                      customer API binds the tenant and uses host-only cookies.
+                      Proxy these routes to TAuth. The customer API binds the
+                      tenant and uses host-only cookies.
                     </p>
                     <pre id="proxy-routes"></pre>
                     <h4>Setup check</h4>
-                    <p>
-                      Check the verified API destination, tenant binding, CORS,
-                      and signed-out routes. Complete a browser sign-in
-                      separately.
-                    </p>
-                    <button type="button" id="run-setup-check">
+                    <p id="setup-check-guidance"></p>
+                    <button
+                      type="button"
+                      id="run-setup-check"
+                      aria-describedby="setup-check-guidance"
+                      disabled
+                    >
                       Run setup check
                     </button>
                     <pre id="setup-result" role="status"></pre>

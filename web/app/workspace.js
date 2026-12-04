@@ -5,9 +5,11 @@ import "./provider-settings.js";
 import { initializePalette } from "./palette.js";
 import {
   APPLE_CONFIRMATION_KEY,
+  APPLE_LINK_APPROVAL_KEY,
   AUTHENTICATED,
   AUTH_STATUS,
   CONSOLE_AUTH_TARGET,
+  OWNER_GOOGLE_VERIFIED,
   OWNER_METHODS_MENU,
   OWNER_READY,
   clearSignInBookmark,
@@ -181,6 +183,7 @@ function signOut() {
     history.replaceState(null, "", location.pathname + location.search);
     clearSignInBookmark();
     sessionStorage.removeItem(APPLE_CONFIRMATION_KEY);
+    sessionStorage.removeItem(APPLE_LINK_APPROVAL_KEY);
   }
   hasSession = false;
   authenticated = false;
@@ -538,6 +541,7 @@ function render() {
         client,
         consoleConfig,
         ownerID,
+        prepareAppleRedirect: persistWorkspaceEdits,
         signal: controller.signal,
       },
     }),
@@ -571,6 +575,11 @@ async function refreshSelected(id, signal, includePendingEdits = false) {
   if (changed) render();
   else drawCollection();
 }
+async function persistWorkspaceEdits() {
+  if (selected && editBase && !(await persistConfiguration())) return false;
+  return !nameDraft || (await persistName());
+}
+
 /** @param {string} id @param {boolean} focus */
 async function selectTenant(id, focus) {
   if (selected && editBase && !(await persistConfiguration())) return;
@@ -727,21 +736,22 @@ el("console-header").addEventListener("mpr-user:menu-item", (event) => {
   adminDialog.showModal();
   void loadAccounts();
 });
-document.addEventListener("mpr-ui:account:updated", (event) => {
-  if (
-    !authenticated ||
-    /** @type {CustomEvent} */ (event).detail.action !== "google-link"
-  )
-    return;
+function refreshOwnerMenu() {
+  if (!authenticated) return;
   const { signal } = controller;
   void client
-    .enroll(signal)
+    .readOwnerAccount(signal)
     .then((owner) => {
       if (!signal.aborted && ownerID === owner.id) updateOwnerMenu(owner);
     })
     .catch((error) => {
       if (!signal.aborted) showError(error);
     });
+}
+document.addEventListener(OWNER_GOOGLE_VERIFIED, refreshOwnerMenu);
+document.addEventListener("mpr-ui:account:updated", (event) => {
+  if (/** @type {CustomEvent} */ (event).detail.action === "google-link")
+    refreshOwnerMenu();
 });
 adminDialog.addEventListener("close", () => {
   el("account-list").replaceChildren();
@@ -1355,7 +1365,13 @@ async function start() {
     surface.dataset.emailEnrollment = consoleConfig.passwordSignupEnabled
       ? "open"
       : "closed";
-    ownerMethods = ownerMethodsDialog(client, consoleConfig, options);
+    ownerMethods = ownerMethodsDialog(
+      client,
+      consoleConfig,
+      options,
+      persistWorkspaceEdits,
+      () => ownerID,
+    );
     await mountOwnerAuth(surface, options);
   } catch (error) {
     showError(error);
