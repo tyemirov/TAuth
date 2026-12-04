@@ -66,7 +66,7 @@ Each tenant has a separate `jwt_signing_key` for HS256 session signatures.
 Password credentials use normalized emails and salted Argon2id hashes for new passwords.
 The native parser accepts the current Argon2id encoding and stored bcrypt hashes.
 
-Startup reconciles configured password users with the persistent credential store.
+Startup reconciles configured password users with the persistent credential store, even while tenant password sign-in is paused.
 A configured user removed from `password_auth.users` cannot authenticate after restart.
 
 Browser Apple login requires `apple_oauth.enabled`, a Services ID, Team ID, Key ID, private key, and callback URI.
@@ -259,7 +259,7 @@ Rules enforced at the tenant configuration boundary:
 - Enabled Apple providers require a Services ID, Team ID, and Key ID. They also require a PKCS8 ECDSA private key and an HTTPS callback URI.
 - Durations use Go's `time.ParseDuration` syntax, for example `15m` or `720h`. Zero or negative values are invalid.
 - `cookie_domain` can be blank for host-only cookies. A specified value must be a valid registrable domain, for example `.example.com`.
-- `password_auth.enabled` provides the default for password sign-in. Startup seeds configured password users into the active store.
+- `password_auth.enabled` provides the default for password sign-in. Startup seeds configured password users even when the effective tenant policy pauses password sign-in.
   Persistent deployments keep credentials, refresh tokens, and profiles in the same database. Startup seeding reconciles the credential table, so users removed from `password_auth.users` can no longer authenticate after restart.
   Startup keeps inactive account credentials and profiles unchanged. An inactive configured account does not prevent startup or pending account disablement recovery.
 - Tenant owners configure password policy in [Configuration](tenant-console-operations.md#password-policy). TAuth stores the policy under `password_auth.policy` in the tenant configuration. An empty policy accepts any nonempty password exactly as entered.

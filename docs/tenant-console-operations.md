@@ -85,7 +85,7 @@ The `--tenant-file` option initializes the console or confirms the current confi
 
 The console header shows one icon per enabled sign-in method. The Google and Apple icons start their provider flows. The email icon expands the email and password form below the icons.
 
-Owners who already manage Apps sign in with their current method, open **Sign-in methods** in the avatar menu, and add Apple or email sign-in. The email link must be opened while signed in to the owner account that requested it. Signing in independently with another provider can create a separate workspace. A matching email address does not join accounts.
+Owners who already manage Apps sign in, open **Sign-in methods** in the avatar menu, and select the method to add. Confirm with an enabled method already linked to the same owner, then complete enrollment. Each confirmation authorizes one enrollment attempt for the selected method and expires within five minutes. Open an email enrollment link while signed in to the owner account that requested it. Signing in independently with a new provider identity can create a separate workspace.
 
 Configure Apple with a Services ID for the console and a Sign in with Apple key. Register the HTTPS callback on the API host. [Apple web setup](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web)
 
@@ -176,6 +176,7 @@ No owner account has special tenant functionality.
 
 Configure `admin.emails` in service YAML to grant access to `GET /api/management/accounts`.
 Use the most recently verified email from a linked Google identity. Owners can use any linked sign-in method and retain directory access while that Google email is approved. An Apple or email/password credential with an approved address does not grant directory access on its own.
+Successful Google confirmation for session-key export or adding a sign-in method also refreshes the verified email for the linked identity.
 Configuration can list approved email spellings explicitly. An empty list grants no administrator access.
 The account directory shows registered owners and supports `limit` and `cursor`.
 Ordinary users and provisioning credentials cannot read the directory.
@@ -489,8 +490,8 @@ Transient failures retry without discarding edits.
 The workspace updates on a timer, on reconnect, and when the page becomes visible.
 It has no manual save, refresh, or reload buttons.
 
-The avatar menu includes Sign-in methods when Apple or email/password is enabled. It includes Admin for configured administrators.
-That menu item opens the separate account-directory modal.
+The avatar menu includes **Sign-in methods** when Apple or email sign-in is enabled. The console saves pending workspace edits before sending the owner to Apple for enrollment or confirmation. If a save fails, the edits remain in the workspace and the redirect waits for a retry.
+**Admin** opens the account-directory modal for authorized administrators.
 The modal loads its account list automatically. Escape or Close returns focus to the avatar.
 Administrator access does not change tenant ownership or grant access to another workspace.
 
@@ -533,13 +534,11 @@ Google uses the browser frontend origin as its authorized JavaScript origin.
 This first integration uses the Google credential callback and nonce exchange. It does not require a Google redirect callback URL.
 See the [Google JavaScript reference](https://developers.google.com/identity/gsi/web/reference/js-reference) for the nonce and callback fields.
 
-The disclosure shows session-key export for each active tenant. The generated browser example uses enabled Google web sign-in.
-A customer API origin and tenant Google client ID are not necessary for key export.
-Those settings are necessary for browser examples and setup checks.
+The disclosure shows session-key export for each active tenant. Backend settings require a customer API origin. Setup checks require a public HTTPS customer API origin and local development turned off in the active revision. The Google browser example also requires enabled Google web sign-in with a client ID.
 Key export uses the active revision, including when a newer configuration is not active.
 Draft and suspended tenants cannot export a key.
 
-Public settings contain the Google client ID, tenant ID, API origin, cookie name, session lifetime, and complete browser example.
+Public settings contain the tenant ID, API origin, cookie name, and session lifetime. With Google web sign-in enabled, they include the Google client ID and browser example.
 They contain no session key, provisioning credential, or provider secret.
 The backend receives the session key as base64. Decode it before validator construction.
 Base64 is transport encoding and does not encrypt the key.
@@ -551,6 +550,7 @@ The owner confirms with a currently enabled method linked to that account.
 Google supplies a new ID token with the transaction nonce.
 Email/password verifies the linked credential at `/auth/account/password/confirmations`.
 Apple verifies an account-bound authorization started at `/auth/account/apple/authorizations`.
+If pending edits save a new active revision before the Apple redirect, start a new export for that revision.
 For email and Apple, the browser submits the confirmation cookie and transaction ID to `POST /tenants/{id}/key-exports`.
 An expired or consumed transaction, different owner or tenant, or changed active revision prevents export.
 
