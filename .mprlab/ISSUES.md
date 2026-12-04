@@ -5,6 +5,36 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B154] (P1) Verify an existing console sign-in method before linking another
+  A signed-in owner must confirm with a linked Google, Apple, or email and password credential before adding a new one. Bind the confirmation to the owner and the method being added, and use it once.
+  Resolution: Require a five-minute, single-use authorization for console enrollment. Bind it to the linked identity and current provider settings. Start Google verification with a fresh nonce after a failed attempt.
+  Validation: HTTP rejected wrong-account, wrong-provider, expired, and replayed confirmations. Chromium retried a rejected Google confirmation and linked all three methods using existing credentials. Independent review and final `make ci` passed.
+  Changed files include `internal/authkit/console_link_authorization.go`, `internal/authkit/console_apple.go`, `web/app/owner-methods.js`, and their tests.
+
+- [x] [B155] Reconcile configured password users while password sign-in is paused
+  Users listed in service configuration must be able to sign in when an owner enables the method after a restart.
+  Resolution: Reconcile configuration-managed credentials for every active tenant, including an empty set. Preserve account-managed passwords when the password configuration is removed.
+  Validation: HTTP enabled a paused provider on the running service and authenticated its configured user. The retained-store test removed the password block and verified that the linked credential still worked. Final `make ci` passed.
+  Changed files: `cmd/server/main.go`, `internal/authkit/database_user_store.go`, and `cmd/server/review_setup_regressions_test.go`.
+
+- [x] [B156] Save pending console edits before redirecting to Apple
+  Apply the workspace save guards before Apple enrollment and key-export confirmation. Keep edits available for retry when a save fails.
+  Resolution: Wait for pending configuration and name saves. A save that changes the active revision retires the export challenge and prompts the owner to start a new export.
+  Validation: Chromium preserved queued edits when a provider draft blocked either Apple redirect. It saved a new revision before an export, retired the stale challenge, and confirmed a fresh export. Final `make ci` passed.
+  Changed files: `web/app/workspace.js`, `web/app/owner-methods.js`, `web/app/integration.js`, and `tests/console-owner-signin.browser.cjs`.
+
+- [x] [B157] Show backend setup for tenants with Google web sign-in paused
+  Provide backend settings for an active tenant with a customer API origin and setup checks when the origin uses HTTPS. Show the Google browser example when Google web sign-in is enabled.
+  Resolution: Build backend settings independently of Google. Use the same active-revision prerequisite for the setup-check control and its API.
+  Validation: HTTP returned backend settings and ran setup checks for a password-only tenant. Activating local development preserved the backend settings and marked setup checks unavailable. Final `make ci` passed.
+  Changed files include `internal/controlplane/integration.go`, `internal/controlplane/setup.go`, `web/app/integration.js`, and `cmd/server/sign_in_policy_test.go`.
+
+- [x] [B158] Refresh verified Google email during console confirmation
+  Record a changed email from the linked Google identity when session-key export succeeds. Apply the same identity check to confirmation for linking a sign-in method.
+  Resolution: Record the linked Google email in the key-export transaction and after valid Google link confirmation. Refresh directory access in the open workspace after either confirmation.
+  Validation: HTTP authorization followed the newly verified email and rejected proof from another identity. Chromium updated the Admin menu after confirmation without a reload. Independent review and final `make ci` passed.
+  Changed files include `internal/authkit/console_google_attestation.go`, `internal/controlplane/integration.go`, `web/app/workspace.js`, and `cmd/server/review_setup_regressions_test.go`.
+
 - [x] [B153] Preserve verified password links across service restart
   Evidence: Startup reconciliation removed a verified linked password that the database recorded as managed by service configuration.
   Resolution: Write the linked credential as account-managed in the transaction that consumes the verification challenge.
