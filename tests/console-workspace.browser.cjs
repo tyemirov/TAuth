@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const googleScript = `window.google={accounts:{id:{initialize(config){this.config=config;},renderButton(host,options){const button=document.createElement('button');button.id='fixture-google-login';button.textContent='G';button.setAttribute('aria-label','Continue with Google');button.style.cssText='width:100%;padding:0;min-width:0;height:30px';button.onclick=()=>{options.click_listener?.();this.config.callback({state:options.state,credential:'eyJhbGciOiJSUzI1NiJ9.'+btoa(JSON.stringify({aud:this.config.client_id,iss:'https://accounts.google.com',sub:window.fixtureSubject||'owner',email:window.fixtureSubject?'other@example.com':'vtyemirov@gmail.com',email_verified:true,iat:Math.floor(Date.now()/1000),name:'Browser owner',nonce:this.config.nonce})).replaceAll('=','').replaceAll('+','-').replaceAll('/','_')+'.fixture-signature'});};host.replaceChildren(button);},prompt(){},cancel(){},disableAutoSelect(){}}}};`;
+const { googleScript } = require("./fixtures/console-google.cjs");
 
 test("owner invitation view sends, retries, and clears tenant-scoped state", { timeout: 30000 }, async (t) => {
   const browser = await puppeteer.launch({
@@ -87,7 +87,7 @@ test("owner invitation view sends, retries, and clears tenant-scoped state", { t
 
   await page.goto(process.env.TAUTH_CONSOLE_URL);
   await page.waitForSelector("#fixture-google-login", { visible: true });
-  await page.click("#fixture-google-login");
+  await page.locator("#console-header #fixture-google-login").click();
   await page.waitForSelector("#workspace:not([hidden])");
   await page.click('[data-tenant="imported-browser"]');
   await page.waitForFunction(() => document.getElementById("tenant-id").textContent === "imported-browser");
@@ -159,6 +159,9 @@ test(
     });
     await page.evaluateOnNewDocument(() => {
       if (location.protocol !== "https:") return;
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (text) => { window.copiedTenantID = text; } },
+      });
       if (!sessionStorage.getItem("fixture.palette.seeded")) {
         sessionStorage.setItem("fixture.palette.seeded", "true");
         localStorage.setItem("mpr-ui:theme", "forest-dark");
@@ -210,16 +213,16 @@ test(
         process.env.TAUTH_CONSOLE_URL + "#" + destination.fragment,
       );
       await page.waitForSelector("#fixture-google-login", { visible: true });
-      await page.waitForFunction(
-        () =>
-          document.getElementById("notice").textContent ===
-          "Sign in to manage your tenants.",
-      );
+      assert.equal(await page.$eval("#notice", (node) => node.hidden), true);
+      const introduction = await page.$eval("#signed-out", (node) => node.textContent);
+      for (const method of ["email", "Google", "Apple", "GitHub"]) {
+        assert.match(introduction, new RegExp(method, "i"));
+      }
       assert.equal(
         await page.evaluate(() => location.hash),
         "#" + destination.fragment,
       );
-      await page.click("#fixture-google-login");
+      await page.locator("#console-header #fixture-google-login").click();
       await page.waitForFunction(
         (id) => document.getElementById("tenant-id").textContent === id,
         {},
@@ -237,8 +240,20 @@ test(
           '[data-section][aria-current="page"]',
           (node) => node.dataset.section,
         ),
-        destination.section,
+        "configuration",
       );
+      assert.equal(
+        await page.$eval("#integration-settings", (node) => node.open),
+        destination.section === "integration",
+      );
+      assert.equal(await page.$("[data-section=integration]"), null);
+      await page.click("#copy-tenant-id");
+      await page.waitForFunction(() => document.getElementById("tenant-id-status").textContent !== "");
+      assert.equal(await page.$eval("#tenant-id-status", (node) => node.textContent), "Copied tenant ID.");
+      assert.equal(await page.evaluate(() => window.copiedTenantID), destination.tenant);
+      await page.click('[data-section="invitations"]');
+      assert.equal(await page.$eval("#tenant-id", (node) => node.textContent), destination.tenant);
+      assert.equal(await page.$eval("#integration-settings", (node) => node.open), false);
       await page.evaluate(() => logout());
       await page.waitForSelector("#signed-out:not([hidden])");
       assert.equal(await page.evaluate(() => location.hash), "");
@@ -246,7 +261,7 @@ test(
     }
     await page.goto(process.env.TAUTH_CONSOLE_URL);
     assert.equal(await page.title(), "TAuth · Tenant workspace");
-    await page.waitForSelector("#fixture-google-login", {
+    await page.waitForSelector("#console-header #fixture-google-login", {
       visible: true,
       timeout: 10000,
     });
@@ -337,7 +352,7 @@ test(
       paletteColors.push(
         await page.evaluate(() => ({
           page: getComputedStyle(document.documentElement).backgroundColor,
-          header: getComputedStyle(document.querySelector("header.mpr-header"))
+          header: getComputedStyle(document.querySelector("#console-header header"))
             .backgroundColor,
           footer: getComputedStyle(document.querySelector("footer.mpr-footer"))
             .backgroundColor,
@@ -580,7 +595,7 @@ test(
     });
     assert.deepEqual(disposalResult, { unchanged: true, errors: [] });
     await disposalPage.close();
-    await page.click("#fixture-google-login");
+    await page.locator("#console-header #fixture-google-login").click();
 
     await page.waitForSelector("#workspace:not([hidden])", { timeout: 10000 });
     await page.waitForSelector(
@@ -627,7 +642,7 @@ test(
       "Rename App",
     );
     assert.equal(
-      await page.$$eval("mpr-header a", (nodes) =>
+      await page.$$eval("#console-header a", (nodes) =>
         nodes.some((node) => node.textContent === "Documentation"),
       ),
       false,
@@ -642,7 +657,7 @@ test(
       await page.$$eval("#sections button", (nodes) =>
         nodes.map((node) => node.textContent),
       ),
-      ["Configuration", "Integration", "Invitations"],
+      ["Configuration", "Invitations"],
     );
     assert.equal(
       await page.$eval("#session-settings", (node) => node.open),
@@ -688,7 +703,7 @@ test(
     assert.equal(await page.$("dialog[open]"), null);
     await page.waitForSelector("#edited-name", { visible: true });
     assert.equal(await page.$("#save-status"), null);
-    assert.equal(await page.$("#new-environment"), null);
+    assert.equal(await page.$("#tenant-dialog[open] #new-environment"), null);
     assert.equal(
       await page.$eval(
         "#name-editor",
@@ -852,7 +867,7 @@ test(
       () =>
         document.getElementById("tenant-id").textContent === "imported-browser",
     );
-    await page.click("[data-section=integration]");
+    await page.click("#integration-settings > summary");
     await page.waitForFunction(() =>
       document
         .getElementById("integration-status")
@@ -906,7 +921,7 @@ test(
       }, process.env.TAUTH_CONSOLE_API),
       3,
     );
-    await page.click("[data-section=integration]");
+    await page.click("#integration-settings > summary");
     await page.waitForSelector("#integration-ready:not([hidden])");
     assert.ok(
       (
@@ -1007,7 +1022,7 @@ test(
     });
     await page.goto(process.env.TAUTH_CONSOLE_URL);
     await page.waitForSelector("#fixture-google-login", { visible: true });
-    await page.click("#fixture-google-login");
+    await page.locator("#console-header #fixture-google-login").click();
     await page.waitForSelector("#workspace:not([hidden])");
     await chooseApp(page, "fixture-app");
     await page.waitForSelector('[data-tenant="imported-browser"]');
@@ -1047,6 +1062,7 @@ test(
       true,
     );
     await page.type("#new-name", "Browser application");
+    await page.type("#new-environment", "Web testing");
     assert.equal(
       await page.$eval("#confirm-tenant", (node) => node.disabled),
       true,
@@ -1079,6 +1095,13 @@ test(
         );
       });
     const tenantID = await page.$eval("#tenant-id", (node) => node.textContent);
+    assert.equal(await page.$eval("#tenant-environment", (node) => node.textContent), "Web testing");
+    assert.equal(
+      await page.$eval(`[data-tenant="${tenantID}"]`, (node) => node.getAttribute("aria-label")),
+      "Tenant Browser application, Web testing",
+    );
+    assert.ok(await page.$('[data-app][aria-expanded="true"] .app-icon'));
+    assert.ok(await page.$(`[data-tenant="${tenantID}"] .tenant-icon`));
     assert.equal(
       await page.$eval("#tenant-state", (node) => node.textContent),
       "Authentication active",
@@ -1330,22 +1353,24 @@ test(
         document.getElementById("configuration").getAttribute("aria-busy") ===
           "false" && document.getElementById("field-error").textContent === "",
     );
-    await page.setViewport({ width: 1440, height: 900 });
+    await page.setViewport({ width: 861, height: 989 });
     await page.click('[data-section="configuration"]');
-    await page.screenshot({
-      path: "/tmp/tauth-i221-desktop.png",
-      fullPage: true,
-    });
+    const applicationRow = await page.$$eval(
+      ".application-fields > div",
+      (nodes) => nodes.map((node) => node.getBoundingClientRect().top),
+    );
+    assert.equal(new Set(applicationRow).size, 1);
     const formHeight = await page.$eval(
       "#configuration",
       (node) => node.getBoundingClientRect().height,
     );
     assert.ok(formHeight < 550);
     await page.setViewport({ width: 390, height: 844 });
-    await page.screenshot({
-      path: "/tmp/tauth-i221-mobile.png",
-      fullPage: true,
-    });
+    const mobileApplicationRows = await page.$$eval(
+      ".application-fields > div",
+      (nodes) => nodes.map((node) => node.getBoundingClientRect().top),
+    );
+    assert.equal(new Set(mobileApplicationRows).size, 3);
     await page.click('[data-mpr-user="trigger"]');
     await page.click('[data-mpr-user-action="admin"]');
     await page.waitForSelector("#admin-dialog[open]");
@@ -1558,7 +1583,7 @@ test(
         document.getElementById("tenant-state").textContent ===
         "Authentication active",
     );
-    await page.click("[data-section=integration]");
+    await page.click("#integration-settings > summary");
     await page.waitForSelector("#integration-ready:not([hidden])");
     await page.click("#export-session-key");
     await page.waitForSelector("#reauth-google #fixture-google-login", {
@@ -1814,7 +1839,7 @@ test(
       ),
       "Resume authentication",
     );
-    await page.click("[data-section=integration]");
+    await page.click("#integration-settings > summary");
     assert.equal(
       await page.$eval("#export-session-key", (node) => node.checkVisibility()),
       false,
@@ -1834,7 +1859,14 @@ test(
       "Pause authentication",
     );
     // Release the fixture origin before the second owner configures its customer app.
+    await page.waitForSelector("#authentication-toggle:not([disabled])", { visible: true });
+    await page.$eval("#authentication-toggle", (node) => node.scrollIntoView({ block: "start" }));
+    assert.ok(await page.$eval("#authentication-toggle", (node) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), "The sticky header must leave the scroll target clickable");
     await page.click("#authentication-toggle");
+    await page.waitForSelector("#suspend-dialog[open]");
     await page.click("#confirm-suspend");
     await page.waitForFunction(
       () =>
@@ -1853,7 +1885,7 @@ test(
     assert.equal(await page.$eval("#new-name", (node) => node.value), "");
     await page.evaluate(() => (window.fixtureSubject = "second-owner"));
     await page.waitForSelector("#fixture-google-login", { visible: true });
-    await page.click("#fixture-google-login");
+    await page.locator("#console-header #fixture-google-login").click();
     await page.waitForSelector("#workspace:not([hidden])");
     await page.waitForSelector("#empty:not([hidden])");
     assert.equal(
@@ -1923,7 +1955,7 @@ test(
         document.getElementById("tenant-state").textContent ===
         "Authentication active",
     );
-    await page.click("[data-section=integration]");
+    await page.click("#integration-settings > summary");
     await page.waitForSelector("#integration-ready:not([hidden])");
     await page.click("#export-session-key");
     await page.waitForSelector("#reauth-google #fixture-google-login", {
@@ -1990,7 +2022,7 @@ test(
     );
     await page.reload();
     await page.waitForSelector("#fixture-google-login", { visible: true });
-    await page.click("#fixture-google-login");
+    await page.locator("#console-header #fixture-google-login").click();
     await page.waitForSelector("#workspace:not([hidden])");
     await chooseApp(page, "fixture-app");
     await page.waitForFunction(
@@ -2008,6 +2040,162 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test("tenant sign-in switches and invitation setup follow the active tenant", { timeout: 30000 }, async (t) => {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: [
+      "--no-sandbox", "--no-proxy-server", "--ignore-certificate-errors",
+      "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
+    ],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const tenantID = "another-app-browser";
+  const endpoint = `${process.env.TAUTH_CONSOLE_API}/api/management/tenants/${tenantID}/configuration`;
+  let captureWrite;
+  await page.setRequestInterception(true);
+  page.on("request", (request) => {
+    if (request.url().startsWith("https://accounts.google.com/")) {
+      void request.respond({ status: 200, contentType: "text/javascript", body: googleScript });
+    } else if (captureWrite && request.url() === endpoint && request.method() === "PUT") {
+      const release = captureWrite;
+      captureWrite = null;
+      release(request);
+    } else {
+      void request.continue();
+    }
+  });
+  const readPolicy = () => page.evaluate(async (url) => {
+    const response = await fetch(url, { credentials: "include" });
+    const config = await response.json();
+    return { policy: config.sign_in_policy, providers: config.providers };
+  }, endpoint);
+  const waitUntilStored = () => page.waitForFunction(() =>
+    document.getElementById("configuration").getAttribute("aria-busy") === "false" &&
+    document.getElementById("field-error").textContent === "",
+  );
+  const editSessionLifetime = (duration) => page.$eval("#session-ttl", (node, value) => {
+    node.value = value;
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  }, duration);
+  const saveProviderDraft = (change) => page.evaluate(async (url, patch) => {
+    const read = await fetch(url, { credentials: "include" });
+    const draft = await fetch(url, {
+      method: "PATCH", credentials: "include",
+      headers: { "If-Match": read.headers.get("ETag"), "Content-Type": "application/json", "X-TAuth-CSRF": "1" },
+      body: JSON.stringify(patch),
+    });
+    return { status: draft.status, revision: (await draft.json()).revision };
+  }, `${endpoint}/providers`, change);
+  const readTenant = () => page.evaluate(async (url) => {
+    const response = await fetch(url, { credentials: "include" });
+    return response.json();
+  }, endpoint.replace(/\/configuration$/, ""));
+  const readSessionLifetime = () => page.evaluate(async (url) => {
+    const response = await fetch(url, { credentials: "include" });
+    return (await response.json()).session_ttl;
+  }, endpoint);
+
+  await page.goto(`${process.env.TAUTH_CONSOLE_URL}#tenant=${tenantID}&section=invitations`);
+  await page.waitForSelector("#fixture-google-login", { visible: true });
+  await page.locator("#console-header #fixture-google-login").click();
+  await page.waitForFunction(() => document.getElementById("invitations-requirement").textContent.includes("Activate"));
+  await page.click("#invitation-setup-action");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "activate-configuration");
+  await page.click("#activate-configuration");
+  await page.waitForFunction(() => document.getElementById("tenant-state").textContent === "Authentication active");
+  await page.waitForSelector("#apple-sign-in:not([disabled])", { visible: true });
+  await page.click("#apple-settings > summary");
+  assert.equal(await page.$eval("#apple-client-id", (node) => node.textContent), "com.example.browser");
+  assert.equal(await page.$eval("#apple-private-key", (node) => node.textContent), "Configured");
+  assert.doesNotMatch(await page.$eval("#apple-settings", (node) => node.textContent), /BEGIN PRIVATE KEY/);
+
+  const firstDraft = await saveProviderDraft({ password: { enabled: true } });
+  assert.equal(firstDraft.status, 200);
+  await editSessionLifetime("16m");
+  await page.waitForFunction(() => document.getElementById("next-step").textContent.includes("Your edits will save after activation"));
+  assert.equal(await page.$eval("#password-sign-in", (node) => node.checked), true);
+  assert.equal(await page.$eval("#session-ttl", (node) => node.value), "16m");
+  await page.click('[data-section="invitations"]');
+  await page.waitForFunction(() => document.getElementById("invitations-requirement").textContent.includes("Activate"));
+  await page.click("#invitation-setup-action");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "activate-configuration");
+  assert.equal(await page.$eval("#password-sign-in", (node) => node.matches(":disabled")), true);
+  const newerDraft = await saveProviderDraft({ apple: { team_id: "NEXTTEAM" } });
+  assert.equal(newerDraft.status, 200);
+  assert.ok(newerDraft.revision > firstDraft.revision);
+  await page.click("#activate-configuration");
+  await page.waitForFunction((revision) => document.getElementById("next-step").textContent.includes(`Revision ${revision} is saved.`), {}, newerDraft.revision);
+  assert.ok((await readTenant()).active_revision < newerDraft.revision);
+  await page.waitForSelector("#activate-configuration:not([disabled])", { visible: true });
+  await page.click("#activate-configuration");
+  await page.waitForSelector("#configuration-status[hidden]");
+  await waitUntilStored();
+  assert.equal(await readSessionLifetime(), "16m");
+  assert.ok((await readPolicy()).providers.includes("password"));
+
+  await page.click('[data-section="invitations"]');
+  await page.waitForFunction(() => document.getElementById("invitations-requirement").textContent.includes("Pingwin"));
+  assert.equal(await page.$eval("#invitation-form", (node) => node.hidden), true);
+  await page.click("#invitation-setup-action");
+  assert.equal(await page.$eval("#invitation-delivery", (node) => node.open), true);
+  await page.click("#password-sign-in");
+  await waitUntilStored();
+  await page.click('[data-section="invitations"]');
+  await page.waitForFunction(() => document.getElementById("invitations-requirement").textContent.includes("Allow email and password"));
+  await page.click("#invitation-setup-action");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "password-sign-in");
+  await page.click("#password-sign-in");
+  await waitUntilStored();
+
+  const intercepted = new Promise((resolve) => { captureWrite = resolve; });
+  await page.click("#apple-sign-in");
+  const staleWrite = await intercepted;
+  const concurrentStatus = await page.evaluate(async (url) => {
+    const read = await fetch(url, { credentials: "include" });
+    const { providers, revision, session_cookie_name, refresh_cookie_name, provisioning, ...input } = await read.json();
+    const result = await fetch(url, {
+      method: "PUT", credentials: "include",
+      headers: { "If-Match": read.headers.get("ETag"), "Content-Type": "application/json", "X-TAuth-CSRF": "1" },
+      body: JSON.stringify({ ...input, sign_in_policy: { ...input.sign_in_policy, google: false } }),
+    });
+    return result.status;
+  }, endpoint);
+  await staleWrite.continue();
+  assert.equal(concurrentStatus, 200);
+  await waitUntilStored();
+  assert.deepEqual(await readPolicy(), {
+    policy: { google: false, apple: false, password: true }, providers: ["password"],
+  });
+  await page.reload();
+  await page.waitForSelector("#apple-sign-in:not([disabled])", { visible: true });
+  assert.equal(await page.$eval("#google-sign-in", (node) => node.checked), false);
+  assert.equal(await page.$eval("#apple-sign-in", (node) => node.checked), false);
+  await page.click("#apple-sign-in");
+  await waitUntilStored();
+  assert.ok((await readPolicy()).providers.includes("apple"));
+  await page.click("#google-sign-in");
+  await waitUntilStored();
+  assert.ok((await readPolicy()).providers.includes("google"));
+
+  await page.click("#authentication-toggle");
+  await page.waitForSelector("#suspend-dialog[open]");
+  await page.click("#confirm-suspend");
+  await page.waitForFunction(() => document.getElementById("tenant-state").textContent === "Authentication suspended");
+  assert.equal((await saveProviderDraft({ apple: { team_id: "SUSPENDEDTEAM" } })).status, 200);
+  await editSessionLifetime("17m");
+  await page.waitForFunction(() => document.getElementById("next-step").textContent.includes("Your edits will save after activation"));
+  await page.click('[data-section="invitations"]');
+  await page.waitForFunction(() => document.getElementById("invitations-requirement").textContent.includes("Resume authentication"));
+  await page.click("#invitation-setup-action");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "authentication-toggle");
+  assert.equal(await page.$eval("#authentication-toggle", (node) => node.disabled), false);
+  await page.click("#authentication-toggle");
+  await page.waitForFunction(() => document.getElementById("tenant-state").textContent === "Authentication active");
+  await waitUntilStored();
+  assert.equal(await readSessionLifetime(), "17m");
+});
 
 test(
   "tenant password policy persists automatically and clears without affecting another tenant",
@@ -2044,7 +2232,7 @@ test(
     });
     await page.goto(process.env.TAUTH_CONSOLE_URL);
     await page.waitForSelector("#fixture-google-login", { visible: true });
-    await page.click("#fixture-google-login");
+    await page.locator("#console-header #fixture-google-login").click();
     await page.waitForSelector("#workspace:not([hidden])");
     await chooseApp(page, "fixture-app");
     await page.waitForSelector('[data-tenant="imported-browser"]', { visible: true });
