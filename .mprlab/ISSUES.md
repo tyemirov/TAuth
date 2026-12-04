@@ -5,6 +5,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B153] Preserve verified password links across service restart
+  Evidence: Startup reconciliation removed a verified linked password that the database recorded as managed by service configuration.
+  Resolution: Write the linked credential as account-managed in the transaction that consumes the verification challenge.
+  Validation: The SQLite regression reopens the store, reconciles configured users, and verifies both signup and linked credentials. Final `make ci` passed.
+  Historical scope: The prior console accepted Google only. Previously misclassified customer credentials can require a new verified link after startup reconciliation.
+  Changed files: `internal/authkit/database_user_store.go` and `internal/authkit/password_link_reconciliation_test.go`.
+
 - [x] [B150] (P1) Retry Google nonce issuance after temporary database contention.
   Evidence: The PoodleScanner auth route returned HTTP 500 when SQLite reported a busy writer during nonce issuance.
   Requirements:
@@ -33,6 +40,16 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files include `internal/authkit/request_limits.go`, `internal/authkit/routes.go`, `internal/authkit/password_invitation_preview.go`, `internal/controlplane/provisioning.go`, `internal/controlplane/resources.go`, `internal/deploymentconfig/render.go`, and their tests and documentation.
 
 ## Improvements
+
+- [x] [I001] Redesign the public TAuth landing page.
+  The indexable homepage explains supported sign-in methods, tenant isolation, sessions, account recovery, and OAuth. The signed-out console has a compact product introduction without a duplicate sign-in notice. The integration guide starts with a static quickstart, and canonical metadata, structured data, the sitemap, and robots rules agree on the public entry points.
+  Validation: Independent SEO and Smith styling reviews, Chromium with JavaScript disabled and unavailable CDN modules, narrow console rendering, and the Pages artifact check.
+  Changed files: `docs/index.html`, `docs/landing.css`, `docs/usage.html`, `docs/robots.txt`, `docs/sitemap.xml`, `web/app/index.html`, `web/app/workspace.css`, `web/app/workspace.js`, and the public-page and console tests.
+
+- [x] [I002] Consolidate tenant configuration and clarify the App hierarchy.
+  Application and Google settings use separate compact rows. Configuration contains a browser and backend disclosure with a bookmark destination. The tenant header shows the immutable ID and a clipboard action. App and tenant icons distinguish the hierarchy, and tenant creation accepts an optional environment.
+  Validation: Chromium verified desktop and narrow layouts, copied IDs, signed-out bookmarks, setup results, fresh key exports, and pointer access below the sticky header.
+  Changed files: `web/app/index.html`, `web/app/workspace.css`, `web/app/workspace.js`, `web/app/integration.js`, `README.md`, `docs/usage.md`, `docs/tenant-console-operations.md`, and `tests/console-workspace.browser.cjs`.
 
 ## Maintenance
 
@@ -222,6 +239,11 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Features
 
+- [x] [F025] Manage tenant sign-in availability and invitation setup.
+  Owners can allow Apple, Google, and email/password sign-in per tenant. Availability changes keep credentials and accounts in place. The console exposes Apple setup details, explains invitation prerequisites, and directs owners to email sign-in, delivery setup, or explicit draft activation. Owner policy persists through provisioning.
+  Validation: Focused HTTP tests covered provider gating, retained credentials and sessions, revision conflicts, provisioning, and Pingwin invitations. Chromium verified concurrent provider edits, stale activation review, and retained edits across activation and resume. Independent design and implementation reviews passed.
+  Changed files: `internal/tenants/`, `internal/authkit/`, `internal/controlplane/`, `cmd/server/console_browser_test.go`, `cmd/server/sign_in_policy_test.go`, `web/app/`, `docs/openapi.yaml`, `docs/service-configuration.md`, `docs/tenant-console-operations.md`, and the console browser and invitation tests.
+
 - [x] [F024] (P1) {F020,F022} Prepare an isolated password invitation for consumer acceptance tests.
   Extend the test fixture command with an optional synthetic recipient and loopback setup path. Store a pending invitation through the existing TAuth store and export the setup URL in a dedicated fixture file.
   Public CLI checks verified rejected inputs, repeatable preview, single-use acceptance, and password login. PoodleScanner F017 verified the same path through Chromium and the ordinary TAuth service.
@@ -246,6 +268,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Independent review verified the credential paths and the corrections for incomplete numeric input and explicit null policy data.
   Final `make ci` passed.
   Changed files include `internal/passwordhash/hash.go`, `internal/authkit/password_policy.go`, `internal/tenants/config.go`, `internal/tenants/password_policy_json.go`, `internal/deploymentconfig/render.go`, `internal/controlplane/management.go`, `internal/controlplane/resources.go`, `web/app/workspace.js`, and their tests and documentation.
+
+- [x] [F026] Let tenant console owners sign in with email or Apple
+  Goal: Let owners access the reserved console through Google, Apple, or email and password according to the operator's configuration.
+  Requirements: Show one compact MPR UI header icon per enabled provider and expand the form from the email icon. Offer explicit sign-in method linking for existing owners. Preserve verified Google directory authorization and require a fresh linked method before session-key export.
+  Resolution: The console uses the MPR UI header for the Google, Apple, and email icons and the shared email/password form. Existing owners link methods through the avatar menu. Explicit provider bootstrap updates keep retained sessions and owner bindings. Key export accepts a fresh linked proof bound to the current owner, tenant, and active revision.
+  Validation: Controlled Apple and Pingwin fixtures, Chromium owner and workspace journeys, the Pages artifact, retained SQLite migration and credential checks, and independent review passed. Final `make ci` passed.
+  Changed files include the reserved provider, proof, attestation, management and CLI code, the `web/app` sign-in components and challenge pages, the owner browser tests, and the configuration and API documentation.
 
 ## Planning
 
