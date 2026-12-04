@@ -82,6 +82,7 @@ func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSit
 func AppleOAuthConfigFromSettings(settings tenants.AppleOAuth) AppleOAuthConfig {
 	return AppleOAuthConfig{
 		Enabled:               settings.Enabled(),
+		SignInDisabled:        settings.Enabled() && !settings.SignInEnabled(),
 		NotificationAudience:  settings.NotificationAudience(),
 		ClientID:              settings.ClientID(),
 		NativeClientIDs:       settings.NativeClientIDs(),

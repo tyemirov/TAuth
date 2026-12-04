@@ -30,6 +30,9 @@ const (
 	appleStateTenantIDClaim     = "tenant_id"
 	appleStateNonceClaim        = "nonce"
 	appleStateReturnToClaim     = "return_to"
+	appleStatePurposeClaim      = "purpose"
+	appleStateSubjectClaim      = "console_subject"
+	appleStateChallengeClaim    = "console_challenge"
 	appleDefaultClientSecretTTL = 5 * time.Minute
 	appleOAuthRequestTimeout    = 5 * time.Second
 )
@@ -50,6 +53,7 @@ type appleOAuthState struct {
 	Nonce       string
 	ReturnTo    string
 	BrowserHash string
+	Console     consoleAppleAuthorization
 }
 
 type appleTokenResponse struct {
@@ -115,19 +119,32 @@ func buildAppleAuthorizationRedirect(config AppleOAuthConfig, state string, nonc
 }
 
 func createAppleOAuthState(clock Clock, config ServerConfig, tenantID string, nonce string, returnTo string, browserHash string) (string, error) {
+	return signAppleOAuthState(clock, config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash})
+}
+
+func signAppleOAuthState(clock Clock, config ServerConfig, state appleOAuthState) (string, error) {
 	now := clock.Now().UTC()
+	lifetime := effectiveDuration(config.NonceTTL, 5*time.Minute)
+	if state.Console.Purpose != "" {
+		lifetime = min(lifetime, consoleProofLifetime)
+	}
 	claims := jwt.MapClaims{
 		"iss":                   config.AppJWTIssuer,
 		"aud":                   appleStateAudience,
 		"iat":                   now.Unix(),
-		"exp":                   now.Add(effectiveDuration(config.NonceTTL, 5*time.Minute)).Unix(),
-		appleStateTenantIDClaim: strings.TrimSpace(tenantID),
-		appleStateNonceClaim:    strings.TrimSpace(nonce),
-		appleBrowserHashClaim:   browserHash,
+		"exp":                   now.Add(lifetime).Unix(),
+		appleStateTenantIDClaim: strings.TrimSpace(state.TenantID),
+		appleStateNonceClaim:    strings.TrimSpace(state.Nonce),
+		appleBrowserHashClaim:   state.BrowserHash,
 	}
-	trimmedReturnTo := strings.TrimSpace(returnTo)
+	trimmedReturnTo := strings.TrimSpace(state.ReturnTo)
 	if trimmedReturnTo != "" {
 		claims[appleStateReturnToClaim] = trimmedReturnTo
+	}
+	if console := state.Console; console.Purpose != "" {
+		claims[appleStatePurposeClaim] = string(console.Purpose)
+		claims[appleStateSubjectClaim] = console.Subject
+		claims[appleStateChallengeClaim] = console.ChallengeID
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signedToken, signErr := token.SignedString(config.AppJWTSigningKey)
@@ -178,7 +195,17 @@ func validateAppleOAuthState(registry TenantRegistry, state string) (ServerConfi
 	if browserHash == "" {
 		return ServerConfig{}, appleOAuthState{}, fmt.Errorf("%w: missing_browser", errAppleOAuthInvalidState)
 	}
-	return config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash}, nil
+	console := consoleAppleAuthorization{
+		Purpose: consoleApplePurpose(readStringMapClaim(verifiedClaims, appleStatePurposeClaim)),
+		Subject: readStringMapClaim(verifiedClaims, appleStateSubjectClaim), ChallengeID: readStringMapClaim(verifiedClaims, appleStateChallengeClaim),
+	}
+	if console.Purpose != "" || console.Subject != "" || console.ChallengeID != "" {
+		console.ReturnTo, verifyErr = validateConsoleAppleReturnTo(config, returnTo)
+		if verifyErr != nil || !console.valid() {
+			return ServerConfig{}, appleOAuthState{}, fmt.Errorf("%w: invalid_console_authorization", errAppleOAuthInvalidState)
+		}
+	}
+	return config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash, Console: console}, nil
 }
 
 func appleBrowserCookie(state string) string { return "__Host-tauth_apple_" + hashOpaque(state)[:16] }

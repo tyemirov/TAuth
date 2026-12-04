@@ -56,7 +56,7 @@ func (sessions *OAuthBrowserSessions) LoginMethods(tenantID string) (ProviderCap
 	if !exists {
 		return ProviderCapabilities{}, ErrOAuthBrowserLoginInvalid
 	}
-	return ProviderCapabilities{Password: config.PasswordAuthEnabled, GoogleClientID: config.GoogleWebClientID, Apple: config.AppleOAuth.Enabled, GitHub: config.GitHubOAuth.Enabled()}, nil
+	return ProviderCapabilities{Password: config.PasswordAuthEnabled, GoogleClientID: config.GoogleWebClientID, Apple: config.AppleOAuth.signInEnabled(), GitHub: config.GitHubOAuth.Enabled()}, nil
 }
 
 // IssueGoogleNonce creates the one-time nonce used by Google Identity Services.

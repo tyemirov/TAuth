@@ -145,6 +145,7 @@ type databaseAccountIdentityRecord struct {
 	TenantID        string `gorm:"column:tenant_id;primaryKey"`
 	Provider        string `gorm:"column:provider;primaryKey"`
 	ProviderID      string `gorm:"column:provider_id;primaryKey"`
+	VerifiedEmail   string `gorm:"column:verified_email;not null;default:''"`
 	AccountID       string `gorm:"column:account_id;index;not null"`
 	CreatedAtUnix   int64  `gorm:"column:created_at_unix;not null"`
 	LastUpdatedUnix int64  `gorm:"column:last_updated_unix;not null"`
@@ -995,8 +996,12 @@ func (store *DatabaseUserStore) VerifyPasswordLink(ctx context.Context, tenantID
 			CreatedAtUnix:   now,
 			LastUpdatedUnix: now,
 		}
-		if createErr := tx.Select("*").Create(&credential).Error; createErr != nil {
+		if createErr := tx.Create(&credential).Error; createErr != nil {
 			return createErr
+		}
+		// Record user ownership explicitly because the insert default applies to a false Go value.
+		if err := tx.Model(&credential).Update("managed_by_config", false).Error; err != nil {
+			return err
 		}
 		profile = accountProfile
 		return nil
@@ -1056,13 +1061,14 @@ func (store *DatabaseUserStore) UpsertProviderAccount(ctx context.Context, tenan
 	}
 	now := store.now().UTC().Unix()
 	accountID := candidateID
+	verifiedEmail := consoleGoogleVerifiedEmail(tenantID, normalized)
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockAccountCapacity(tx); err != nil {
 			return err
 		}
 		// Claim the unique provider tuple before reading. This also obtains the
 		// SQLite write reservation without a deferred read-to-write upgrade.
-		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalized.Provider, ProviderID: normalized.Subject, AccountID: candidateID, CreatedAtUnix: now, LastUpdatedUnix: now}
+		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalized.Provider, ProviderID: normalized.Subject, AccountID: candidateID, VerifiedEmail: verifiedEmail, CreatedAtUnix: now, LastUpdatedUnix: now}
 		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&record)
 		if result.Error != nil {
 			return result.Error
@@ -1095,6 +1101,9 @@ func (store *DatabaseUserStore) UpsertProviderAccount(ctx context.Context, tenan
 		if result.RowsAffected != 1 {
 			return ErrAccountNotActive
 		}
+		if verifiedEmail != "" {
+			return tx.Model(&record).Update("verified_email", verifiedEmail).Error
+		}
 		return nil
 	})
 	if err != nil {
@@ -1114,6 +1123,7 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 	if err != nil {
 		return AccountProfile{}, err
 	}
+	verifiedEmail := consoleGoogleVerifiedEmail(tenantID, normalizedIdentity)
 	now := store.now().UTC().Unix()
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStateActive).Update("last_updated_unix", now)
@@ -1123,7 +1133,7 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 		if result.RowsAffected != 1 {
 			return ErrAccountNotActive
 		}
-		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalizedIdentity.Provider, ProviderID: normalizedIdentity.Subject, AccountID: accountID, CreatedAtUnix: now, LastUpdatedUnix: now}
+		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalizedIdentity.Provider, ProviderID: normalizedIdentity.Subject, AccountID: accountID, VerifiedEmail: verifiedEmail, CreatedAtUnix: now, LastUpdatedUnix: now}
 		result = tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&record)
 		if result.Error != nil {
 			return result.Error
@@ -1137,6 +1147,9 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 		}
 		if existing.AccountID != accountID {
 			return ErrAccountExists
+		}
+		if verifiedEmail != "" {
+			return tx.Model(&existing).Update("verified_email", verifiedEmail).Error
 		}
 		return nil
 	})

@@ -104,11 +104,7 @@ func persistAppleLoginGrant(ctx context.Context, accounts AccountManagementStore
 		return errors.New("auth.apple.refresh_token_missing")
 	}
 	grant := appleGrant{Subject: identity.Subject, Audience: identity.Audience, RefreshToken: token.RefreshToken, IssuedUnix: store.now().UTC().Unix()}
-	encoded, err := json.Marshal(grant)
-	if err != nil {
-		return err
-	}
-	ciphertext, err := store.providerGrantCipher.SealProviderGrant(appleGrantBinding(tenant, account, identity.Audience), encoded)
+	record, err := store.sealAppleGrant(tenant, account, grant)
 	if err != nil {
 		return err
 	}
@@ -116,9 +112,94 @@ func persistAppleLoginGrant(ctx context.Context, accounts AccountManagementStore
 		if err := lockActiveAccount(ctx, tx, tenant, account); err != nil {
 			return err
 		}
-		record := databaseAppleGrant{TenantID: tenant, AccountID: account, Audience: identity.Audience, SubjectHash: hashOpaque(identity.Subject), Ciphertext: ciphertext}
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "account_id"}, {Name: "audience"}, {Name: "subject_hash"}}, DoUpdates: clause.AssignmentColumns([]string{"ciphertext"})}).Create(&record).Error
+		return writeAppleGrant(tx, record)
 	})
+}
+
+func (store *DatabaseUserStore) sealAppleGrant(tenant, account string, grant appleGrant) (databaseAppleGrant, error) {
+	encoded, err := json.Marshal(grant)
+	if err != nil {
+		return databaseAppleGrant{}, err
+	}
+	ciphertext, err := store.providerGrantCipher.SealProviderGrant(appleGrantBinding(tenant, account, grant.Audience), encoded)
+	if err != nil {
+		return databaseAppleGrant{}, err
+	}
+	return databaseAppleGrant{TenantID: tenant, AccountID: account, Audience: grant.Audience, SubjectHash: hashOpaque(grant.Subject), Ciphertext: ciphertext}, nil
+}
+
+func writeAppleGrant(tx *gorm.DB, grant databaseAppleGrant) error {
+	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "account_id"}, {Name: "audience"}, {Name: "subject_hash"}}, DoUpdates: clause.AssignmentColumns([]string{"ciphertext"})}).Create(&grant).Error
+}
+
+func (store *DatabaseUserStore) linkConsoleAppleGrant(ctx context.Context, tenant, account string, grant appleGrant) error {
+	record, err := store.sealAppleGrant(tenant, account, grant)
+	if err != nil {
+		return err
+	}
+	identity := databaseAccountIdentityRecord{
+		TenantID: tenant, Provider: accountProviderApple, ProviderID: grant.Subject, AccountID: account,
+		CreatedAtUnix: grant.IssuedUnix, LastUpdatedUnix: grant.IssuedUnix,
+	}
+	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		accountMatch := []clause.Expression{
+			clause.Eq{Column: "tenant_id", Value: tenant}, clause.Eq{Column: "account_id", Value: account},
+			clause.Eq{Column: "account_state", Value: accountStateActive},
+		}
+		locked := tx.Model(&databaseAccountRecord{}).Clauses(clause.Where{Exprs: accountMatch}).Update("last_updated_unix", store.now().UTC().Unix())
+		if locked.Error != nil {
+			return locked.Error
+		}
+		if locked.RowsAffected != 1 {
+			return ErrAccountNotActive
+		}
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&identity)
+		if result.Error != nil {
+			return result.Error
+		}
+		if err := checkAppleLinkErasureFence(tx, tenant, record.SubjectHash); err != nil {
+			return err
+		}
+		if result.RowsAffected == 0 {
+			var existing databaseAccountIdentityRecord
+			if err := tx.Where(&databaseAccountIdentityRecord{TenantID: tenant, Provider: accountProviderApple, ProviderID: grant.Subject}).Take(&existing).Error; err != nil {
+				return err
+			}
+			if existing.AccountID != account {
+				return ErrAccountExists
+			}
+		}
+		return writeAppleGrant(tx, record)
+	})
+}
+
+func checkAppleLinkErasureFence(tx *gorm.DB, tenant, subjectHash string) error {
+	var pending int64
+	obligation := &databaseErasureProvider{TenantID: tenant, Provider: accountProviderApple, SubjectHash: subjectHash}
+	if err := tx.Model(&databaseErasureProvider{}).Where(obligation).Where(clause.Neq{Column: "state", Value: providerRevoked}).Count(&pending).Error; err != nil {
+		return err
+	}
+	if pending != 0 {
+		return ErrAccountNotActive
+	}
+	var operationIDs []string
+	if err := tx.Model(&databaseAppleErasureSubject{}).Where(&databaseAppleErasureSubject{TenantID: tenant, SubjectHash: subjectHash}).Pluck("operation_id", &operationIDs).Error; err != nil {
+		return err
+	}
+	if len(operationIDs) == 0 {
+		return nil
+	}
+	values := make([]any, len(operationIDs))
+	for index, id := range operationIDs {
+		values[index] = id
+	}
+	if err := tx.Model(&databaseAccountErasure{}).Where(clause.IN{Column: "operation_id", Values: values}).Where(clause.Neq{Column: "state", Value: erasureCompleted}).Count(&pending).Error; err != nil {
+		return err
+	}
+	if pending != 0 {
+		return ErrAccountNotActive
+	}
+	return nil
 }
 
 func (store *DatabaseUserStore) captureErasureProviders(ctx context.Context, tx *gorm.DB, job databaseAccountErasure) error {
