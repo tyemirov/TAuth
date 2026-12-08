@@ -911,7 +911,9 @@ async function persistConfiguration() {
         for (const method of SIGN_IN_METHODS) {
           const key = `${method}_sign_in`;
           if (fields.has(key) && merged[key] !== current.config[key]) {
-            signInPolicy[method] = merged[key];
+            if (merged[key] && method !== "password")
+              delete signInPolicy[method];
+            else signInPolicy[method] = merged[key];
             policyChanged = true;
           }
         }

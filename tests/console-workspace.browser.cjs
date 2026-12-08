@@ -2177,7 +2177,9 @@ test("tenant sign-in switches and invitation setup follow the active tenant", { 
   assert.ok((await readPolicy()).providers.includes("apple"));
   await page.click("#google-sign-in");
   await waitUntilStored();
-  assert.ok((await readPolicy()).providers.includes("google"));
+  const restored = await readPolicy();
+  assert.ok(restored.providers.includes("google"));
+  assert.deepEqual(restored.policy, { password: true });
 
   await page.click("#authentication-toggle");
   await page.waitForSelector("#suspend-dialog[open]");

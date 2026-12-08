@@ -283,6 +283,9 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []by
 		}
 	}
 	if _, err = tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{file}}); err != nil {
+		if errors.Is(err, tenants.ErrSignInProviderNotConfigured) || errors.Is(err, tenants.ErrNoSignInProvider) || errors.Is(err, tenants.ErrOAuthSignInProviderRequired) {
+			return resourceResult{}, configurationValidationFailure(err)
+		}
 		return resourceResult{}, failure(422, "provider_configuration_invalid")
 	}
 	after, err := providerConfigurationJSON(file)
