@@ -31,6 +31,10 @@ func TestConsoleRendererHasNoRuntimeTenantYAML(t *testing.T) {
 	if !strings.Contains(output.String(), "${TAUTH_TENANT_ENCRYPTION_KEY}") {
 		t.Fatal("service encryption input absent")
 	}
+	// The operator's Pingwin service sends email for every tenant.
+	if !strings.Contains(output.String(), "server_address: ${TAUTH_PINGWIN_ADDRESS}") || !strings.Contains(output.String(), "key_setup_url: ${TAUTH_PINGWIN_KEY_SETUP_URL}") {
+		t.Fatal("rendered service lacks the operator Pingwin input")
+	}
 }
 
 func TestConsoleRendererTrustedProxyInput(t *testing.T) {
@@ -94,6 +98,8 @@ func TestConsoleRendererTrustedProxyValidationCLI(t *testing.T) {
 			t.Setenv("TAUTH_TRUSTED_PROXY_HOSTS", test.hostname)
 			t.Setenv("TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT", test.timeout)
 			t.Setenv("TAUTH_TRUSTED_PROXY_CIDRS", "127.0.0.1/32")
+			t.Setenv("TAUTH_PINGWIN_ADDRESS", "pingwin-grpc:50051")
+			t.Setenv("TAUTH_PINGWIN_KEY_SETUP_URL", "https://pingwin.example.test/")
 			validate := newRootCommand()
 			var result bytes.Buffer
 			validate.SetOut(&result)
@@ -139,8 +145,9 @@ func TestManagedProxyTrustManifest(t *testing.T) {
 						Services []struct {
 							ID          string `yaml:"id"`
 							Environment []struct {
-								Name  string `yaml:"name"`
-								Value string `yaml:"value"`
+								Name       string `yaml:"name"`
+								Value      string `yaml:"value"`
+								Capability string `yaml:"capability"`
 							} `yaml:"environment"`
 						} `yaml:"services"`
 					} `yaml:"projects"`
@@ -162,6 +169,9 @@ func TestManagedProxyTrustManifest(t *testing.T) {
 			if project.ID == "runtime" && service.ID == "tauth-api" {
 				for _, assignment := range service.Environment {
 					environment[assignment.Name] = assignment.Value
+					if assignment.Capability != "" {
+						environment[assignment.Name] = "capability:" + assignment.Capability
+					}
 				}
 			}
 		}
@@ -171,5 +181,8 @@ func TestManagedProxyTrustManifest(t *testing.T) {
 	}
 	if _, exists := environment["TAUTH_TRUSTED_PROXY_CIDRS"]; exists {
 		t.Fatal("managed deployment still supplies manual CIDRs")
+	}
+	if environment["TAUTH_PINGWIN_ADDRESS"] != "capability:pingwin.grpc" || !strings.HasPrefix(environment["TAUTH_PINGWIN_KEY_SETUP_URL"], "https://") {
+		t.Fatal("deployment does not supply the operator Pingwin service")
 	}
 }

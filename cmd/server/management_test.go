@@ -19,6 +19,8 @@ import (
 	"github.com/tyemirov/tauth/internal/controlplane"
 	"github.com/tyemirov/tauth/internal/oauthserver"
 	"github.com/tyemirov/tauth/internal/testconfig"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type consoleHTTP struct {
@@ -197,11 +199,28 @@ func TestConsoleTenantManagement(t *testing.T) {
 	}
 }
 
+// testEmailDeliveryYAML names the fixture Pingwin service in service YAML. No test sends through it
+// unless the test replaces the address.
+const testEmailDeliveryYAML = "email_delivery:\n  server_address: localhost:50051\n  connection_timeout_seconds: 1\n  operation_timeout_seconds: 1\n"
+
+// managementKeySetupURL is the operator page where fixture owners create Pingwin API keys.
+const managementKeySetupURL = "https://pingwin.fixture.invalid/"
+
 func withManagementService(t *testing.T, validator authkit.GoogleTokenValidator, scenario func(consoleHTTP), administratorEmails ...string) {
 	t.Helper()
+	withManagementServicePingwin(t, validator, testconfig.EmailDelivery.ServerAddress, scenario, administratorEmails...)
+}
+
+// withManagementServicePingwin runs the management service with its Pingwin service at address.
+func withManagementServicePingwin(t *testing.T, validator authkit.GoogleTokenValidator, address string, scenario func(consoleHTTP), administratorEmails ...string) {
+	t.Helper()
+	emailDelivery := testconfig.EmailDelivery
+	emailDelivery.ServerAddress = address
+	emailDelivery.KeySetupURL = managementKeySetupURL
 	config := testconfig.Prepare(t, appconfig.ApplicationConfig{
-		Admin:  appconfig.AdminSettings{Emails: administratorEmails},
-		Server: appconfig.ServerSettings{EnableCORS: true, EnableTenantHeaderOverride: true},
+		Admin:         appconfig.AdminSettings{Emails: administratorEmails},
+		Server:        appconfig.ServerSettings{EnableCORS: true, EnableTenantHeaderOverride: true},
+		EmailDelivery: emailDelivery,
 	})
 	withPreparedManagementService(t, config, validator, func(owner consoleHTTP) {
 		owner.request("PUT", controlplane.OwnerPath, nil, 201)
@@ -242,6 +261,33 @@ func withPreparedManagementService(t *testing.T, config *appconfig.ApplicationCo
 	command.SetContext(context.WithValue(context.Background(), appConfigContextKey, config))
 	if err := runServer(command, nil); err != nil {
 		t.Fatal(err)
+	}
+	assertActiveTenantsHaveConfiguration(t, config.Server.DatabaseURL)
+}
+
+// assertActiveTenantsHaveConfiguration checks the rule that the database no longer enforces:
+// an active tenant names a stored configuration revision.
+func assertActiveTenantsHaveConfiguration(t *testing.T, databaseURL string) {
+	t.Helper()
+	db, err := authkit.OpenControlDatabase(context.Background(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	stored := db.Session(&gorm.Session{NewDB: true}).Table("tenant_configurations").Select("tenant_id", "revision")
+	var broken int64
+	if err := db.Table("tenants").Where(clause.Eq{Column: "state", Value: "active"}, clause.Or(
+		clause.Eq{Column: "active_revision", Value: nil},
+		clause.Neq{Column: []clause.Column{{Name: "id"}, {Name: "active_revision"}}, Value: []any{stored}},
+	)).Count(&broken).Error; err != nil {
+		t.Fatal(err)
+	}
+	if broken != 0 {
+		t.Fatalf("%d active tenants have no stored configuration revision", broken)
 	}
 }
 

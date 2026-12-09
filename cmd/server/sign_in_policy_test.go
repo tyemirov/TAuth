@@ -32,7 +32,7 @@ func TestConsoleSignInPolicyHTTP(t *testing.T) {
 		configurationPath := path + "/configuration"
 		initial, headers := owner.request("GET", configurationPath, nil, 200)
 		checkConsoleSignInPolicy(t, initial, map[string]any{}, []any{"google"})
-		checkConsoleInvitationAvailability(owner, path, "password_disabled")
+		checkConsoleInvitationAvailability(owner, path, false, "password_disabled", "email_delivery_required", "invitation_url_required")
 
 		body := passwordPolicyConfigurationInput(initial)
 		body["api_base_url"] = apiOrigin
@@ -92,7 +92,7 @@ func TestConsoleSignInPolicyHTTP(t *testing.T) {
 			t.Fatalf("setup check did not inspect the password-only revision: %v", setup)
 		}
 		owner.request("GET", setupHeaders.Get("Location"), nil, 200)
-		checkConsoleInvitationAvailability(owner, path, "email_delivery_required")
+		checkConsoleInvitationAvailability(owner, path, false, "email_delivery_required", "invitation_url_required")
 		persisted := providerFile(owner, created["id"].(string))
 		if persisted.GoogleWebClientID != initial["google_web_client_id"] {
 			t.Fatal("active configuration did not retain Google setup")
@@ -117,13 +117,19 @@ func TestConsoleSignInPolicyHTTP(t *testing.T) {
 		owner.request("GET", setupHeaders.Get("Location"), nil, 200)
 		_, tenantHeaders := owner.request("GET", path, nil, 200)
 		owner.request("PATCH", path, map[string]any{"state": "suspended"}, 200, "If-Match", tenantHeaders.Get("ETag"))
-		checkConsoleInvitationAvailability(owner, path, "configuration_inactive")
+		checkConsoleInvitationAvailability(owner, path, false, "email_delivery_required", "invitation_url_required", "configuration_inactive")
 		body["sign_in_policy"] = map[string]any{"google": false, "password": false}
 		owner.request("PUT", configurationPath, body, 422, "If-Match", headers.Get("ETag"))
-		for _, next := range []map[string]any{{"password": true}, {}} {
-			body["sign_in_policy"] = next
+		for _, next := range []struct {
+			policy       map[string]any
+			requirements []string
+		}{
+			{map[string]any{"password": true}, []string{"email_delivery_required", "invitation_url_required", "configuration_inactive"}},
+			{map[string]any{}, []string{"password_disabled", "email_delivery_required", "invitation_url_required", "configuration_inactive"}},
+		} {
+			body["sign_in_policy"] = next.policy
 			saved, headers = owner.request("PUT", configurationPath, body, 200, "If-Match", headers.Get("ETag"))
-			checkConsoleInvitationAvailability(owner, path, "configuration_inactive")
+			checkConsoleInvitationAvailability(owner, path, false, next.requirements...)
 		}
 		checkConsoleSignInPolicy(t, saved, map[string]any{}, []any{"google"})
 		owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "resume-sign-in")
@@ -148,9 +154,10 @@ func TestConsoleSignInPolicyPreservesPendingProviderDraft(t *testing.T) {
 		if active["active_revision"] != initial["revision"] {
 			t.Fatal("ordinary owner edit applied a pending provider revision")
 		}
-		checkConsoleInvitationAvailability(owner, path, "password_disabled")
+		// Requirements follow the latest saved revision, so the pending password draft counts.
+		checkConsoleInvitationAvailability(owner, path, false, "email_delivery_required", "invitation_url_required", "configuration_inactive")
 		owner.request("POST", path+"/activations", map[string]any{"revision": draft["revision"]}, 201, "If-Match", draftHeaders.Get("ETag"), "Idempotency-Key", "provider-draft-activation")
-		checkConsoleInvitationAvailability(owner, path, "email_delivery_required")
+		checkConsoleInvitationAvailability(owner, path, false, "email_delivery_required", "invitation_url_required")
 		owner.request("PUT", configurationPath, body, 200, "If-Match", draftHeaders.Get("ETag"))
 	})
 }
@@ -244,7 +251,7 @@ func TestConsoleSignInPolicyPausesInvitations(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
-	withManagementService(t, consoleGoogleValidator{}, func(owner consoleHTTP) {
+	withManagementServicePingwin(t, consoleGoogleValidator{}, listener.Addr().String(), func(owner consoleHTTP) {
 		tenant := owner.tenantInput("Password invitations")
 		_, created := owner.request("POST", controlplane.TenantsPath, tenant, 201, "Idempotency-Key", "invitation-policy-tenant")
 		path := created.Get("Location")
@@ -256,13 +263,12 @@ func TestConsoleSignInPolicyPausesInvitations(t *testing.T) {
 
 		setupURL := tenant["application_origin"].(string) + "/invite"
 		patch := map[string]any{"email_delivery": map[string]any{
-			"server_address": listener.Addr().String(), "api_key": "fixture-invitation-key",
-			"password_invitation_url": setupURL, "connection_timeout_seconds": 2, "operation_timeout_seconds": 2,
+			"api_key": "fixture-invitation-key", "password_invitation_url": setupURL,
 		}}
 		draft, headers := owner.request("PATCH", configurationPath+"/providers", patch, 200, "If-Match", headers.Get("ETag"))
-		checkConsoleInvitationAvailability(owner, path, "email_delivery_required")
+		checkConsoleInvitationAvailability(owner, path, false, "configuration_inactive")
 		owner.request("POST", path+"/activations", map[string]any{"revision": draft["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "activate-invitation-policy")
-		checkConsoleInvitationAvailability(owner, path, "")
+		checkConsoleInvitationAvailability(owner, path, true)
 		invite, _ := owner.request("POST", path+"/invitations", map[string]any{"email": "invitee@example.com"}, 201, "Idempotency-Key", "invited-account")
 		if invite["delivery_status"] != "queued" {
 			t.Fatalf("expected queued delivery, got %v", invite["delivery_status"])
@@ -270,14 +276,14 @@ func TestConsoleSignInPolicyPausesInvitations(t *testing.T) {
 
 		input["sign_in_policy"] = map[string]any{"password": false}
 		_, headers = owner.request("PUT", configurationPath, input, 200, "If-Match", headers.Get("ETag"))
-		checkConsoleInvitationAvailability(owner, path, "password_disabled")
+		checkConsoleInvitationAvailability(owner, path, false, "password_disabled")
 		list, _ := owner.request("GET", path+"/invitations", nil, 200)
 		items := list["items"].([]any)
 		if len(items) != 1 || items[0].(map[string]any)["id"] != invite["id"] {
 			t.Fatal("disabling password sign-in changed invitation history")
 		}
 		blocked, _ := owner.request("POST", path+"/invitations", map[string]any{"email": "another@example.com"}, 409, "Idempotency-Key", "blocked-invited-account")
-		if blocked["code"] != "management.invitations_not_enabled" || blocked["details"].(map[string]any)["unavailable_reason"] != "password_disabled" {
+		if blocked["code"] != "management.invitations_not_enabled" || !reflect.DeepEqual(blocked["details"].(map[string]any)["requirements"], []any{"password_disabled"}) {
 			t.Fatalf("unexpected invitation rejection: %v", blocked["code"])
 		}
 		providers, _ := owner.request("GET", configurationPath+"/providers", nil, 200)
@@ -287,7 +293,7 @@ func TestConsoleSignInPolicyPausesInvitations(t *testing.T) {
 		}
 		input["sign_in_policy"] = map[string]any{"password": true}
 		owner.request("PUT", configurationPath, input, 200, "If-Match", headers.Get("ETag"))
-		checkConsoleInvitationAvailability(owner, path, "")
+		checkConsoleInvitationAvailability(owner, path, true)
 	})
 }
 
@@ -298,14 +304,14 @@ func checkConsoleSignInPolicy(t *testing.T, view map[string]any, policy map[stri
 	}
 }
 
-func checkConsoleInvitationAvailability(owner consoleHTTP, path, reason string) {
+func checkConsoleInvitationAvailability(owner consoleHTTP, path string, enabled bool, requirements ...string) {
 	owner.t.Helper()
 	collection, _ := owner.request("GET", path+"/invitations", nil, 200)
-	var expected any
-	if reason != "" {
-		expected = reason
+	expected := []any{}
+	for _, requirement := range requirements {
+		expected = append(expected, requirement)
 	}
-	if collection["enabled"] != (reason == "") || collection["unavailable_reason"] != expected {
-		owner.t.Fatalf("unexpected invitation availability: enabled=%v reason=%v", collection["enabled"], collection["unavailable_reason"])
+	if collection["enabled"] != enabled || !reflect.DeepEqual(collection["requirements"], expected) {
+		owner.t.Fatalf("unexpected invitation availability: enabled=%v requirements=%v", collection["enabled"], collection["requirements"])
 	}
 }

@@ -138,7 +138,7 @@ func TestPrepareServerConfigReturnsErrorWhenFlagMissing(t *testing.T) {
 }
 
 func TestPrepareServerConfigHonorsEnvOverride(t *testing.T) {
-	configPath := writeTempConfig(t, "server:\n  listen_addr: :8080\n")
+	configPath := writeTempConfig(t, "server:\n  listen_addr: :8080\n"+testEmailDeliveryYAML)
 
 	command := &cobra.Command{}
 	command.Flags().String("config", "missing.yaml", "")

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/tenants"
 )
@@ -50,14 +51,21 @@ func addPasswordRecovery(request fixtureRequest, application *tenants.FileTenant
 	application.PasswordAuth.Enabled = true
 	application.AccountManagement.Enabled = true
 	delivery := &application.AccountManagement.EmailDelivery
-	delivery.ServerAddress = recovery.NotificationAddress
 	delivery.APIKey = fixtureNotificationAPIKey
 	delivery.PasswordResetURL = resetURL
 	delivery.EmailVerificationURL = request.Tenant.Origin + fixtureVerificationPath
 	delivery.PasswordLinkURL = request.Tenant.Origin + fixturePasswordLinkPath
-	delivery.ConnectionTimeoutSeconds = 1
-	delivery.OperationTimeoutSeconds = 1
 	return nil
+}
+
+// fixtureEmailDelivery names the service Pingwin address: the recovery listener when the
+// fixture declares one, otherwise a loopback address that no fixture operation uses.
+func fixtureEmailDelivery(request fixtureRequest) appconfig.EmailDeliverySettings {
+	address := "localhost:50051"
+	if request.PasswordRecovery != nil {
+		address = request.PasswordRecovery.NotificationAddress
+	}
+	return appconfig.EmailDeliverySettings{ServerAddress: address, ConnectionTimeoutSeconds: 1, OperationTimeoutSeconds: 1}
 }
 
 func prepareRecoveryPasswordUsers(ctx context.Context, users *authkit.DatabaseUserStore, configured map[string]fixturePasswordUser, tenantID string, accounts map[string]fixtureAccountReceipt) error {

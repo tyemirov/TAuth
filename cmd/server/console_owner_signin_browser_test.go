@@ -116,8 +116,7 @@ func TestConsoleOwnerSignInBrowser(t *testing.T) {
 		AccountManagement: tenants.FileAccountManagement{
 			Enabled: true, PasswordSignup: tenants.FilePasswordSignup{Enabled: true},
 			EmailDelivery: tenants.FileEmailDelivery{
-				ServerAddress: mailListener.Addr().String(), APIKey: "test-console-notification",
-				ConnectionTimeoutSeconds: 2, OperationTimeoutSeconds: 2,
+				APIKey:               "test-console-notification",
 				EmailVerificationURL: origin + "/app/verify/",
 				PasswordResetURL:     origin + "/app/reset/",
 				PasswordLinkURL:      origin + "/app/link/",
@@ -131,6 +130,7 @@ func TestConsoleOwnerSignInBrowser(t *testing.T) {
 			TenantEncryptionKey: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{43}, 32)),
 			EnableCORS:          true, CORSAllowedOrigins: []string{origin},
 		},
+		EmailDelivery: appconfig.EmailDeliverySettings{ServerAddress: mailListener.Addr().String(), ConnectionTimeoutSeconds: 2, OperationTimeoutSeconds: 2},
 	}
 	ctx := context.Background()
 	store, err := controlplane.Open(ctx, config.Server.DatabaseURL, config.Server.TenantEncryptionKey)

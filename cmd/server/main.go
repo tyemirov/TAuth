@@ -185,9 +185,6 @@ func runServer(command *cobra.Command, arguments []string) error {
 	if userStoreErr != nil {
 		return userStoreErr
 	}
-	if err := persistentUserStore.BackfillConsoleGoogleAttestations(shutdownContext, appconfig.DefaultJWTIssuer); err != nil {
-		return err
-	}
 	userStore = persistentUserStore
 	passwordCredentialStore = persistentUserStore
 	logger.Info("using persistent user store", zap.String("driver", persistentUserStore.Driver()))
@@ -286,16 +283,11 @@ func runServer(command *cobra.Command, arguments []string) error {
 		return &preparedSnapshot{publisher: publisher, snapshot: snapshot}, nil
 	}
 	deps.management = controlplane.NewManagement(managementStore, builder, lookupManagementTXT, controlplane.NewIntegration(validator, persistentUserStore, controlplane.NewSetupChecker(persistentNonceStore, managementSetupNetwork())), managementNow)
+	deps.management.SetEmailKeySetupURL(appConfig.EmailDelivery.KeySetupURL)
 	if invitations, ok := passwordCredentialStore.(authkit.PasswordInvitationStore); ok {
 		mailLogger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		deps.management.SetInvitations(invitations, func(ctx context.Context, delivery tenants.FileEmailDelivery, request authkit.EmailChallengeRequest, tenantName string) (authkit.PasswordInvitationDeliveryStatus, string) {
-			return notification.SendPasswordInvitation(ctx, mailLogger, notification.PinguinTenantConfig{
-				TenantID:                 request.TenantID,
-				ServerAddress:            delivery.ServerAddress,
-				APIKey:                   delivery.APIKey,
-				ConnectionTimeoutSeconds: delivery.ConnectionTimeoutSeconds,
-				OperationTimeoutSeconds:  delivery.OperationTimeoutSeconds,
-			}, request, tenantName)
+			return notification.SendPasswordInvitation(ctx, mailLogger, pinguinTenantConfig(request.TenantID, delivery.APIKey, appConfig.EmailDelivery), request, tenantName)
 		})
 	}
 	initial, err := builder(shutdownContext, tenantConfig)
@@ -338,7 +330,9 @@ func runServer(command *cobra.Command, arguments []string) error {
 	return nil
 }
 
-func buildPinguinTenantConfigs(tenantConfig tenants.Config) []notification.PinguinTenantConfig {
+// buildPinguinTenantConfigs sends every tenant's email through the operator's Pingwin service
+// with the tenant's own API key.
+func buildPinguinTenantConfigs(tenantConfig tenants.Config, service appconfig.EmailDeliverySettings) []notification.PinguinTenantConfig {
 	configuredTenants := tenantConfig.Tenants()
 	pinguinConfigs := make([]notification.PinguinTenantConfig, 0, len(configuredTenants))
 	for _, tenant := range configuredTenants {
@@ -346,15 +340,19 @@ func buildPinguinTenantConfigs(tenantConfig tenants.Config) []notification.Pingu
 		if !emailDelivery.Enabled() {
 			continue
 		}
-		pinguinConfigs = append(pinguinConfigs, notification.PinguinTenantConfig{
-			TenantID:                 string(tenant.ID()),
-			ServerAddress:            emailDelivery.ServerAddress(),
-			APIKey:                   emailDelivery.APIKey(),
-			ConnectionTimeoutSeconds: emailDelivery.ConnectionTimeoutSeconds(),
-			OperationTimeoutSeconds:  emailDelivery.OperationTimeoutSeconds(),
-		})
+		pinguinConfigs = append(pinguinConfigs, pinguinTenantConfig(string(tenant.ID()), emailDelivery.APIKey(), service))
 	}
 	return pinguinConfigs
+}
+
+func pinguinTenantConfig(tenantID, apiKey string, service appconfig.EmailDeliverySettings) notification.PinguinTenantConfig {
+	return notification.PinguinTenantConfig{
+		TenantID:                 tenantID,
+		ServerAddress:            service.ServerAddress,
+		APIKey:                   apiKey,
+		ConnectionTimeoutSeconds: service.ConnectionTimeoutSeconds,
+		OperationTimeoutSeconds:  service.OperationTimeoutSeconds,
+	}
 }
 
 func oauthBrowserEndpointPaths(config appconfig.OAuthServerConfig) map[string]struct{} {

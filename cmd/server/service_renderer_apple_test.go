@@ -83,6 +83,7 @@ func TestConsoleRendererOptionalAppleNotifications(t *testing.T) {
 					if err := configFile.Close(); err != nil {
 						t.Fatal(err)
 					}
+					t.Setenv("TAUTH_PINGWIN_ADDRESS", "pingwin-grpc:50051")
 					validate := newRootCommand()
 					validate.SetOut(&bytes.Buffer{})
 					validate.SetArgs([]string{"validate-service-config", configPath})

@@ -49,11 +49,8 @@ func addPasswordInvitation(request fixtureRequest, application *tenants.FileTena
 	}
 	application.PasswordAuth.Enabled = true
 	application.AccountManagement.EmailDelivery = tenants.FileEmailDelivery{
-		ServerAddress:            "127.0.0.1:1",
-		APIKey:                   fixtureNotificationAPIKey,
-		PasswordInvitationURL:    setupURL,
-		ConnectionTimeoutSeconds: 1,
-		OperationTimeoutSeconds:  1,
+		APIKey:                fixtureNotificationAPIKey,
+		PasswordInvitationURL: setupURL,
 	}
 	return nil
 }
