@@ -36,9 +36,33 @@ Production deployment does not run a separate tenant-import or App-assignment ex
 The service creates and updates its database schema from its ORM models at startup.
 
 The B162 release does not read databases from earlier releases.
-Before its first deployment, stop the service and delete the SQLite database file and its `-wal` and `-shm` files from the retained `/data` volume.
-A remaining WAL file can be replayed into the new database.
-This removes every owner, App, tenant, account, session, and OAuth grant.
+On a database from an earlier release, startup exits with `control_store.migrate.sqlite`.
+Startup also reads the console tenant, so an empty database without a console bootstrap exits with `management.read_console: record not found`.
+Before the first deployment of this release, replace the database and bootstrap the console:
+
+1. Prepare a private console tenant file with the fields in the [bootstrap order](tenant-console-operations.md#bootstrap-order).
+   The earlier console configuration is encrypted in the database that this procedure removes. Reuse its Google web client ID and Pingwin API key in the new file.
+2. On the gateway host, stop the `tauth-api` container.
+3. Move the SQLite database file and its `-wal` and `-shm` files out of the retained `/data` volume. A remaining WAL file can be replayed into the new database.
+4. Run `console-bootstrap` in the same image with the stopped container's volumes and environment. The command creates the schema and stores the console tenant.
+5. Run `make deploy`.
+
+```sh
+container=$(docker ps -aq --filter label=com.docker.compose.service=tauth-api)
+image=$(docker inspect -f '{{.Config.Image}}' "$container")
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" > tauth.env
+docker stop "$container"
+docker run --rm --volumes-from "$container" --entrypoint sh "$image" \
+  -c 'mkdir /data/pre-b162 && mv /data/tauth.db* /data/pre-b162/'
+docker run --rm --volumes-from "$container" --env-file tauth.env \
+  -v "$PWD/console.yaml:/console.yml:ro" "$image" \
+  --config=/config/config.yml console-bootstrap --tenant-file /console.yml
+rm tauth.env console.yaml
+```
+
+The `tauth.env` file holds the server encryption key. Create it in a private directory and remove it after the bootstrap.
+`mkdir` fails when `/data/pre-b162` exists, so a repeated run does not replace the moved database.
+This removes every owner, App, tenant, account, session, and OAuth grant from service.
 Owners enroll again in the console, and applications receive new user IDs.
 
 TAuth reads service settings from YAML and tenant configuration from its persistent owner database.

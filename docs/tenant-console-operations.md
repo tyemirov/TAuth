@@ -15,7 +15,7 @@ make deploy
 Gateway completes missing preparation, publication, deployment, and verification through this one command.
 The selected manifest retains the database and existing server encryption key.
 The service creates its database schema from its ORM models at startup.
-The first deployment of the B162 release requires an empty database. See the [production lifecycle](deployment.md#production-lifecycle).
+The first deployment of the B162 release requires an empty database with a bootstrapped console. See the [production lifecycle](deployment.md#production-lifecycle).
 
 ## Service inputs
 
@@ -31,8 +31,8 @@ The owner account ID remains the same after an email change.
 
 ## Bootstrap order
 
-Production retains the existing console configuration in the database.
-This procedure initializes a new standalone installation.
+Production retains the console configuration in the database across releases.
+This procedure initializes a new standalone installation. The first deployment of the B162 release also uses it, because that deployment starts with an empty database.
 
 1. Create a Google Web client for the console.
 2. Add the exact console origin to the Google client's authorized JavaScript origins.
@@ -75,7 +75,7 @@ tauth --config service.yaml
 ```
 
 An identical bootstrap retry succeeds, also after an upgrade that changes the stored console format; the retry stores the console in the current format. A changed configuration fails with `management.bootstrap_conflict`.
-A missing bootstrap record or an incorrect encryption key prevents console startup.
+A missing bootstrap record or an incorrect encryption key prevents service startup.
 The `--tenant-file` option initializes the console or confirms the current configuration. Use a provider profile to update sign-in methods on a retained console.
 
 ## Console owner sign-in
