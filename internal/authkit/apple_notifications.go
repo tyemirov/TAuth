@@ -159,12 +159,13 @@ func (store *DatabaseUserStore) applyAppleNotification(ctx context.Context, tena
 			return nil
 		}
 		var obligations []databaseErasureProvider
-		if err := tx.Where("tenant_id = ? AND provider = ? AND state <> ? AND operation_id IN (SELECT operation_id FROM apple_erasure_subjects WHERE tenant_id = ? AND subject_hash = ?)", tenant, accountProviderApple, providerRevoked, tenant, hashOpaque(event.Subject)).Find(&obligations).Error; err != nil {
+		subjectOperations := newSubquery(tx).Model(&databaseAppleErasureSubject{}).Select("operation_id").Where(clause.Eq{Column: "tenant_id", Value: tenant}, clause.Eq{Column: "subject_hash", Value: hashOpaque(event.Subject)})
+		if err := tx.Where(clause.Eq{Column: "tenant_id", Value: tenant}, clause.Eq{Column: "provider", Value: accountProviderApple}, clause.Neq{Column: "state", Value: providerRevoked}, inSubquery("operation_id", subjectOperations)).Find(&obligations).Error; err != nil {
 			return err
 		}
 		for _, obligation := range obligations {
 			var operation databaseAccountErasure
-			if err := tx.Where("operation_id = ? AND tenant_id = ?", obligation.OperationID, tenant).Take(&operation).Error; err != nil {
+			if err := tx.Where(clause.Eq{Column: "operation_id", Value: obligation.OperationID}, clause.Eq{Column: "tenant_id", Value: tenant}).Take(&operation).Error; err != nil {
 				return err
 			}
 			clear, err := store.providerGrantCipher.OpenProviderGrant(appleErasureBinding(tenant, operation.OperationID), obligation.Ciphertext)
@@ -180,7 +181,7 @@ func (store *DatabaseUserStore) applyAppleNotification(ctx context.Context, tena
 			}
 			if snapshot.NotificationAudience == "" || snapshot.NotificationAudience != event.Audience || event.EventUnix <= operation.CreatedUnix || event.IssuedUnix < operation.CreatedUnix {
 				if snapshot.NotificationAudience == event.Audience {
-					if err := tx.Model(&databaseAppleEventReceipt{}).Where("tenant_id = ? AND event_id = ?", tenant, event.ID).Update("outcome", "event_generation_ambiguous").Error; err != nil {
+					if err := tx.Model(&databaseAppleEventReceipt{}).Where(clause.Eq{Column: "tenant_id", Value: tenant}, clause.Eq{Column: "event_id", Value: event.ID}).Update("outcome", "event_generation_ambiguous").Error; err != nil {
 						return err
 					}
 				}
@@ -213,13 +214,14 @@ func (store *DatabaseUserStore) applyAppleNotification(ctx context.Context, tena
 				}
 				updates = map[string]any{"ciphertext": ciphertext}
 			}
-			if err := tx.Model(&databaseErasureProvider{}).Where("operation_id = ? AND provider = ?", operation.OperationID, accountProviderApple).Updates(updates).Error; err != nil {
+			if err := tx.Model(&databaseErasureProvider{}).Where(clause.Eq{Column: "operation_id", Value: operation.OperationID}, clause.Eq{Column: "provider", Value: accountProviderApple}).Updates(updates).Error; err != nil {
 				return err
 			}
 
 			now := store.now().UTC().Unix()
 			if operation.AccountState == erasureAccountRemoved {
-				changed := tx.Model(&databaseAccountErasure{}).Where("operation_id = ? AND NOT EXISTS (SELECT 1 FROM account_erasure_providers WHERE operation_id = ? AND state <> ?)", operation.OperationID, operation.OperationID, providerRevoked).Updates(map[string]any{"state": erasureCompleted, "reason": "", "phase": "", "lease_token": "", "lease_until_unix": 0, "next_attempt_unix": 0, "attempt_count": 0, "updated_unix": now, "expires_unix": now + int64(erasureReceiptTTL.Seconds())})
+				pending := newSubquery(tx).Model(&databaseErasureProvider{}).Select("operation_id").Where(clause.Eq{Column: "operation_id", Value: operation.OperationID}, clause.Neq{Column: "state", Value: providerRevoked})
+				changed := tx.Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: operation.OperationID}, notInSubquery("operation_id", pending)).Updates(map[string]any{"state": erasureCompleted, "reason": "", "phase": "", "lease_token": "", "lease_until_unix": 0, "next_attempt_unix": 0, "attempt_count": 0, "updated_unix": now, "expires_unix": now + int64(erasureReceiptTTL.Seconds())})
 				if changed.Error != nil {
 					return changed.Error
 				}

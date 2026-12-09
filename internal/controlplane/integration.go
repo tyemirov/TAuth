@@ -21,6 +21,9 @@ const exportOperation = "session-key-export"
 
 // BrowserHelperURL is the canonical published browser helper.
 const BrowserHelperURL = "https://tauth.mprlab.com/tauth.js"
+
+// customerAPIConfigurationRequired names the conflict for work that needs the tenant's customer API origin.
+const customerAPIConfigurationRequired = "customer_api_configuration_required"
 const recentAuthenticationWindow = 5 * time.Minute
 
 // ConsoleAccountLookup resolves verified provider bindings for key export.
@@ -42,26 +45,29 @@ func NewIntegration(validator authkit.GoogleTokenValidator, accounts ConsoleAcco
 }
 
 type reauthentication struct {
-	ID             string     `json:"id"`
-	TenantID       string     `json:"tenant_id"`
-	OwnerAccountID string     `json:"-"`
-	Revision       int64      `json:"revision"`
-	Operation      string     `json:"operation"`
-	Nonce          string     `json:"nonce"`
-	CreatedAt      time.Time  `json:"created_at"`
-	ExpiresAt      time.Time  `json:"expires_at"`
+	ID             string     `json:"id" gorm:"primaryKey"`
+	TenantID       string     `json:"tenant_id" gorm:"not null"`
+	OwnerAccountID string     `json:"-" gorm:"not null"`
+	Revision       int64      `json:"revision" gorm:"not null"`
+	Operation      string     `json:"operation" gorm:"not null"`
+	Nonce          string     `json:"nonce" gorm:"not null;uniqueIndex"`
+	CreatedAt      time.Time  `json:"created_at" gorm:"not null"`
+	ExpiresAt      time.Time  `json:"expires_at" gorm:"not null"`
 	ConsumedAt     *time.Time `json:"consumed_at"`
+	Owner          *Owner     `json:"-" gorm:"foreignKey:OwnerAccountID;references:ID"`
 }
 
 func (reauthentication) TableName() string { return "tenant_reauthentications" }
 
 type keyExport struct {
-	ID                 string    `json:"id"`
-	TenantID           string    `json:"tenant_id"`
-	OwnerAccountID     string    `json:"-"`
-	ReauthenticationID string    `json:"reauthentication_id"`
-	Revision           int64     `json:"revision"`
-	CreatedAt          time.Time `json:"created_at"`
+	ID                 string            `json:"id" gorm:"primaryKey"`
+	TenantID           string            `json:"tenant_id" gorm:"not null"`
+	OwnerAccountID     string            `json:"-" gorm:"not null"`
+	ReauthenticationID string            `json:"reauthentication_id" gorm:"not null;uniqueIndex"`
+	Revision           int64             `json:"revision" gorm:"not null"`
+	CreatedAt          time.Time         `json:"created_at" gorm:"not null"`
+	Owner              *Owner            `json:"-" gorm:"foreignKey:OwnerAccountID;references:ID"`
+	Reauthentication   *reauthentication `json:"-" gorm:"foreignKey:ReauthenticationID;references:ID"`
 }
 
 func (keyExport) TableName() string { return "tenant_key_exports" }
@@ -98,7 +104,7 @@ func (store *Store) integrationView(ctx context.Context, owner, id string) (reso
 		return resourceResult{}, err
 	}
 	if config.APIBaseURL == "" {
-		return resourceResult{}, failure(409, "customer_api_configuration_required")
+		return resourceResult{}, failure(409, customerAPIConfigurationRequired)
 	}
 	view := integrationView{
 		TenantID:            row.ID,
@@ -320,7 +326,7 @@ func (store *Store) integrationResource(ctx context.Context, owner string, parts
 	case "key-exports":
 		target = &keyExport{}
 	}
-	err := store.db.WithContext(ctx).First(target, "id = ? AND tenant_id = ? AND owner_account_id = ?", parts[2], parts[0], owner).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "id", Value: parts[2]}, clause.Eq{Column: "tenant_id", Value: parts[0]}, clause.Eq{Column: "owner_account_id", Value: owner}).First(target).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = failure(404, "integration_resource_not_found")
 	}

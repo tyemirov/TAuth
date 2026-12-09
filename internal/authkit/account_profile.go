@@ -142,7 +142,7 @@ func (store *DatabaseUserStore) CorrectAccountDisplayName(ctx context.Context, t
 	var profile AccountProfile
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := store.now().UTC().Unix()
-		result := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStateActive).
+		result := tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "account_state", Value: accountStateActive}).
 			Updates(map[string]interface{}{"user_display_name": name.value, "display_name_override": name.value, "last_updated_unix": now})
 		if result.Error != nil {
 			return result.Error

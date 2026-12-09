@@ -140,7 +140,8 @@ func TestOwnershipDatabaseConstraints(t *testing.T) {
 	accept(`INSERT INTO tenant_configurations(tenant_id,revision,configuration) VALUES('first',1,'{}')`)
 	accept(`INSERT INTO tenant_configurations(tenant_id,revision,configuration) VALUES('second',1,'{}')`)
 	accept(`INSERT INTO tenant_secrets(id,tenant_id,purpose,encrypted_value,encryption_key_id) VALUES('key','first','session','ciphertext','service')`)
-	accept(`INSERT INTO tenant_providers(tenant_id,revision,provider_type,public_settings,secret_id) VALUES('first',1,'google','{}','key')`)
-	reject(`INSERT INTO tenant_providers(tenant_id,revision,provider_type,public_settings,secret_id) VALUES('second',1,'google','{}','key')`)
+	accept(`INSERT INTO tenant_origins(tenant_id,revision,origin,provenance) VALUES('first',1,'https://app.example.com','import')`)
 	reject(`INSERT INTO tenant_origins(tenant_id,revision,origin,provenance) VALUES('first',2,'https://app.example.com','import')`)
+	reject(`INSERT INTO tenant_setup_checks(id,tenant_id,revision,state,created_at,evidence) VALUES('check','second',2,'passed','2026-12-09','[]')`)
+	reject(`DELETE FROM tenant_configurations WHERE tenant_id='first' AND revision=1`)
 }

@@ -59,6 +59,9 @@ func Render(reader io.Reader) ([]byte, error) {
 	document.Server.TenantEncryptionKey = "${TAUTH_TENANT_ENCRYPTION_KEY}"
 	document.Server.TrustedProxyHosts = []string{"${TAUTH_TRUSTED_PROXY_HOSTS}"}
 	document.Server.TrustedProxyLookupTimeout = "${TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT}"
+	// The deployment supplies the operator's Pingwin service, which sends email for every tenant.
+	document.EmailDelivery.ServerAddress = "${TAUTH_PINGWIN_ADDRESS}"
+	document.EmailDelivery.KeySetupURL = "${TAUTH_PINGWIN_KEY_SETUP_URL}"
 	document.Server.CORSAllowedOrigins = []string{"https://accounts.google.com"}
 	document.Server.EnableTenantHeaderOverride = true
 	payload, marshalErr := yaml.Marshal(document)
@@ -210,14 +213,11 @@ func (*challengeTokenDisclosureConstraint) UnmarshalJSON(data []byte) error {
 }
 
 type emailDeliveryResource struct {
-	ServerAddress            string            `json:"server_address"`
-	APIKey                   resourceReference `json:"api_key"`
-	EmailVerificationURL     string            `json:"email_verification_url"`
-	PasswordResetURL         string            `json:"password_reset_url"`
-	PasswordLinkURL          string            `json:"password_link_url"`
-	PasswordInvitationURL    string            `json:"password_invitation_url,omitempty"`
-	ConnectionTimeoutSeconds int               `json:"connection_timeout_seconds"`
-	OperationTimeoutSeconds  int               `json:"operation_timeout_seconds"`
+	APIKey                resourceReference `json:"api_key"`
+	EmailVerificationURL  string            `json:"email_verification_url"`
+	PasswordResetURL      string            `json:"password_reset_url"`
+	PasswordLinkURL       string            `json:"password_link_url"`
+	PasswordInvitationURL string            `json:"password_invitation_url,omitempty"`
 }
 
 type passwordSignup struct {
@@ -291,9 +291,19 @@ type tenantOAuthGrant struct {
 }
 
 type nativeDocument struct {
-	Server  nativeServer       `yaml:"server"`
-	OAuth   *nativeOAuthServer `yaml:"oauth,omitempty"`
-	Tenants []nativeTenant     `yaml:"tenants,omitempty"`
+	Server        nativeServer        `yaml:"server"`
+	EmailDelivery nativeEmailDelivery `yaml:"email_delivery"`
+	OAuth         *nativeOAuthServer  `yaml:"oauth,omitempty"`
+	Tenants       []nativeTenant      `yaml:"tenants,omitempty"`
+}
+
+// nativeEmailDelivery names the operator's Pingwin service. Validation uses a loopback address;
+// the rendered artifact reads the deployment's address.
+type nativeEmailDelivery struct {
+	ServerAddress            string `yaml:"server_address"`
+	ConnectionTimeoutSeconds int    `yaml:"connection_timeout_seconds"`
+	OperationTimeoutSeconds  int    `yaml:"operation_timeout_seconds"`
+	KeySetupURL              string `yaml:"key_setup_url,omitempty"`
 }
 
 type nativeServer struct {
@@ -360,22 +370,19 @@ type nativeAppleOAuth struct {
 }
 
 type nativeAccountManagement struct {
-	Enabled              bool                 `yaml:"enabled"`
-	PasswordSignup       passwordSignup       `yaml:"password_signup"`
-	EmailVerificationTTL string               `yaml:"email_verification_ttl"`
-	EmailDelivery        *nativeEmailDelivery `yaml:"email_delivery,omitempty"`
-	PasswordResetTTL     string               `yaml:"password_reset_ttl"`
+	Enabled              bool                       `yaml:"enabled"`
+	PasswordSignup       passwordSignup             `yaml:"password_signup"`
+	EmailVerificationTTL string                     `yaml:"email_verification_ttl"`
+	EmailDelivery        *nativeTenantEmailDelivery `yaml:"email_delivery,omitempty"`
+	PasswordResetTTL     string                     `yaml:"password_reset_ttl"`
 }
 
-type nativeEmailDelivery struct {
-	ServerAddress            string `yaml:"server_address"`
-	APIKey                   string `yaml:"api_key"`
-	EmailVerificationURL     string `yaml:"email_verification_url"`
-	PasswordResetURL         string `yaml:"password_reset_url"`
-	PasswordLinkURL          string `yaml:"password_link_url"`
-	PasswordInvitationURL    string `yaml:"password_invitation_url,omitempty"`
-	ConnectionTimeoutSeconds int    `yaml:"connection_timeout_seconds"`
-	OperationTimeoutSeconds  int    `yaml:"operation_timeout_seconds"`
+type nativeTenantEmailDelivery struct {
+	APIKey                string `yaml:"api_key"`
+	EmailVerificationURL  string `yaml:"email_verification_url"`
+	PasswordResetURL      string `yaml:"password_reset_url"`
+	PasswordLinkURL       string `yaml:"password_link_url"`
+	PasswordInvitationURL string `yaml:"password_invitation_url,omitempty"`
 }
 
 type nativePasswordAuth struct {
@@ -427,7 +434,8 @@ func buildDocument(renderRequest request) (nativeDocument, error) {
 			EnableCORS:                  true,
 			CORSAllowedOriginExceptions: []string{"https://accounts.google.com"},
 		},
-		Tenants: []nativeTenant{},
+		EmailDelivery: nativeEmailDelivery{ServerAddress: "localhost:50051", ConnectionTimeoutSeconds: 3, OperationTimeoutSeconds: 5},
+		Tenants:       []nativeTenant{},
 	}
 	originSet := map[string]struct{}{"https://accounts.google.com": {}}
 	identities := make(map[string]struct{}, len(renderRequest.Contributions))
@@ -620,15 +628,12 @@ func buildTenant(item contribution) (nativeTenant, error) {
 			if outputErr != nil {
 				return nativeTenant{}, outputErr
 			}
-			nativeAccount.EmailDelivery = &nativeEmailDelivery{
-				ServerAddress:            account.EmailDelivery.ServerAddress,
-				APIKey:                   apiKey,
-				EmailVerificationURL:     account.EmailDelivery.EmailVerificationURL,
-				PasswordResetURL:         account.EmailDelivery.PasswordResetURL,
-				PasswordLinkURL:          account.EmailDelivery.PasswordLinkURL,
-				PasswordInvitationURL:    account.EmailDelivery.PasswordInvitationURL,
-				ConnectionTimeoutSeconds: account.EmailDelivery.ConnectionTimeoutSeconds,
-				OperationTimeoutSeconds:  account.EmailDelivery.OperationTimeoutSeconds,
+			nativeAccount.EmailDelivery = &nativeTenantEmailDelivery{
+				APIKey:                apiKey,
+				EmailVerificationURL:  account.EmailDelivery.EmailVerificationURL,
+				PasswordResetURL:      account.EmailDelivery.PasswordResetURL,
+				PasswordLinkURL:       account.EmailDelivery.PasswordLinkURL,
+				PasswordInvitationURL: account.EmailDelivery.PasswordInvitationURL,
 			}
 		}
 		tenant.AccountManagement = nativeAccount

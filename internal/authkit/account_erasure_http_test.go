@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type erasureHTTPFixture struct {
@@ -557,7 +558,7 @@ func TestAccountErasureHTTPAutomaticSchemaSevenMigration(t *testing.T) {
 	if err := fixture.accounts.db.Migrator().DropTable(&databaseAccountErasure{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.accounts.db.Model(&schemaMigrationRecord{}).Where(schemaMigrationLookupByName, userStoreErrorPrefix).Update("version", 7).Error; err != nil {
+	if err := fixture.accounts.db.Model(&schemaMigrationRecord{}).Where(clause.Eq{Column: schemaMigrationNameColumn, Value: userStoreErrorPrefix}).Update("version", 7).Error; err != nil {
 		t.Fatal(err)
 	}
 	handle, err := fixture.accounts.db.DB()
@@ -576,7 +577,7 @@ func TestAccountErasureHTTPAutomaticSchemaSevenMigration(t *testing.T) {
 		t.Fatalf("migration lost account: %+v %v", profile, err)
 	}
 	var marker schemaMigrationRecord
-	if err := reopened.db.Where(schemaMigrationLookupByName, userStoreErrorPrefix).Take(&marker).Error; err != nil || marker.Version != userStoreSchemaVersion {
+	if err := reopened.db.Where(clause.Eq{Column: schemaMigrationNameColumn, Value: userStoreErrorPrefix}).Take(&marker).Error; err != nil || marker.Version != userStoreSchemaVersion {
 		t.Fatalf("migration marker: %+v %v", marker, err)
 	}
 	router := gin.New()
@@ -604,7 +605,8 @@ func TestAccountErasureHTTPResetCreationRace(t *testing.T) {
 			release := make(chan struct{})
 			var once sync.Once
 			if err := fixture.accounts.db.Callback().Query().After("gorm:query").Register("fixture:pause_reset_lookup", func(db *gorm.DB) {
-				if _, ok := db.Statement.Dest.(*passwordCredentialRecord); ok {
+				// Subquery rendering runs query callbacks in dry-run mode; pause only the executed lookup.
+				if _, ok := db.Statement.Dest.(*passwordCredentialRecord); ok && !db.DryRun {
 					once.Do(func() { close(entered); <-release })
 				}
 			}); err != nil {

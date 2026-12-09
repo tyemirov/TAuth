@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -338,7 +339,7 @@ func (coordinator *AccountErasureCoordinator) Resume(ctx context.Context) error 
 	}
 	now := coordinator.accounts.now().UTC().Unix()
 	var jobs []databaseAccountErasure
-	err := coordinator.accounts.db.WithContext(ctx).Where("state <> ? AND next_attempt_unix <= ? AND lease_until_unix <= ?", erasureCompleted, now, now).Order("next_attempt_unix, created_unix").Limit(erasureBatchSize).Find(&jobs).Error
+	err := coordinator.accounts.db.WithContext(ctx).Where(clause.Neq{Column: "state", Value: erasureCompleted}, clause.Lte{Column: "next_attempt_unix", Value: now}, clause.Lte{Column: "lease_until_unix", Value: now}).Order(clause.OrderByColumn{Column: clause.Column{Name: "next_attempt_unix"}}).Order(clause.OrderByColumn{Column: clause.Column{Name: "created_unix"}}).Limit(erasureBatchSize).Find(&jobs).Error
 	if err != nil {
 		return fmt.Errorf("account.erasure.resume_lookup: %w", err)
 	}
@@ -368,7 +369,7 @@ func (coordinator *AccountErasureCoordinator) Run(ctx context.Context, report fu
 }
 
 func lockActiveAccount(ctx context.Context, tx *gorm.DB, tenantID, accountID string) error {
-	result := tx.WithContext(ctx).Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStateActive).Update("last_updated_unix", gorm.Expr("last_updated_unix"))
+	result := tx.WithContext(ctx).Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "account_state", Value: accountStateActive}).Update("last_updated_unix", clause.Column{Name: "last_updated_unix"})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -380,7 +381,7 @@ func lockActiveAccount(ctx context.Context, tx *gorm.DB, tenantID, accountID str
 
 // RequireActiveAccountWrite reserves the canonical public subject for an atomic dependent write.
 func RequireActiveAccountWrite(ctx context.Context, tx *gorm.DB, tenantID, userID string) error {
-	result := tx.WithContext(ctx).Model(&databaseAccountRecord{}).Where("tenant_id = ? AND user_id = ? AND account_state = ?", tenantID, userID, accountStateActive).Update("last_updated_unix", gorm.Expr("last_updated_unix"))
+	result := tx.WithContext(ctx).Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: userID}, clause.Eq{Column: "account_state", Value: accountStateActive}).Update("last_updated_unix", clause.Column{Name: "last_updated_unix"})
 	if result.Error != nil {
 		return result.Error
 	}

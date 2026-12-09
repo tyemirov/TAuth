@@ -53,7 +53,7 @@ func (store *DatabaseUserStore) SaveGitHubCredential(ctx context.Context, tenant
 // LoadGitHubCredential retrieves ciphertext for one exact identity.
 func (store *DatabaseUserStore) LoadGitHubCredential(ctx context.Context, tenantID, userID string) ([]byte, error) {
 	var record databaseGitHubCredential
-	err := store.db.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Take(&record).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: userID}).Take(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrGitHubCredentialMissing
 	}

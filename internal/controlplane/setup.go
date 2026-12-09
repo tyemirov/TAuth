@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tyemirov/tauth/internal/authkit"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // AddressResolver resolves the external destination before a bounded probe.
@@ -57,12 +58,12 @@ type setupEvidence struct {
 	Code   string `json:"code"`
 }
 type setupCheck struct {
-	ID        string          `json:"id"`
-	TenantID  string          `json:"tenant_id"`
-	Revision  int64           `json:"revision"`
-	State     string          `json:"state"`
-	CreatedAt time.Time       `json:"created_at"`
-	Evidence  []setupEvidence `json:"evidence" gorm:"serializer:json"`
+	ID        string          `json:"id" gorm:"primaryKey"`
+	TenantID  string          `json:"tenant_id" gorm:"not null"`
+	Revision  int64           `json:"revision" gorm:"not null"`
+	State     string          `json:"state" gorm:"not null"`
+	CreatedAt time.Time       `json:"created_at" gorm:"not null"`
+	Evidence  []setupEvidence `json:"evidence" gorm:"serializer:json;not null"`
 }
 
 func (setupCheck) TableName() string { return "tenant_setup_checks" }
@@ -193,7 +194,7 @@ func (management *Management) setupCheck(ctx *gin.Context, owner string, id stri
 	defer management.mutation.Unlock()
 	store := management.store
 	var receipt receiptRecord
-	err = store.db.WithContext(ctx.Request.Context()).First(&receipt, "owner_account_id = ? AND path = ? AND key = ?", owner, ctx.Request.URL.Path, key).Error
+	err = store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "owner_account_id", Value: owner}, clause.Eq{Column: "path", Value: ctx.Request.URL.Path}, clause.Eq{Column: "key", Value: key}).First(&receipt).Error
 	if err == nil {
 		if receipt.Digest != digest {
 			respondError(ctx, failure(409, "idempotency_conflict"))
@@ -224,7 +225,7 @@ func (management *Management) setupCheck(ctx *gin.Context, owner string, id stri
 		return
 	}
 	var recent int64
-	if err := store.db.WithContext(ctx.Request.Context()).Model(&auditEvent{}).Where("actor_account_id = ? AND created_at > ?", owner, management.now().UTC().Add(-time.Minute)).Count(&recent).Error; err != nil {
+	if err := store.db.WithContext(ctx.Request.Context()).Model(&auditEvent{}).Where(clause.Eq{Column: "actor_account_id", Value: owner}, clause.Gt{Column: "created_at", Value: management.now().UTC().Add(-time.Minute)}).Count(&recent).Error; err != nil {
 		respondError(ctx, err)
 		return
 	}

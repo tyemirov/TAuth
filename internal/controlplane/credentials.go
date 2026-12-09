@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const CredentialsPath = "/api/management/provisioning-credentials"
@@ -25,20 +26,37 @@ type credentialInput struct {
 	AllowCreate bool     `json:"allow_create"`
 }
 type provisioningCredential struct {
-	AppID          string     `json:"app_id"`
-	Name           string     `json:"name"`
-	Operations     []string   `json:"operations" gorm:"serializer:json"`
-	TenantIDs      []string   `json:"tenant_ids" gorm:"serializer:json"`
-	AllowCreate    bool       `json:"allow_create"`
-	ID             string     `json:"id"`
-	OwnerAccountID string     `json:"-"`
-	Digest         string     `json:"-"`
-	CreatedAt      time.Time  `json:"created_at"`
+	AppID          string     `json:"app_id" gorm:"not null"`
+	Name           string     `json:"name" gorm:"not null"`
+	Operations     []string   `json:"operations" gorm:"serializer:json;not null"`
+	TenantIDs      []string   `json:"tenant_ids" gorm:"serializer:json;not null"`
+	AllowCreate    bool       `json:"allow_create" gorm:"not null"`
+	ID             string     `json:"id" gorm:"primaryKey"`
+	OwnerAccountID string     `json:"-" gorm:"not null"`
+	Digest         string     `json:"-" gorm:"not null;uniqueIndex"`
+	CreatedAt      time.Time  `json:"created_at" gorm:"not null"`
 	RevokedAt      *time.Time `json:"revoked_at"`
 	Token          string     `json:"token,omitempty" gorm:"-"`
+	Owner          *Owner     `json:"-" gorm:"foreignKey:OwnerAccountID;references:ID"`
+	App            *appRecord `json:"-" gorm:"foreignKey:AppID,OwnerAccountID;references:ID,OwnerAccountID;constraint:OnDelete:RESTRICT"`
 }
 
 func (provisioningCredential) TableName() string { return "provisioning_credentials" }
+
+// accountAuditEvent records an owner-account operation. It names no tenant. An App change records the App version as its revision.
+type accountAuditEvent struct {
+	ID             string `gorm:"primaryKey"`
+	ActorAccountID string `gorm:"not null"`
+	TenantID       *string
+	Operation      string `gorm:"not null"`
+	Revision       *int64
+	Result         string        `gorm:"not null"`
+	CreatedAt      time.Time     `gorm:"not null"`
+	Actor          *Owner        `json:"-" gorm:"foreignKey:ActorAccountID;references:ID;constraint:OnDelete:RESTRICT"`
+	Tenant         *tenantRecord `json:"-" gorm:"foreignKey:TenantID;references:ID;constraint:OnDelete:RESTRICT"`
+}
+
+func (accountAuditEvent) TableName() string { return "tenant_audit_events" }
 func (store *Store) digest(value []byte) string {
 	mac := hmac.New(sha256.New, store.digestKey)
 	_, _ = mac.Write(value)
@@ -49,7 +67,7 @@ func (store *Store) credential(ctx context.Context, authorization string) (provi
 	if !strings.HasPrefix(authorization, "Bearer tauthp_") || len(authorization) > 160 {
 		return row, failure(401, "provisioning_credential_invalid")
 	}
-	err := store.db.WithContext(ctx).First(&row, "digest = ? AND revoked_at IS NULL", store.digest([]byte(strings.TrimPrefix(authorization, "Bearer ")))).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "digest", Value: store.digest([]byte(strings.TrimPrefix(authorization, "Bearer ")))}, clause.Eq{Column: "revoked_at", Value: nil}).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = failure(401, "provisioning_credential_invalid")
 	}
@@ -106,7 +124,7 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 	if ctx.Request.Method == "GET" || ctx.Request.Method == "HEAD" {
 		if id != "" {
 			var row provisioningCredential
-			err := store.db.WithContext(ctx.Request.Context()).First(&row, "id = ? AND owner_account_id = ?", id, owner.ID).Error
+			err := store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "id", Value: id}, clause.Eq{Column: "owner_account_id", Value: owner.ID}).First(&row).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				err = failure(404, "credential_not_found")
 			}
@@ -123,7 +141,7 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 			return
 		}
 		rows := []provisioningCredential{}
-		err = store.db.WithContext(ctx.Request.Context()).Where("owner_account_id = ? AND id > ?", owner.ID, cursor).Order("id").Limit(limit + 1).Find(&rows).Error
+		err = store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}, clause.Gt{Column: "id", Value: cursor}).Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Limit(limit + 1).Find(&rows).Error
 		if err != nil {
 			respondError(ctx, err)
 			return
@@ -140,11 +158,11 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 		management.mutation.Lock()
 		defer management.mutation.Unlock()
 		err := store.db.WithContext(ctx.Request.Context()).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Model(&consoleBootstrap{}).Where("id = ?", ConsoleTenantID).Update("id", ConsoleTenantID).Error; err != nil {
+			if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
 				return err
 			}
 			var row provisioningCredential
-			err := tx.First(&row, "id = ? AND owner_account_id = ?", id, owner.ID).Error
+			err := tx.Where(clause.Eq{Column: "id", Value: id}, clause.Eq{Column: "owner_account_id", Value: owner.ID}).First(&row).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return failure(404, "credential_not_found")
 			}
@@ -157,10 +175,10 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 			if err := management.checkMutationRate(tx, owner.ID); err != nil {
 				return err
 			}
-			if err := tx.Model(&provisioningCredential{}).Where("id = ?", id).Update("revoked_at", management.now().UTC()).Error; err != nil {
+			if err := tx.Model(&provisioningCredential{}).Where(clause.Eq{Column: "id", Value: id}).Update("revoked_at", management.now().UTC()).Error; err != nil {
 				return err
 			}
-			return tx.Exec("INSERT INTO tenant_audit_events (id, actor_account_id, tenant_id, operation, result, created_at) VALUES (?, ?, NULL, ?, ?, ?)", newID(), owner.ID, "credential.revoke", "success", management.now().UTC()).Error
+			return tx.Create(&accountAuditEvent{ID: newID(), ActorAccountID: owner.ID, Operation: "credential.revoke", Result: "success", CreatedAt: management.now().UTC()}).Error
 		})
 		if err != nil {
 			respondError(ctx, err)
@@ -211,11 +229,11 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 	digest := store.digest(encoded)
 	var result provisioningCredential
 	err = store.db.WithContext(ctx.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&consoleBootstrap{}).Where("id = ?", ConsoleTenantID).Update("id", ConsoleTenantID).Error; err != nil {
+		if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
 			return err
 		}
 		var receipt receiptRecord
-		err := tx.First(&receipt, "owner_account_id = ? AND path = ? AND key = ?", owner.ID, CredentialsPath, key).Error
+		err := tx.Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}, clause.Eq{Column: "path", Value: CredentialsPath}, clause.Eq{Column: "key", Value: key}).First(&receipt).Error
 		if err == nil {
 			if receipt.Digest != digest {
 				return failure(409, "idempotency_conflict")
@@ -229,15 +247,23 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 			return err
 		}
 		cutoff := management.now().UTC().Add(-30 * 24 * time.Hour)
-		expired := tx.Model(&provisioningCredential{}).Select("'"+CredentialsPath+"/' || id").Where("owner_account_id = ? AND revoked_at < ?", owner.ID, cutoff)
-		if err := tx.Where("owner_account_id = ? AND path = ? AND location IN (?)", owner.ID, CredentialsPath, expired).Delete(&receiptRecord{}).Error; err != nil {
+		// A credential revoked before the cutoff stays expired, so the IDs read here match the delete below.
+		var expiredIDs []string
+		if err := tx.Model(&provisioningCredential{}).Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}, clause.Lt{Column: "revoked_at", Value: cutoff}).Pluck("id", &expiredIDs).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("owner_account_id = ? AND revoked_at < ?", owner.ID, cutoff).Delete(&provisioningCredential{}).Error; err != nil {
+		expiredLocations := make([]any, 0, len(expiredIDs))
+		for _, id := range expiredIDs {
+			expiredLocations = append(expiredLocations, CredentialsPath+"/"+id)
+		}
+		if err := tx.Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}, clause.Eq{Column: "path", Value: CredentialsPath}, clause.IN{Column: "location", Values: expiredLocations}).Delete(&receiptRecord{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}, clause.Lt{Column: "revoked_at", Value: cutoff}).Delete(&provisioningCredential{}).Error; err != nil {
 			return err
 		}
 		var retained int64
-		if err := tx.Model(&provisioningCredential{}).Where("owner_account_id = ?", owner.ID).Count(&retained).Error; err != nil {
+		if err := tx.Model(&provisioningCredential{}).Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}).Count(&retained).Error; err != nil {
 			return err
 		}
 		if retained >= 1000 {
@@ -257,7 +283,7 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 			}
 		}
 		var count int64
-		if err := tx.Model(&provisioningCredential{}).Where("owner_account_id = ? AND revoked_at IS NULL", owner.ID).Count(&count).Error; err != nil {
+		if err := tx.Model(&provisioningCredential{}).Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}, clause.Eq{Column: "revoked_at", Value: nil}).Count(&count).Error; err != nil {
 			return err
 		}
 		if count >= 20 {
@@ -275,7 +301,7 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 		if err := tx.Create(&receiptRecord{OwnerAccountID: owner.ID, Path: CredentialsPath, Key: key, Digest: digest, Response: string(encoded), Status: 201, Location: CredentialsPath + "/" + result.ID}).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec("INSERT INTO tenant_audit_events (id, actor_account_id, tenant_id, operation, result, created_at) VALUES (?, ?, NULL, ?, ?, ?)", newID(), owner.ID, "credential.create", "success", management.now().UTC()).Error; err != nil {
+		if err := tx.Create(&accountAuditEvent{ID: newID(), ActorAccountID: owner.ID, Operation: "credential.create", Result: "success", CreatedAt: management.now().UTC()}).Error; err != nil {
 			return err
 		}
 		result.Token = token
@@ -288,11 +314,19 @@ func (management *Management) credentials(ctx *gin.Context, owner Owner) {
 	respond(ctx, resourceResult{Status: 201, Body: result, Location: CredentialsPath + "/" + result.ID})
 }
 
+func tenantIDValues(tenantIDs []string) []any {
+	values := make([]any, 0, len(tenantIDs))
+	for _, tenantID := range tenantIDs {
+		values = append(values, tenantID)
+	}
+	return values
+}
+
 func credentialTenantScope(ctx *gin.Context) func(*gorm.DB) *gorm.DB {
 	principal := provisioningPrincipal(ctx)
 	return func(query *gorm.DB) *gorm.DB {
 		if principal != nil {
-			return query.Where("id IN ?", principal.TenantIDs)
+			return query.Where(clause.IN{Column: "id", Values: tenantIDValues(principal.TenantIDs)})
 		}
 		return query
 	}

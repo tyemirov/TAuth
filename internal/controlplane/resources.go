@@ -32,7 +32,7 @@ func (auditEvent) TableName() string { return "tenant_audit_events" }
 func (management *Management) read(ctx *gin.Context, owner string, parts []string) (resourceResult, error) {
 	if len(parts) == 3 && parts[1] == "setup-checks" {
 		var row setupCheck
-		err := management.store.db.WithContext(ctx.Request.Context()).First(&row, "id = ? AND tenant_id = ?", parts[2], parts[0]).Error
+		err := management.store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "id", Value: parts[2]}, clause.Eq{Column: "tenant_id", Value: parts[0]}).First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = failure(404, "setup_check_not_found")
 		}
@@ -48,7 +48,7 @@ func (management *Management) read(ctx *gin.Context, owner string, parts []strin
 		return resourceResult{Status: 200, Body: row, ETag: tenantETag(row.Version)}, err
 	}
 	if len(parts) == 3 && parts[1] == "configuration" && parts[2] == providerResourceSegment {
-		return store.readProviders(ctx, owner, parts[0])
+		return store.readProviders(ctx, owner, parts[0], management.emailKeySetupURL)
 	}
 	if len(parts) == 2 && parts[1] == "configuration" {
 		view, err := store.configurationView(ctx.Request.Context(), parts[0])
@@ -56,7 +56,7 @@ func (management *Management) read(ctx *gin.Context, owner string, parts []strin
 	}
 	if len(parts) == 5 {
 		var row originVerification
-		err := store.db.WithContext(ctx.Request.Context()).First(&row, "tenant_id = ? AND proof_id = ? AND id = ?", parts[0], parts[2], parts[4]).Error
+		err := store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "tenant_id", Value: parts[0]}, clause.Eq{Column: "proof_id", Value: parts[2]}, clause.Eq{Column: "id", Value: parts[4]}).First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = failure(404, "verification_not_found")
 		}
@@ -64,7 +64,7 @@ func (management *Management) read(ctx *gin.Context, owner string, parts []strin
 	}
 	if len(parts) == 3 && parts[1] == "origin-proofs" {
 		var row originProof
-		err := store.db.WithContext(ctx.Request.Context()).First(&row, "tenant_id = ? AND id = ?", parts[0], parts[2]).Error
+		err := store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "tenant_id", Value: parts[0]}, clause.Eq{Column: "id", Value: parts[2]}).First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = failure(404, "proof_not_found")
 		}
@@ -72,7 +72,7 @@ func (management *Management) read(ctx *gin.Context, owner string, parts []strin
 	}
 	if len(parts) == 3 {
 		var row activation
-		err := store.db.WithContext(ctx.Request.Context()).First(&row, "tenant_id = ? AND id = ?", parts[0], parts[2]).Error
+		err := store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "tenant_id", Value: parts[0]}, clause.Eq{Column: "id", Value: parts[2]}).First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = failure(404, "activation_not_found")
 		}
@@ -82,7 +82,7 @@ func (management *Management) read(ctx *gin.Context, owner string, parts []strin
 	if err != nil {
 		return resourceResult{}, err
 	}
-	query := store.db.WithContext(ctx.Request.Context()).Where("id > ?", cursor).Order("id").Limit(limit + 1)
+	query := store.db.WithContext(ctx.Request.Context()).Where(clause.Gt{Column: "id", Value: cursor}).Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Limit(limit + 1)
 	var items any
 	var next string
 	if len(parts) == 0 {
@@ -91,9 +91,9 @@ func (management *Management) read(ctx *gin.Context, owner string, parts []strin
 			if _, err := store.app(ctx.Request.Context(), owner, appID); err != nil {
 				return resourceResult{}, err
 			}
-			query = query.Where("app_id = ?", appID)
+			query = query.Where(clause.Eq{Column: "app_id", Value: appID})
 		}
-		if err := query.Where("owner_account_id = ?", owner).Scopes(credentialTenantScope(ctx)).Find(&rows).Error; err != nil {
+		if err := query.Where(clause.Eq{Column: "owner_account_id", Value: owner}).Scopes(credentialTenantScope(ctx)).Find(&rows).Error; err != nil {
 			return resourceResult{}, err
 		}
 		if len(rows) > limit {
@@ -102,7 +102,7 @@ func (management *Management) read(ctx *gin.Context, owner string, parts []strin
 		}
 		items = rows
 	} else {
-		query = query.Where("tenant_id = ?", parts[0])
+		query = query.Where(clause.Eq{Column: "tenant_id", Value: parts[0]})
 		switch parts[1] {
 		case "origin-proofs":
 			rows := []originProof{}
@@ -191,7 +191,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			return result, nil, "", err
 		}
 		var count int64
-		if err := store.db.Model(&tenantRecord{}).Where("owner_account_id = ?", owner).Count(&count).Error; err != nil {
+		if err := store.db.Model(&tenantRecord{}).Where(clause.Eq{Column: "owner_account_id", Value: owner}).Count(&count).Error; err != nil {
 			return result, nil, "", err
 		}
 		if count >= maxTenantsPerOwner {
@@ -210,7 +210,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			row.ID = body.ID
 		}
 		var existing int64
-		if err := store.db.Model(&tenantRecord{}).Where("id = ?", row.ID).Count(&existing).Error; err != nil {
+		if err := store.db.Model(&tenantRecord{}).Where(clause.Eq{Column: "id", Value: row.ID}).Count(&existing).Error; err != nil {
 			return result, nil, "", err
 		}
 		if existing > 0 {
@@ -225,7 +225,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			if err != nil {
 				return result, nil, "", err
 			}
-			if err := store.db.Model(&provisioningCredential{}).Where("id = ?", principal.ID).Update("tenant_ids", string(encoded)).Error; err != nil {
+			if err := store.db.Model(&provisioningCredential{}).Where(clause.Eq{Column: "id", Value: principal.ID}).Update("tenant_ids", string(encoded)).Error; err != nil {
 				return result, nil, "", err
 			}
 		}
@@ -243,7 +243,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 				return result, nil, "", err
 			}
 			record := configurationRecord{TenantID: row.ID, Revision: 1, LocalDevelopment: local}
-			if err := store.db.Model(&configurationRecord{}).Where("tenant_id = ? AND revision = ?", row.ID, 1).Update("local_development", local).Error; err != nil {
+			if err := store.db.Model(&configurationRecord{}).Where(clause.Eq{Column: "tenant_id", Value: row.ID}, clause.Eq{Column: "revision", Value: 1}).Update("local_development", local).Error; err != nil {
 				return result, nil, "", err
 			}
 			var err error
@@ -260,7 +260,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		return resourceResult{Status: 201, Body: row, Location: TenantsPath + "/" + row.ID, ETag: tenantETag(row.Version)}, candidate, "", nil
 	}
 	if len(parts) == 3 && parts[1] == "configuration" && parts[2] == providerResourceSegment {
-		result, err := store.writeProviders(ctx, owner, parts[0], data)
+		result, err := store.writeProviders(ctx, owner, parts[0], management.emailKeySetupURL, data)
 		return result, nil, "", err
 	}
 	row, err := store.tenant(ctx.Request.Context(), owner, parts[0])
@@ -306,7 +306,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			suspended = row.ID
 		}
 		row.Version++
-		if err := store.db.Model(&tenantRecord{}).Where("id = ?", row.ID).Updates(map[string]any{"name": row.Name, "environment": row.Environment, "state": row.State, "suspension_pending": row.SuspensionPending, "version": row.Version, "updated_at": management.now().UTC()}).Error; err != nil {
+		if err := store.db.Model(&tenantRecord{}).Where(clause.Eq{Column: "id", Value: row.ID}).Updates(map[string]any{"name": row.Name, "environment": row.Environment, "state": row.State, "suspension_pending": row.SuspensionPending, "version": row.Version}).Error; err != nil {
 			return result, nil, "", err
 		}
 		if suspended != "" {
@@ -389,6 +389,20 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 				file.AllowInsecureHTTP = false
 			}
 			file.DisplayName = row.Name
+			// The customer API forwards the Apple callback, so the callback follows a changed origin.
+			// Other edits keep the registered callback. A provisioning contribution owns the
+			// callback of a bound tenant.
+			if input.APIBaseURL != record.APIBaseURL {
+				bound, err := store.provisioningBound(ctx.Request.Context(), row.ID)
+				if err != nil {
+					return result, nil, "", err
+				}
+				if !bound {
+					if err := deriveAppleRedirectURI(&file, input.APIBaseURL); err != nil {
+						return result, nil, "", err
+					}
+				}
+			}
 		}
 		if input.PasswordPolicy != nil {
 			file.PasswordAuth.Policy = *input.PasswordPolicy
@@ -444,7 +458,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 func (store *Store) RevokeSuspended(ctx context.Context, id string) error {
 	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row tenantRecord
-		if err := tx.First(&row, "id = ? AND state = ?", id, "suspended").Error; err != nil {
+		if err := tx.Where(clause.Eq{Column: "id", Value: id}, clause.Eq{Column: "state", Value: "suspended"}).First(&row).Error; err != nil {
 			return err
 		}
 		if err := authkit.RevokeTenantSessions(ctx, tx, id); err != nil {
@@ -453,7 +467,7 @@ func (store *Store) RevokeSuspended(ctx context.Context, id string) error {
 		if err := oauthserver.RevokeTenantGrants(ctx, tx, id, time.Now().UTC().Unix()); err != nil {
 			return err
 		}
-		if err := tx.Model(&tenantRecord{}).Where("id = ?", id).Update("suspension_pending", false).Error; err != nil {
+		if err := tx.Model(&tenantRecord{}).Where(clause.Eq{Column: "id", Value: id}).Update("suspension_pending", false).Error; err != nil {
 			return err
 		}
 		return store.local(tx).audit(ctx, row.OwnerAccountID, id, "tenant.suspended", "succeeded", 0)
@@ -461,7 +475,7 @@ func (store *Store) RevokeSuspended(ctx context.Context, id string) error {
 }
 func (store *Store) ResumeSuspensions(ctx context.Context) error {
 	var rows []tenantRecord
-	if err := store.db.WithContext(ctx).Where("state = ?", "suspended").Find(&rows).Error; err != nil {
+	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "state", Value: "suspended"}).Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {

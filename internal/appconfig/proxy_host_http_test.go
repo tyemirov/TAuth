@@ -7,7 +7,7 @@ import (
 )
 
 func TestProxyHostHTTPConfiguration(t *testing.T) {
-	config, err := ParseConfig([]byte("server:\n  trusted_proxy_hosts: [localhost]\n  trusted_proxy_lookup_timeout: 1s\n"))
+	config, err := ParseConfig([]byte("server:\n  trusted_proxy_hosts: [localhost]\n  trusted_proxy_lookup_timeout: 1s\n" + testEmailDeliveryYAML))
 	if err != nil {
 		t.Fatal(err)
 	}

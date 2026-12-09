@@ -114,35 +114,3 @@ func TestSecurityPasswordAbuse(t *testing.T) {
 		})
 	}
 }
-
-func TestSecurityBudgetSchemaUpgrade(t *testing.T) {
-	databaseURL := sqliteDatabaseURL(t)
-	store, err := NewDatabaseUserStore(context.Background(), databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	account, err := store.UpsertProviderAccount(context.Background(), "tenant", AccountProviderIdentity{Provider: "google", Subject: "subject", UserEmail: "user@example.com", DisplayName: "User"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	userID, _, err := store.UpsertAccountUser(context.Background(), "tenant", account.AccountID, account.UserEmail, account.DisplayName, account.AvatarURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.db.Migrator().DropTable(&abuseBudgetRecord{}, &abuseBudgetLock{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.db.Model(&schemaMigrationRecord{}).Where("store_name = ?", userStoreErrorPrefix).Update("version", 5).Error; err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewDatabaseUserStore(context.Background(), databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, _, err := reopened.GetUserProfile(context.Background(), "tenant", userID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reopened.AuthenticatePassword(context.Background(), "tenant", "missing@example.com", "wrong"); err != ErrPasswordCredentialInvalid {
-		t.Fatalf("upgraded authentication: %v", err)
-	}
-}

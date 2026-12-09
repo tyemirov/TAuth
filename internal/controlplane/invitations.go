@@ -40,34 +40,71 @@ type invitationRequest struct {
 }
 
 type invitationCollection struct {
-	Enabled           bool                         `json:"enabled"`
-	Items             []authkit.PasswordInvitation `json:"items"`
-	UnavailableReason invitationUnavailableReason  `json:"unavailable_reason,omitempty"`
+	Enabled      bool                         `json:"enabled"`
+	Items        []authkit.PasswordInvitation `json:"items"`
+	Requirements []invitationRequirement      `json:"requirements"`
 }
 
-type invitationUnavailableReason string
+// invitationRequirement names one unmet invitation setup step.
+type invitationRequirement string
 
 const (
-	invitationAvailable       invitationUnavailableReason = ""
-	invitationInactive        invitationUnavailableReason = "configuration_inactive"
-	invitationPasswordOff     invitationUnavailableReason = "password_disabled"
-	invitationDeliveryMissing invitationUnavailableReason = "email_delivery_required"
-	invitationURLMissing      invitationUnavailableReason = "invitation_url_required"
+	invitationPasswordOff     invitationRequirement = "password_disabled"
+	invitationDeliveryMissing invitationRequirement = "email_delivery_required"
+	invitationURLMissing      invitationRequirement = "invitation_url_required"
+	invitationInactive        invitationRequirement = "configuration_inactive"
 )
 
-func invitationAvailability(file tenants.FileTenant) invitationUnavailableReason {
+// invitationSettingsMissing lists the unmet invitation settings of one configuration in setup order.
+func invitationSettingsMissing(file tenants.FileTenant) []invitationRequirement {
 	delivery := file.AccountManagement.EmailDelivery
-	switch {
-	case !file.SignInMethods().Password:
-		return invitationPasswordOff
-	case strings.TrimSpace(delivery.ServerAddress) == "" || strings.TrimSpace(delivery.APIKey) == "" ||
-		delivery.ConnectionTimeoutSeconds <= 0 || delivery.OperationTimeoutSeconds <= 0:
-		return invitationDeliveryMissing
-	case strings.TrimSpace(delivery.PasswordInvitationURL) == "":
-		return invitationURLMissing
-	default:
-		return invitationAvailable
+	missing := []invitationRequirement{}
+	if !file.SignInMethods().Password {
+		missing = append(missing, invitationPasswordOff)
 	}
+	if strings.TrimSpace(delivery.APIKey) == "" {
+		missing = append(missing, invitationDeliveryMissing)
+	}
+	if strings.TrimSpace(delivery.PasswordInvitationURL) == "" {
+		missing = append(missing, invitationURLMissing)
+	}
+	return missing
+}
+
+type invitationReadiness struct {
+	tenant tenantRecord
+	// enabled reports whether the active configuration sends invitations.
+	enabled bool
+	// active is the active configuration. It is empty when the tenant has none.
+	active tenants.FileTenant
+	// requirements lists every step that remains before the latest saved configuration sends
+	// invitations. configuration_inactive means the latest saved revision is not active.
+	requirements []invitationRequirement
+}
+
+func (store *Store) invitationReadiness(ctx context.Context, owner, id string) (invitationReadiness, error) {
+	row, err := store.tenant(ctx, owner, id)
+	if err != nil {
+		return invitationReadiness{}, err
+	}
+	latest, latestRow, err := store.configuration(ctx, id, 0)
+	if err != nil {
+		return invitationReadiness{}, err
+	}
+	readiness := invitationReadiness{tenant: row, requirements: invitationSettingsMissing(latest)}
+	if row.State != "active" || row.ActiveRevision == nil {
+		readiness.requirements = append(readiness.requirements, invitationInactive)
+		return readiness, nil
+	}
+	if *row.ActiveRevision != latestRow.Revision {
+		readiness.requirements = append(readiness.requirements, invitationInactive)
+	}
+	readiness.active, _, err = store.configuration(ctx, id, *row.ActiveRevision)
+	if err != nil {
+		return invitationReadiness{}, err
+	}
+	readiness.enabled = len(invitationSettingsMissing(readiness.active)) == 0
+	return readiness, nil
 }
 
 func (management *Management) handleInvitations(ctx *gin.Context, ownerID string, parts []string) {
@@ -99,17 +136,10 @@ func (management *Management) handleInvitations(ctx *gin.Context, ownerID string
 		respond(ctx, resourceResult{Status: http.StatusOK, Body: invitation})
 		return
 	}
-	_, config, _, err := management.store.activeConfiguration(requestContext, ownerID, tenantID)
-	var availability invitationUnavailableReason
+	readiness, err := management.store.invitationReadiness(requestContext, ownerID, tenantID)
 	if err != nil {
-		var expected *apiError
-		if !errors.As(err, &expected) || expected.Code != "management.active_configuration_required" {
-			respondError(ctx, err)
-			return
-		}
-		availability = invitationInactive
-	} else {
-		availability = invitationAvailability(config)
+		respondError(ctx, err)
+		return
 	}
 	items, err := management.invitations.store.ListPasswordInvitations(requestContext, tenantID, invitationListLimit)
 	if err != nil {
@@ -117,9 +147,9 @@ func (management *Management) handleInvitations(ctx *gin.Context, ownerID string
 		return
 	}
 	respond(ctx, resourceResult{Status: http.StatusOK, Body: invitationCollection{
-		Enabled:           availability == invitationAvailable,
-		Items:             append([]authkit.PasswordInvitation{}, items...),
-		UnavailableReason: availability,
+		Enabled:      readiness.enabled,
+		Items:        append([]authkit.PasswordInvitation{}, items...),
+		Requirements: readiness.requirements,
 	}})
 }
 
@@ -137,16 +167,17 @@ func (management *Management) createInvitation(ctx *gin.Context, ownerID, tenant
 		return resourceResult{}, failure(http.StatusBadRequest, "idempotency_key_required")
 	}
 	requestContext := ctx.Request.Context()
-	tenant, config, _, err := management.store.activeConfiguration(requestContext, ownerID, tenantID)
+	readiness, err := management.store.invitationReadiness(requestContext, ownerID, tenantID)
 	if err != nil {
 		return resourceResult{}, err
 	}
-	if reason := invitationAvailability(config); reason != invitationAvailable {
+	if !readiness.enabled {
 		return resourceResult{}, &apiError{
 			Status: http.StatusConflict, Code: "management.invitations_not_enabled",
-			Details: map[string]string{"unavailable_reason": string(reason)},
+			Details: map[string]any{"requirements": readiness.requirements},
 		}
 	}
+	config := readiness.active
 	delivery := config.AccountManagement.EmailDelivery
 	landingURL := strings.TrimSpace(delivery.PasswordInvitationURL)
 	email := strings.ToLower(strings.TrimSpace(input.Email))
@@ -174,7 +205,7 @@ func (management *Management) createInvitation(ctx *gin.Context, ownerID, tenant
 		Recipient: invitation.Email,
 		PublicURL: link,
 		ExpiresAt: invitation.ExpiresAt,
-	}, tenant.Name)
+	}, readiness.tenant.Name)
 	cancelDispatch()
 	recordContext, cancel := context.WithTimeout(context.WithoutCancel(requestContext), invitationRecordLimit)
 	defer cancel()

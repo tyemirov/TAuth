@@ -37,14 +37,14 @@ func (databaseAccountErasure) TableName() string { return "account_erasures" }
 func (store *DatabaseUserStore) erasureByKey(ctx context.Context, tenantID, keyHash string) (databaseAccountErasure, error) {
 	var job databaseAccountErasure
 	now := store.now().UTC().Unix()
-	err := store.db.WithContext(ctx).Where("tenant_id = ? AND status_hash = ? AND (expires_unix = 0 OR expires_unix > ?)", tenantID, keyHash, now).Take(&job).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "status_hash", Value: keyHash}, clause.Or(clause.Eq{Column: "expires_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: now})).Take(&job).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return job, errErasureNotFound
 	}
 	if err != nil {
 		return job, fmt.Errorf("account.erasure.status: %w", err)
 	}
-	if err := store.db.WithContext(ctx).Where("operation_id = ?", job.OperationID).Order("provider").Find(&job.Providers).Error; err != nil {
+	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}).Order(clause.OrderByColumn{Column: clause.Column{Name: "provider"}}).Find(&job.Providers).Error; err != nil {
 		return job, err
 	}
 	return job, nil
@@ -59,19 +59,19 @@ func (store *DatabaseUserStore) beginAccountErasure(ctx context.Context, tenantI
 	var job databaseAccountErasure
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The first write obtains the database reservation before the account reads.
-		changed := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND user_id = ? AND account_state IN ?", tenantID, userID, []string{accountStateActive, accountStateDisabled, accountStateDisabling}).Update("account_state", accountStateErasing)
+		changed := tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: userID}, clause.IN{Column: "account_state", Values: []any{accountStateActive, accountStateDisabled, accountStateDisabling}}).Update("account_state", accountStateErasing)
 		if changed.Error != nil {
 			return changed.Error
 		}
 		if changed.RowsAffected != 1 {
-			lookup := tx.Where("tenant_id = ? AND status_hash = ? AND (expires_unix = 0 OR expires_unix > ?)", tenantID, keyHash, now).Take(&job).Error
+			lookup := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "status_hash", Value: keyHash}, clause.Or(clause.Eq{Column: "expires_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: now})).Take(&job).Error
 			if lookup == nil {
 				return nil
 			}
 			if !errors.Is(lookup, gorm.ErrRecordNotFound) {
 				return lookup
 			}
-			lookup = tx.Where("tenant_id = ? AND user_id = ? AND account_id IS NOT NULL", tenantID, userID).Take(&job).Error
+			lookup = tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: userID}, clause.Neq{Column: "account_id", Value: nil}).Take(&job).Error
 			if lookup == nil {
 				return errErasureKeyConflict
 			}
@@ -85,7 +85,7 @@ func (store *DatabaseUserStore) beginAccountErasure(ctx context.Context, tenantI
 			return profileErr
 		}
 		accountID := profile.AccountID
-		lookup := tx.Where("tenant_id = ? AND account_id = ?", tenantID, accountID).Take(&job).Error
+		lookup := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}).Take(&job).Error
 		if lookup == nil {
 			if job.StatusHash != keyHash {
 				return errErasureKeyConflict
@@ -96,7 +96,8 @@ func (store *DatabaseUserStore) beginAccountErasure(ctx context.Context, tenantI
 			return lookup
 		}
 		var configured int64
-		if err := tx.Model(&passwordCredentialRecord{}).Where("tenant_id = ? AND managed_by_config = ? AND (account_id = ? OR user_email IN (SELECT provider_id FROM account_identities WHERE tenant_id = ? AND account_id = ? AND provider = ?))", tenantID, true, accountID, tenantID, accountID, accountProviderPassword).Count(&configured).Error; err != nil {
+		passwordEmails := newSubquery(tx).Model(&databaseAccountIdentityRecord{}).Select("provider_id").Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "provider", Value: accountProviderPassword})
+		if err := tx.Model(&passwordCredentialRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "managed_by_config", Value: true}, clause.Or(clause.Eq{Column: "account_id", Value: accountID}, inSubquery("user_email", passwordEmails))).Count(&configured).Error; err != nil {
 			return err
 		}
 		if configured != 0 {
@@ -120,7 +121,7 @@ func (store *DatabaseUserStore) claimErasure(ctx context.Context, operationID st
 		return databaseAccountErasure{}, false, err
 	}
 	now := store.now().UTC().Unix()
-	changed := store.db.WithContext(ctx).Model(&databaseAccountErasure{}).Where("operation_id = ? AND state <> ? AND next_attempt_unix <= ? AND lease_until_unix <= ?", operationID, erasureCompleted, now, now).
+	changed := store.db.WithContext(ctx).Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: operationID}, clause.Neq{Column: "state", Value: erasureCompleted}, clause.Lte{Column: "next_attempt_unix", Value: now}, clause.Lte{Column: "lease_until_unix", Value: now}).
 		Updates(map[string]any{"state": erasureRunning, "reason": "", "lease_token": token, "lease_until_unix": now + int64(erasureLeaseTTL/time.Second), "updated_unix": now})
 	if changed.Error != nil {
 		return databaseAccountErasure{}, false, fmt.Errorf("account.erasure.claim: %w", changed.Error)
@@ -129,7 +130,7 @@ func (store *DatabaseUserStore) claimErasure(ctx context.Context, operationID st
 		return databaseAccountErasure{}, false, nil
 	}
 	var job databaseAccountErasure
-	if err := store.db.WithContext(ctx).Where("operation_id = ? AND lease_token = ?", operationID, token).Take(&job).Error; err != nil {
+	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "operation_id", Value: operationID}, clause.Eq{Column: "lease_token", Value: token}).Take(&job).Error; err != nil {
 		return job, false, fmt.Errorf("account.erasure.claim_read: %w", err)
 	}
 	return job, true, nil
@@ -137,7 +138,7 @@ func (store *DatabaseUserStore) claimErasure(ctx context.Context, operationID st
 
 func (store *DatabaseUserStore) advanceErasure(ctx context.Context, job databaseAccountErasure, next string) error {
 	now := store.now().UTC().Unix()
-	changed := store.db.WithContext(ctx).Model(&databaseAccountErasure{}).Where("operation_id = ? AND state = ? AND lease_token = ? AND lease_until_unix > ?", job.OperationID, erasureRunning, job.LeaseToken, now).
+	changed := store.db.WithContext(ctx).Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "state", Value: erasureRunning}, clause.Eq{Column: "lease_token", Value: job.LeaseToken}, clause.Gt{Column: "lease_until_unix", Value: now}).
 		Updates(map[string]any{"phase": next, "lease_until_unix": now + int64(erasureLeaseTTL/time.Second), "updated_unix": now})
 	if changed.Error != nil {
 		return fmt.Errorf("account.erasure.phase_advance: %w", changed.Error)
@@ -159,7 +160,7 @@ func (store *DatabaseUserStore) blockErasure(ctx context.Context, job databaseAc
 	if backoff > 3600 {
 		backoff = 3600
 	}
-	changed := store.db.WithContext(ctx).Model(&databaseAccountErasure{}).Where("operation_id = ? AND state = ? AND lease_token = ?", job.OperationID, erasureRunning, job.LeaseToken).
+	changed := store.db.WithContext(ctx).Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "state", Value: erasureRunning}, clause.Eq{Column: "lease_token", Value: job.LeaseToken}).
 		Updates(map[string]any{"state": erasureBlocked, "reason": reason, "attempt_count": attempts, "lease_token": "", "lease_until_unix": 0, "next_attempt_unix": now + backoff, "updated_unix": now})
 	if changed.Error != nil {
 		return fmt.Errorf("account.erasure.block: %w", changed.Error)
@@ -218,13 +219,16 @@ func (store *DatabaseUserStore) completeAccountErasure(ctx context.Context, job 
 func (store *DatabaseUserStore) cleanupErasureReceipts(ctx context.Context) error {
 	now := store.now().UTC().Unix()
 	if err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("operation_id IN (SELECT operation_id FROM account_erasures WHERE state = ? AND expires_unix > 0 AND expires_unix <= ?)", erasureCompleted, now).Delete(&databaseErasureProvider{}).Error; err != nil {
+		expiredOperations := func() *gorm.DB {
+			return newSubquery(tx).Model(&databaseAccountErasure{}).Select("operation_id").Where(clause.Eq{Column: "state", Value: erasureCompleted}, clause.Gt{Column: "expires_unix", Value: 0}, clause.Lte{Column: "expires_unix", Value: now})
+		}
+		if err := tx.Where(inSubquery("operation_id", expiredOperations())).Delete(&databaseErasureProvider{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("operation_id IN (SELECT operation_id FROM account_erasures WHERE state = ? AND expires_unix > 0 AND expires_unix <= ?)", erasureCompleted, now).Delete(&databaseAppleErasureSubject{}).Error; err != nil {
+		if err := tx.Where(inSubquery("operation_id", expiredOperations())).Delete(&databaseAppleErasureSubject{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("state = ? AND expires_unix > 0 AND expires_unix <= ?", erasureCompleted, now).Delete(&databaseAccountErasure{}).Error
+		return tx.Where(clause.Eq{Column: "state", Value: erasureCompleted}, clause.Gt{Column: "expires_unix", Value: 0}, clause.Lte{Column: "expires_unix", Value: now}).Delete(&databaseAccountErasure{}).Error
 	}); err != nil {
 		return fmt.Errorf("account.erasure.receipt_cleanup: %w", err)
 	}

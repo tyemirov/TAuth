@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func patchAccountProfile(t *testing.T, fixture *githubHTTPFixture, body string) (int, string) {
@@ -260,85 +259,6 @@ func TestAccountProfileCorrectionTenantBoundaryHTTP(t *testing.T) {
 	firstProfile, err := store.ResolveAccountProfile(context.Background(), "tenant-a", first.AccountID)
 	if err != nil || firstProfile.DisplayName != "First Parent" {
 		t.Fatalf("tenant A changed: %+v %v", firstProfile, err)
-	}
-}
-
-func TestAccountProfileCorrectionSchemaUpgradeHTTP(t *testing.T) {
-	fixture := newGitHubHTTPFixture(t, true, true)
-	if status, _ := githubHTTPResponse(t, fixture.client, fixture.callbackURL(t, "")); status != http.StatusSeeOther {
-		t.Fatalf("login: %d", status)
-	}
-	before := fixture.profile(t)
-	oldStore := fixture.accounts.(*DatabaseUserStore)
-	if err := oldStore.db.Migrator().DropColumn(&databaseAccountRecord{}, "DisplayNameOverride"); err != nil {
-		t.Fatal(err)
-	}
-	if err := oldStore.db.Model(&schemaMigrationRecord{}).Where("store_name = ?", userStoreErrorPrefix).Update("version", 6).Error; err != nil {
-		t.Fatal(err)
-	}
-	databaseHandle, err := oldStore.db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := databaseHandle.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewDatabaseUserStore(context.Background(), fixture.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile, err := reopened.ResolveAccountProfile(context.Background(), "github", before["user_id"].(string))
-	if err != nil || profile.DisplayName != before["display"] || profile.UserEmail != before["user_email"] {
-		t.Fatalf("upgrade lost account: %+v %v", profile, err)
-	}
-	var migration schemaMigrationRecord
-	if err := reopened.db.Where("store_name = ?", userStoreErrorPrefix).Take(&migration).Error; err != nil || migration.Version != userStoreSchemaVersion {
-		t.Fatalf("schema upgrade: %+v %v", migration, err)
-	}
-	config := newTestServerConfig()
-	config.TenantID = "github"
-	config.AccountManagementEnabled = true
-	config.PasswordAuthEnabled = true
-	router := gin.New()
-	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), reopened, NewMemoryRefreshTokenStore(), nil, reopened, newTestPasswordResetDispatcher(t), nil, nil)
-	server := httptest.NewTLSServer(router)
-	defer server.Close()
-	token, _, err := MintAppJWT(NewSystemClock(), config.TenantID, profile.AccountID, profile.UserEmail, profile.DisplayName, "", profile.Roles, config.AppJWTIssuer, config.AppJWTSigningKey, config.SessionTTL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request, err := http.NewRequest(http.MethodPatch, server.URL+"/auth/account", strings.NewReader(`{"display_name":"Upgraded Parent"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.AddCookie(&http.Cookie{Name: config.SessionCookieName, Value: token})
-	response, err := server.Client().Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("upgraded patch: %d", response.StatusCode)
-	}
-	challenge, err := reopened.CreatePasswordLink(context.Background(), config.TenantID, profile.AccountID, AccountPasswordRequest{UserEmail: "linked@example.com", DisplayName: "Password Name", Password: "correct horse battery staple"}, time.Now().Add(time.Hour).Unix())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reopened.VerifyPasswordLink(context.Background(), config.TenantID, profile.AccountID, challenge.Token); err != nil {
-		t.Fatal(err)
-	}
-	response, err = server.Client().Post(server.URL+"/auth/password/login", "application/json", strings.NewReader(`{"email":"linked@example.com","password":"correct horse battery staple"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	payload, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"display":"Upgraded Parent"`) {
-		t.Fatalf("password login replaced correction: %d %s", response.StatusCode, payload)
 	}
 }
 

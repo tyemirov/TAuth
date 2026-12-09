@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 func newApplicationSubjectRouter(t *testing.T, registry TenantRegistry, users *DatabaseUserStore, refresh RefreshTokenStore) *gin.Engine {
@@ -27,20 +26,26 @@ func TestApplicationSubjectPasswordHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := OpenControlDatabase(context.Background(), databaseURL, &userProfileRecord{}, &passwordCredentialRecord{})
+	db, err := OpenControlDatabase(context.Background(), databaseURL, &userProfileRecord{}, &passwordCredentialRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	accountID, err := newOpaqueAccountID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The public subject is retained independently of the internal account ID.
 	profile := userProfileRecord{TenantID: config.TenantID, UserID: "email:parent@example.com", UserEmail: "parent@example.com", UserDisplayName: "Parent", UserRoles: roleList{"parent"}}
-	if err = db.Create(&profile).Error; err != nil {
-		t.Fatal(err)
+	seeds := []any{
+		&profile,
+		&databaseAccountRecord{TenantID: config.TenantID, AccountID: accountID, UserID: profile.UserID, UserEmail: profile.UserEmail, UserDisplayName: profile.UserDisplayName, UserRoles: profile.UserRoles, AccountState: accountStateActive},
+		&databaseAccountIdentityRecord{TenantID: config.TenantID, Provider: accountProviderPassword, ProviderID: profile.UserEmail, AccountID: accountID},
+		&passwordCredentialRecord{TenantID: config.TenantID, UserID: profile.UserID, AccountID: accountID, UserEmail: profile.UserEmail, UserDisplayName: profile.UserDisplayName, PasswordHash: hash, EmailVerified: true},
 	}
-	credential := passwordCredentialRecord{TenantID: config.TenantID, UserID: profile.UserID, UserEmail: profile.UserEmail, UserDisplayName: profile.UserDisplayName, PasswordHash: hash, EmailVerified: true}
-	if err = db.Create(&credential).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Transaction(func(tx *gorm.DB) error { return MigrateApplicationSubjects(context.Background(), tx) }); err != nil {
-		t.Fatal(err)
+	for _, seed := range seeds {
+		if err = db.Create(seed).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	raw, _ := db.DB()
 	if err = raw.Close(); err != nil {
@@ -75,7 +80,7 @@ func TestApplicationSubjectPasswordHTTP(t *testing.T) {
 		return result["user_id"].(string)
 	}
 	if id := login(); id != profile.UserID {
-		t.Fatalf("password migration changed subject: %s", id)
+		t.Fatalf("password login changed retained subject: %s", id)
 	}
 	for _, enabled := range []bool{true, false, true} {
 		next := registry.configs[config.TenantID]

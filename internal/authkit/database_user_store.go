@@ -13,6 +13,7 @@ import (
 	"github.com/tyemirov/tauth/internal/web"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 const (
@@ -40,6 +41,9 @@ func (store *DatabaseUserStore) Driver() string {
 }
 
 type roleList []string
+
+// GormDataType stores the encoded role list as a string column on every driver.
+func (roleList) GormDataType() string { return string(schema.String) }
 
 func (roles roleList) Value() (driver.Value, error) {
 	if len(roles) == 0 {
@@ -96,7 +100,7 @@ type userProfileRecord struct {
 	UserEmail       string   `gorm:"column:user_email;not null"`
 	UserDisplayName string   `gorm:"column:user_display_name;not null"`
 	UserAvatarURL   string   `gorm:"column:user_avatar_url;not null"`
-	UserRoles       roleList `gorm:"column:user_roles;type:text;not null"`
+	UserRoles       roleList `gorm:"column:user_roles;not null"`
 	CreatedAtUnix   int64    `gorm:"column:created_at_unix;not null"`
 	LastUpdatedUnix int64    `gorm:"column:last_updated_unix;not null"`
 }
@@ -132,7 +136,7 @@ type databaseAccountRecord struct {
 	DisplayNameOverride *string  `gorm:"column:display_name_override"`
 	UserAvatarURL       string   `gorm:"column:user_avatar_url;not null"`
 	AccountState        string   `gorm:"column:account_state;not null"`
-	UserRoles           roleList `gorm:"column:user_roles;type:text;not null"`
+	UserRoles           roleList `gorm:"column:user_roles;not null"`
 	CreatedAtUnix       int64    `gorm:"column:created_at_unix;not null"`
 	LastUpdatedUnix     int64    `gorm:"column:last_updated_unix;not null"`
 }
@@ -175,9 +179,6 @@ func (databaseAccountChallengeRecord) TableName() string {
 
 // NewDatabaseUserStore constructs a DatabaseUserStore backed by the provided database URL.
 func NewDatabaseUserStore(ctx context.Context, databaseURL string) (*DatabaseUserStore, error) {
-	if err := guardApplicationSubjectSchema(ctx, databaseURL); err != nil {
-		return nil, err
-	}
 	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, userStoreErrorPrefix, &userProfileRecord{}, &passwordCredentialRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{}, &databaseAccountChallengeRecord{}, &databaseAccountErasure{}, &databaseAppleGrant{}, &databaseErasureProvider{}, &databaseAppleEventReceipt{}, &databaseAppleErasureSubject{}, &githubTransaction{}, &databaseGitHubCredential{}, &abuseBudgetRecord{}, &abuseBudgetLock{}, &passwordFailureRecord{}, &passwordInvitationRecord{})
 	if openErr != nil {
 		return nil, openErr
@@ -192,9 +193,6 @@ func NewDatabaseUserStore(ctx context.Context, databaseURL string) (*DatabaseUse
 		now:                  time.Now,
 		passwordHashComparer: passwordhash.Compare,
 		passwordWork:         make(passwordWork, concurrentPasswordWorkLimit),
-	}
-	if mappingErr := store.validateApplicationSubjects(ctx); mappingErr != nil {
-		return nil, mappingErr
 	}
 	return store, nil
 }
@@ -288,7 +286,7 @@ func (store *DatabaseUserStore) UpsertPasswordCredential(ctx context.Context, te
 			return err
 		}
 		var previous passwordCredentialRecord
-		lookupErr := tx.Where("tenant_id = ? AND user_email = ?", tenantID, record.UserEmail).Take(&previous).Error
+		lookupErr := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: record.UserEmail}).Take(&previous).Error
 		if lookupErr != nil && !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 			return lookupErr
 		}
@@ -296,7 +294,7 @@ func (store *DatabaseUserStore) UpsertPasswordCredential(ctx context.Context, te
 			record.AccountID = previous.AccountID
 		}
 		var retained databaseAccountIdentityRecord
-		identityErr := tx.Where("tenant_id = ? AND provider = ? AND provider_id = ?", tenantID, accountProviderPassword, record.UserEmail).Take(&retained).Error
+		identityErr := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "provider", Value: accountProviderPassword}, clause.Eq{Column: "provider_id", Value: record.UserEmail}).Take(&retained).Error
 		if identityErr != nil && !errors.Is(identityErr, gorm.ErrRecordNotFound) {
 			return identityErr
 		}
@@ -323,8 +321,14 @@ func (store *DatabaseUserStore) UpsertPasswordCredential(ctx context.Context, te
 			if err := lockActiveAccount(ctx, tx, tenantID, record.AccountID); err != nil {
 				return err
 			}
-			if err := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ?", tenantID, record.AccountID).
-				Updates(map[string]any{"user_display_name": gorm.Expr("COALESCE(display_name_override, ?)", record.UserDisplayName), "user_avatar_url": record.UserAvatarURL, "last_updated_unix": now.Unix()}).Error; err != nil {
+			accountRow := func() *gorm.DB {
+				return tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: record.AccountID})
+			}
+			if err := accountRow().Updates(map[string]any{"user_avatar_url": record.UserAvatarURL, "last_updated_unix": now.Unix()}).Error; err != nil {
+				return err
+			}
+			// A display name override takes precedence over the credential display name.
+			if err := accountRow().Where(clause.Eq{Column: "display_name_override", Value: nil}).Update("user_display_name", record.UserDisplayName).Error; err != nil {
 				return err
 			}
 		}
@@ -338,7 +342,7 @@ func (store *DatabaseUserStore) UpsertPasswordCredential(ctx context.Context, te
 			return err
 		}
 		var bound databaseAccountIdentityRecord
-		if err = tx.Where("tenant_id = ? AND provider = ? AND provider_id = ?", tenantID, accountProviderPassword, record.UserEmail).Take(&bound).Error; err != nil {
+		if err = tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "provider", Value: accountProviderPassword}, clause.Eq{Column: "provider_id", Value: record.UserEmail}).Take(&bound).Error; err != nil {
 			return err
 		}
 		if bound.AccountID != record.AccountID {
@@ -412,7 +416,7 @@ func (store *DatabaseUserStore) AuthenticatePassword(ctx context.Context, tenant
 	}
 	var record passwordCredentialRecord
 	queryErr := store.db.WithContext(ctx).
-		Where("tenant_id = ? AND user_email = ?", tenantID, normalizedEmail).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: normalizedEmail}).
 		Take(&record).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
@@ -456,7 +460,7 @@ func (store *DatabaseUserStore) AuthenticatePassword(ctx context.Context, tenant
 func (store *DatabaseUserStore) GetUserProfile(ctx context.Context, tenantID string, applicationUserID string) (string, string, string, []string, error) {
 	var record userProfileRecord
 	queryErr := store.db.WithContext(ctx).
-		Where("tenant_id = ? AND user_id = ?", tenantID, applicationUserID).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: applicationUserID}).
 		Take(&record).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
@@ -503,7 +507,7 @@ func (store *DatabaseUserStore) CreatePasswordSignup(ctx context.Context, tenant
 			return admissionErr
 		}
 		var existingCredential passwordCredentialRecord
-		credentialErr := tx.WithContext(ctx).Where("tenant_id = ? AND user_email = ?", tenantID, credential.userEmail).Take(&existingCredential).Error
+		credentialErr := tx.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: credential.userEmail}).Take(&existingCredential).Error
 		if credentialErr == nil {
 			admissionErr = ErrAccountExists
 			return nil
@@ -555,7 +559,7 @@ func (store *DatabaseUserStore) CreatePasswordSignup(ctx context.Context, tenant
 			return createErr
 		}
 		if updateErr := tx.Model(&passwordCredentialRecord{}).
-			Where("tenant_id = ? AND user_email = ?", tenantID, credential.userEmail).
+			Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: credential.userEmail}).
 			Updates(map[string]interface{}{"email_verified": false, "managed_by_config": false}).Error; updateErr != nil {
 			return updateErr
 		}
@@ -589,17 +593,17 @@ func (store *DatabaseUserStore) CancelPasswordSignup(ctx context.Context, tenant
 			return err
 		}
 		var account databaseAccountRecord
-		accountErr := tx.Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStatePendingVerification).Take(&account).Error
+		accountErr := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "account_state", Value: accountStatePendingVerification}).Take(&account).Error
 		if accountErr != nil {
 			return accountErr
 		}
-		if deleteErr := tx.Where("tenant_id = ? AND account_id = ? AND challenge_kind = ?", tenantID, accountID, accountChallengeEmailVerification).Delete(&databaseAccountChallengeRecord{}).Error; deleteErr != nil {
+		if deleteErr := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "challenge_kind", Value: accountChallengeEmailVerification}).Delete(&databaseAccountChallengeRecord{}).Error; deleteErr != nil {
 			return deleteErr
 		}
-		if deleteErr := tx.Where("tenant_id = ? AND account_id = ?", tenantID, accountID).Delete(&passwordCredentialRecord{}).Error; deleteErr != nil {
+		if deleteErr := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}).Delete(&passwordCredentialRecord{}).Error; deleteErr != nil {
 			return deleteErr
 		}
-		return tx.Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStatePendingVerification).Delete(&databaseAccountRecord{}).Error
+		return tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "account_state", Value: accountStatePendingVerification}).Delete(&databaseAccountRecord{}).Error
 	})
 	if cancelErr != nil {
 		return fmt.Errorf("%s.account_signup_cancel.%s: %w", userStoreErrorPrefix, store.driverLabel, cancelErr)
@@ -637,7 +641,7 @@ func (store *DatabaseUserStore) VerifyEmailChallenge(ctx context.Context, tenant
 		if challengeErr != nil {
 			return challengeErr
 		}
-		activation := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, challenge.AccountID, accountStatePendingVerification).Updates(map[string]interface{}{"account_state": accountStateActive, "last_updated_unix": store.now().UTC().Unix()})
+		activation := tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: challenge.AccountID}, clause.Eq{Column: "account_state", Value: accountStatePendingVerification}).Updates(map[string]interface{}{"account_state": accountStateActive, "last_updated_unix": store.now().UTC().Unix()})
 		if activation.Error != nil {
 			return activation.Error
 		}
@@ -646,7 +650,7 @@ func (store *DatabaseUserStore) VerifyEmailChallenge(ctx context.Context, tenant
 		}
 
 		if updateErr := tx.Model(&passwordCredentialRecord{}).
-			Where("tenant_id = ? AND user_email = ?", tenantID, challenge.UserEmail).
+			Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: challenge.UserEmail}).
 			Updates(map[string]interface{}{"email_verified": true, "account_id": challenge.AccountID, "last_updated_unix": store.now().UTC().Unix()}).Error; updateErr != nil {
 			return updateErr
 		}
@@ -694,7 +698,7 @@ func (store *DatabaseUserStore) StartPasswordReset(ctx context.Context, tenantID
 		return AccountChallenge{}, err
 	}
 	var record passwordCredentialRecord
-	queryErr := store.db.WithContext(ctx).Where("tenant_id = ? AND user_email = ? AND email_verified = ?", tenantID, normalizedEmail, true).Take(&record).Error
+	queryErr := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: normalizedEmail}, clause.Eq{Column: "email_verified", Value: true}).Take(&record).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			return AccountChallenge{}, ErrAccountNotFound
@@ -734,11 +738,11 @@ func (store *DatabaseUserStore) StartPasswordReset(ctx context.Context, tenantID
 		if err := lockActiveAccount(ctx, tx, tenantID, record.AccountID); err != nil {
 			return err
 		}
-		if err := tx.Where("challenge_kind = ? AND (expires_unix <= ? OR (tenant_id = ? AND account_id = ?))", accountChallengePasswordReset, now, tenantID, record.AccountID).Delete(&databaseAccountChallengeRecord{}).Error; err != nil {
+		if err := tx.Where(clause.Eq{Column: "challenge_kind", Value: accountChallengePasswordReset}, clause.Or(clause.Lte{Column: "expires_unix", Value: now}, clause.And(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: record.AccountID}))).Delete(&databaseAccountChallengeRecord{}).Error; err != nil {
 			return err
 		}
 		var count int64
-		if err := tx.Model(&databaseAccountChallengeRecord{}).Where("challenge_kind = ?", accountChallengePasswordReset).Count(&count).Error; err != nil {
+		if err := tx.Model(&databaseAccountChallengeRecord{}).Where(clause.Eq{Column: "challenge_kind", Value: accountChallengePasswordReset}).Count(&count).Error; err != nil {
 			return err
 		}
 		if count >= maximumResetChallenges {
@@ -785,7 +789,7 @@ func (store *DatabaseUserStore) CompletePasswordReset(ctx context.Context, tenan
 			return err
 		}
 		if updateErr := tx.Model(&passwordCredentialRecord{}).
-			Where("tenant_id = ? AND user_email = ? AND account_id = ?", tenantID, challenge.UserEmail, challenge.AccountID).
+			Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: challenge.UserEmail}, clause.Eq{Column: "account_id", Value: challenge.AccountID}).
 			Updates(map[string]interface{}{"password_hash": passwordHash, "email_verified": true, "last_updated_unix": store.now().UTC().Unix()}).Error; updateErr != nil {
 			return updateErr
 		}
@@ -826,7 +830,7 @@ func (store *DatabaseUserStore) ChangePassword(ctx context.Context, tenantID str
 		return AccountProfile{}, ErrAccountNotActive
 	}
 	var record passwordCredentialRecord
-	queryErr := store.db.WithContext(ctx).Where("tenant_id = ? AND account_id = ? AND email_verified = ?", tenantID, accountID, true).Take(&record).Error
+	queryErr := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "email_verified", Value: true}).Take(&record).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			return AccountProfile{}, ErrPasswordCredentialInvalid
@@ -840,7 +844,7 @@ func (store *DatabaseUserStore) ChangePassword(ctx context.Context, tenantID str
 		if err := lockActiveAccount(ctx, tx, tenantID, accountID); err != nil {
 			return err
 		}
-		return tx.Model(&passwordCredentialRecord{}).Where("tenant_id = ? AND user_email = ? AND account_id = ?", tenantID, record.UserEmail, accountID).Updates(map[string]interface{}{"password_hash": passwordHash, "last_updated_unix": store.now().UTC().Unix()}).Error
+		return tx.Model(&passwordCredentialRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: record.UserEmail}, clause.Eq{Column: "account_id", Value: accountID}).Updates(map[string]interface{}{"password_hash": passwordHash, "last_updated_unix": store.now().UTC().Unix()}).Error
 	})
 	if updateErr != nil {
 		return AccountProfile{}, fmt.Errorf("%s.account_change_password.%s: %w", userStoreErrorPrefix, store.driverLabel, updateErr)
@@ -856,7 +860,7 @@ func (store *DatabaseUserStore) EnsurePasswordAccount(ctx context.Context, tenan
 		return AccountProfile{}, ErrPasswordCredentialInvalid
 	}
 	var credential passwordCredentialRecord
-	err = store.db.WithContext(ctx).Where("tenant_id = ? AND user_email = ? AND email_verified = ?", tenantID, email, true).Take(&credential).Error
+	err = store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: email}, clause.Eq{Column: "email_verified", Value: true}).Take(&credential).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return AccountProfile{}, ErrPasswordCredentialInvalid
 	}
@@ -1023,7 +1027,7 @@ func (store *DatabaseUserStore) AuthenticateProviderAccount(ctx context.Context,
 		return AccountProfile{}, false, identityErr
 	}
 	var identityRecord databaseAccountIdentityRecord
-	queryErr := store.db.WithContext(ctx).Where("tenant_id = ? AND provider = ? AND provider_id = ?", tenantID, normalizedIdentity.Provider, normalizedIdentity.Subject).Take(&identityRecord).Error
+	queryErr := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "provider", Value: normalizedIdentity.Provider}, clause.Eq{Column: "provider_id", Value: normalizedIdentity.Subject}).Take(&identityRecord).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			return AccountProfile{}, false, nil
@@ -1073,11 +1077,12 @@ func (store *DatabaseUserStore) UpsertProviderAccount(ctx context.Context, tenan
 			return result.Error
 		}
 		var fences int64
-		if err := tx.Model(&databaseErasureProvider{}).Where("tenant_id = ? AND provider = ? AND subject_hash = ? AND state <> ?", tenantID, normalized.Provider, hashOpaque(normalized.Subject), providerRevoked).Count(&fences).Error; err != nil {
+		if err := tx.Model(&databaseErasureProvider{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "provider", Value: normalized.Provider}, clause.Eq{Column: "subject_hash", Value: hashOpaque(normalized.Subject)}, clause.Neq{Column: "state", Value: providerRevoked}).Count(&fences).Error; err != nil {
 			return err
 		}
 		if normalized.Provider == accountProviderApple {
-			if err := tx.Model(&databaseAppleErasureSubject{}).Where("tenant_id = ? AND subject_hash = ? AND EXISTS (SELECT 1 FROM account_erasures WHERE account_erasures.operation_id = apple_erasure_subjects.operation_id AND state <> ?)", tenantID, hashOpaque(normalized.Subject), erasureCompleted).Count(&fences).Error; err != nil {
+			openOperations := newSubquery(tx).Model(&databaseAccountErasure{}).Select("operation_id").Where(clause.Neq{Column: "state", Value: erasureCompleted})
+			if err := tx.Model(&databaseAppleErasureSubject{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "subject_hash", Value: hashOpaque(normalized.Subject)}, inSubquery("operation_id", openOperations)).Count(&fences).Error; err != nil {
 				return err
 			}
 		}
@@ -1088,17 +1093,25 @@ func (store *DatabaseUserStore) UpsertProviderAccount(ctx context.Context, tenan
 			account := databaseAccountRecord{TenantID: tenantID, AccountID: candidateID, UserID: candidateID, UserEmail: normalized.UserEmail, UserDisplayName: normalized.DisplayName, UserAvatarURL: normalized.AvatarURL, AccountState: accountStateActive, UserRoles: roleList{defaultUserRole}, CreatedAtUnix: now, LastUpdatedUnix: now}
 			return tx.Create(&account).Error
 		}
-		if err := tx.Where("tenant_id = ? AND provider = ? AND provider_id = ?", tenantID, normalized.Provider, normalized.Subject).Take(&record).Error; err != nil {
+		if err := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "provider", Value: normalized.Provider}, clause.Eq{Column: "provider_id", Value: normalized.Subject}).Take(&record).Error; err != nil {
 			return err
 		}
 		accountID = record.AccountID
-		result = tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStateActive).
-			Updates(map[string]interface{}{"user_email": normalized.UserEmail, "user_display_name": gorm.Expr("COALESCE(display_name_override, CASE WHEN ? = '' THEN user_display_name ELSE ? END)", strings.TrimSpace(identity.DisplayName), normalized.DisplayName), "user_avatar_url": normalized.AvatarURL, "last_updated_unix": now})
+		activeAccount := func() *gorm.DB {
+			return tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "account_state", Value: accountStateActive})
+		}
+		result = activeAccount().Updates(map[string]interface{}{"user_email": normalized.UserEmail, "user_avatar_url": normalized.AvatarURL, "last_updated_unix": now})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
 			return ErrAccountNotActive
+		}
+		// An empty provider display name keeps the stored name; a display name override always wins.
+		if strings.TrimSpace(identity.DisplayName) != "" {
+			if err := activeAccount().Where(clause.Eq{Column: "display_name_override", Value: nil}).Update("user_display_name", normalized.DisplayName).Error; err != nil {
+				return err
+			}
 		}
 		if verifiedEmail != "" {
 			return tx.Model(&record).Update("verified_email", verifiedEmail).Error
@@ -1125,7 +1138,7 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 	verifiedEmail := consoleGoogleVerifiedEmail(tenantID, normalizedIdentity)
 	now := store.now().UTC().Unix()
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStateActive).Update("last_updated_unix", now)
+		result := tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "account_state", Value: accountStateActive}).Update("last_updated_unix", now)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -1141,7 +1154,7 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 			return nil
 		}
 		var existing databaseAccountIdentityRecord
-		if err := tx.Where("tenant_id = ? AND provider = ? AND provider_id = ?", tenantID, normalizedIdentity.Provider, normalizedIdentity.Subject).Take(&existing).Error; err != nil {
+		if err := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "provider", Value: normalizedIdentity.Provider}, clause.Eq{Column: "provider_id", Value: normalizedIdentity.Subject}).Take(&existing).Error; err != nil {
 			return err
 		}
 		if existing.AccountID != accountID {
@@ -1180,7 +1193,7 @@ func (store *DatabaseUserStore) UnlinkIdentity(ctx context.Context, tenantID str
 		if count <= 1 {
 			return ErrAccountLastIdentity
 		}
-		result := tx.WithContext(ctx).Where("tenant_id = ? AND account_id = ? AND provider = ? AND provider_id = ?", tenantID, accountID, normalizedProvider, normalizedProviderID).Delete(&databaseAccountIdentityRecord{})
+		result := tx.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "provider", Value: normalizedProvider}, clause.Eq{Column: "provider_id", Value: normalizedProviderID}).Delete(&databaseAccountIdentityRecord{})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -1188,7 +1201,7 @@ func (store *DatabaseUserStore) UnlinkIdentity(ctx context.Context, tenantID str
 			return ErrAccountNotFound
 		}
 		if normalizedProvider == accountProviderPassword {
-			return tx.WithContext(ctx).Where("tenant_id = ? AND user_email = ?", tenantID, normalizedProviderID).Delete(&passwordCredentialRecord{}).Error
+			return tx.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_email", Value: normalizedProviderID}).Delete(&passwordCredentialRecord{}).Error
 		}
 		return nil
 	})
@@ -1200,7 +1213,7 @@ func (store *DatabaseUserStore) UnlinkIdentity(ctx context.Context, tenantID str
 
 // BeginAccountDisable blocks account access and records pending credential revocation.
 func (store *DatabaseUserStore) BeginAccountDisable(ctx context.Context, tenantID string, accountID string) (AccountProfile, error) {
-	if err := store.updateAccountState(ctx, tenantID, accountID, []string{accountStateActive, accountStateDisabling, accountStateDisabled}, accountStateDisabling); err != nil {
+	if err := store.updateAccountState(ctx, tenantID, accountID, []any{accountStateActive, accountStateDisabling, accountStateDisabled}, accountStateDisabling); err != nil {
 		return AccountProfile{}, err
 	}
 	return store.ResolveAccountProfile(ctx, tenantID, accountID)
@@ -1208,7 +1221,7 @@ func (store *DatabaseUserStore) BeginAccountDisable(ctx context.Context, tenantI
 
 // CompleteAccountDisable records successful credential revocation.
 func (store *DatabaseUserStore) CompleteAccountDisable(ctx context.Context, tenantID string, accountID string) (AccountProfile, error) {
-	if err := store.updateAccountState(ctx, tenantID, accountID, []string{accountStateDisabling, accountStateDisabled}, accountStateDisabled); err != nil {
+	if err := store.updateAccountState(ctx, tenantID, accountID, []any{accountStateDisabling, accountStateDisabled}, accountStateDisabled); err != nil {
 		return AccountProfile{}, err
 	}
 	return store.ResolveAccountProfile(ctx, tenantID, accountID)
@@ -1217,7 +1230,7 @@ func (store *DatabaseUserStore) CompleteAccountDisable(ctx context.Context, tena
 // PendingAccountDisablements returns persisted accounts whose credential revocation is incomplete.
 func (store *DatabaseUserStore) PendingAccountDisablements(ctx context.Context) ([]AccountReference, error) {
 	var pending []AccountReference
-	if err := store.db.WithContext(ctx).Model(&databaseAccountRecord{}).Select("tenant_id", "account_id").Where("account_state = ?", accountStateDisabling).Scan(&pending).Error; err != nil {
+	if err := store.db.WithContext(ctx).Model(&databaseAccountRecord{}).Select("tenant_id", "account_id").Where(clause.Eq{Column: "account_state", Value: accountStateDisabling}).Scan(&pending).Error; err != nil {
 		return nil, fmt.Errorf("%s.account_disable_pending.%s: %w", userStoreErrorPrefix, store.driverLabel, err)
 	}
 	return pending, nil
@@ -1225,7 +1238,7 @@ func (store *DatabaseUserStore) PendingAccountDisablements(ctx context.Context) 
 
 // ReactivateAccount marks an account active.
 func (store *DatabaseUserStore) ReactivateAccount(ctx context.Context, tenantID string, accountID string) (AccountProfile, error) {
-	if err := store.updateAccountState(ctx, tenantID, accountID, []string{accountStateDisabled}, accountStateActive); err != nil {
+	if err := store.updateAccountState(ctx, tenantID, accountID, []any{accountStateDisabled}, accountStateActive); err != nil {
 		return AccountProfile{}, err
 	}
 	return store.ResolveAccountProfile(ctx, tenantID, accountID)
@@ -1243,7 +1256,7 @@ func (store *DatabaseUserStore) consumeDatabaseChallenge(ctx context.Context, tx
 	tokenHash := hashOpaque(strings.TrimSpace(token))
 	nowUnix := store.now().UTC().Unix()
 	result := tx.WithContext(ctx).Model(&databaseAccountChallengeRecord{}).
-		Where("tenant_id = ? AND token_hash = ? AND challenge_kind = ? AND consumed_at_unix = 0 AND expires_unix > ?", tenantID, tokenHash, kind, nowUnix).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_hash", Value: tokenHash}, clause.Eq{Column: "challenge_kind", Value: kind}, clause.Eq{Column: "consumed_at_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: nowUnix}).
 		Update("consumed_at_unix", nowUnix)
 	if result.Error != nil {
 		return databaseAccountChallengeRecord{}, result.Error
@@ -1252,7 +1265,7 @@ func (store *DatabaseUserStore) consumeDatabaseChallenge(ctx context.Context, tx
 		return databaseAccountChallengeRecord{}, ErrAccountChallengeInvalid
 	}
 	var challenge databaseAccountChallengeRecord
-	if queryErr := tx.WithContext(ctx).Where("tenant_id = ? AND token_hash = ?", tenantID, tokenHash).Take(&challenge).Error; queryErr != nil {
+	if queryErr := tx.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_hash", Value: tokenHash}).Take(&challenge).Error; queryErr != nil {
 		return databaseAccountChallengeRecord{}, queryErr
 	}
 	return challenge, nil
@@ -1260,7 +1273,7 @@ func (store *DatabaseUserStore) consumeDatabaseChallenge(ctx context.Context, tx
 
 func (store *DatabaseUserStore) accountProfileWithTx(ctx context.Context, tx *gorm.DB, tenantID string, accountID string) (AccountProfile, error) {
 	var account databaseAccountRecord
-	queryErr := tx.WithContext(ctx).Where("tenant_id = ? AND account_id = ?", tenantID, accountID).Take(&account).Error
+	queryErr := tx.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}).Take(&account).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			return AccountProfile{}, ErrAccountNotFound
@@ -1283,7 +1296,7 @@ func (store *DatabaseUserStore) accountProfileWithTx(ctx context.Context, tx *go
 
 func (store *DatabaseUserStore) accountIdentityExists(ctx context.Context, tx *gorm.DB, tenantID string, provider string, providerID string) (bool, error) {
 	var identity databaseAccountIdentityRecord
-	queryErr := tx.WithContext(ctx).Where("tenant_id = ? AND provider = ? AND provider_id = ?", tenantID, provider, providerID).Take(&identity).Error
+	queryErr := tx.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "provider", Value: provider}, clause.Eq{Column: "provider_id", Value: providerID}).Take(&identity).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			return false, nil
@@ -1295,16 +1308,16 @@ func (store *DatabaseUserStore) accountIdentityExists(ctx context.Context, tx *g
 
 func (store *DatabaseUserStore) identityCountWithTx(ctx context.Context, tx *gorm.DB, tenantID string, accountID string) (int64, error) {
 	var count int64
-	countErr := tx.WithContext(ctx).Model(&databaseAccountIdentityRecord{}).Where("tenant_id = ? AND account_id = ?", tenantID, accountID).Count(&count).Error
+	countErr := tx.WithContext(ctx).Model(&databaseAccountIdentityRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}).Count(&count).Error
 	if countErr != nil {
 		return 0, countErr
 	}
 	return count, nil
 }
 
-func (store *DatabaseUserStore) updateAccountState(ctx context.Context, tenantID string, accountID string, previousStates []string, state string) error {
+func (store *DatabaseUserStore) updateAccountState(ctx context.Context, tenantID string, accountID string, previousStates []any, state string) error {
 	result := store.db.WithContext(ctx).Model(&databaseAccountRecord{}).
-		Where("tenant_id = ? AND account_id = ? AND account_state IN ?", tenantID, accountID, previousStates).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}, clause.IN{Column: "account_state", Values: previousStates}).
 		Updates(map[string]interface{}{"account_state": state, "last_updated_unix": store.now().UTC().Unix()})
 	if result.Error != nil {
 		return fmt.Errorf("%s.account_state.%s: %w", userStoreErrorPrefix, store.driverLabel, result.Error)
@@ -1323,7 +1336,7 @@ func (store *DatabaseUserStore) newUniqueOpaqueAccountID(ctx context.Context, tr
 		}
 		var existingAccountCount int64
 		countErr := transactionHandle.WithContext(ctx).Model(&databaseAccountRecord{}).
-			Where("tenant_id = ? AND account_id = ?", tenantID, accountID).
+			Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}).
 			Count(&existingAccountCount).Error
 		if countErr != nil {
 			return "", countErr

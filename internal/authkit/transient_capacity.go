@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrTransientCapacity means the retained transient state reached its storage ceiling.
@@ -22,7 +23,7 @@ type transientCapacityLock struct {
 
 func (transientCapacityLock) TableName() string { return "auth_transient_capacity_locks" }
 func lockTransientCapacity(tx *gorm.DB, category string) error {
-	result := tx.Model(&transientCapacityLock{}).Where("category = ?", category).Update("category", category)
+	result := tx.Model(&transientCapacityLock{}).Where(clause.Eq{Column: "category", Value: category}).Update("category", category)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -36,7 +37,7 @@ func checkTransientCapacity(tx *gorm.DB, model interface{}, tenantID string, ten
 	if err := tx.Model(model).Count(&total).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(model).Where("tenant_id = ?", tenantID).Count(&tenant).Error; err != nil {
+	if err := tx.Model(model).Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Count(&tenant).Error; err != nil {
 		return err
 	}
 	if total >= globalCap || tenant >= tenantCap {
@@ -72,7 +73,7 @@ func (store *DatabaseNonceStore) CleanupExpired(ctx context.Context, nowUnix int
 		if err := lockTransientCapacity(tx, nonceStoreErrorPrefix); err != nil {
 			return err
 		}
-		return tx.Where("expires_unix <= ?", nowUnix).Delete(&nonceRecord{}).Error
+		return tx.Where(clause.Lte{Column: "expires_unix", Value: nowUnix}).Delete(&nonceRecord{}).Error
 	})
 	if err != nil {
 		return fmt.Errorf("nonce_store.cleanup: %w", err)
@@ -178,45 +179,50 @@ func (store *MemoryPasswordCredentialStore) checkAccountCapacityLocked(tenantID 
 	return nil
 }
 func lockAccountCapacity(tx *gorm.DB) error {
-	return tx.Model(&abuseBudgetLock{}).Where("id = ?", 1).Update("id", 1).Error
+	return tx.Model(&abuseBudgetLock{}).Where(clause.Eq{Column: "id", Value: 1}).Update("id", 1).Error
 }
 
 const cleanupAccountBatchSize = 250
-const abandonedSignupAccountSQL = `account_state = ? AND NOT EXISTS (SELECT 1 FROM password_credentials protected WHERE protected.tenant_id=accounts.tenant_id AND protected.account_id=accounts.account_id AND (protected.email_verified = true OR protected.managed_by_config = true)) AND EXISTS (SELECT 1 FROM password_credentials credential WHERE credential.tenant_id=accounts.tenant_id AND credential.account_id=accounts.account_id AND credential.email_verified = ? AND credential.managed_by_config = ?) AND EXISTS (SELECT 1 FROM account_challenges evidence WHERE evidence.tenant_id=accounts.tenant_id AND evidence.account_id=accounts.account_id AND evidence.challenge_kind = ? AND evidence.expires_unix <= ?) AND NOT EXISTS (SELECT 1 FROM account_challenges live WHERE live.tenant_id=accounts.tenant_id AND live.account_id=accounts.account_id AND live.challenge_kind = ? AND live.consumed_at_unix=0 AND live.expires_unix > ?)`
 
 func cleanupDatabaseAccounts(tx *gorm.DB, nowUnix int64) error {
 	eligibleAccounts := func() *gorm.DB {
-		return tx.Model(&databaseAccountRecord{}).Where(abandonedSignupAccountSQL, accountStatePendingVerification, false, false, accountChallengeEmailVerification, nowUnix, accountChallengeEmailVerification, nowUnix)
+		// Negated subqueries select only non-NULL keys, so negated membership matches absence of a matching row.
+		protectedCredentials := newSubquery(tx).Model(&passwordCredentialRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Neq{Column: "account_id", Value: nil}, clause.Or(clause.Eq{Column: "email_verified", Value: true}, clause.Eq{Column: "managed_by_config", Value: true}))
+		pendingCredentials := newSubquery(tx).Model(&passwordCredentialRecord{}).Select("tenant_id", "account_id").Where(clause.Eq{Column: "email_verified", Value: false}, clause.Eq{Column: "managed_by_config", Value: false})
+		expiredEvidence := newSubquery(tx).Model(&databaseAccountChallengeRecord{}).Select("tenant_id", "account_id").Where(clause.Eq{Column: "challenge_kind", Value: accountChallengeEmailVerification}, clause.Lte{Column: "expires_unix", Value: nowUnix})
+		liveChallenges := newSubquery(tx).Model(&databaseAccountChallengeRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Eq{Column: "challenge_kind", Value: accountChallengeEmailVerification}, clause.Eq{Column: "consumed_at_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: nowUnix})
+		return tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "account_state", Value: accountStatePendingVerification}, notInSubquery(accountKeyColumns, protectedCredentials), inSubquery(accountKeyColumns, pendingCredentials), inSubquery(accountKeyColumns, expiredEvidence), notInSubquery(accountKeyColumns, liveChallenges))
 	}
 	for {
 		var abandoned []databaseAccountRecord
-		if err := eligibleAccounts().Select("tenant_id", "account_id").Order("tenant_id, account_id").Limit(cleanupAccountBatchSize).Find(&abandoned).Error; err != nil {
+		if err := eligibleAccounts().Select("tenant_id", "account_id").Order(clause.OrderByColumn{Column: clause.Column{Name: "tenant_id"}}).Order(clause.OrderByColumn{Column: clause.Column{Name: "account_id"}}).Limit(cleanupAccountBatchSize).Find(&abandoned).Error; err != nil {
 			return err
 		}
 		if len(abandoned) == 0 {
 			break
 		}
-		keys := make([][]interface{}, len(abandoned))
+		keys := make([][]any, len(abandoned))
 		for index, account := range abandoned {
-			keys[index] = []interface{}{account.TenantID, account.AccountID}
+			keys[index] = []any{account.TenantID, account.AccountID}
 		}
 		// Recheck eligibility in the deletion statement. Concurrent durable account changes remain authoritative.
-		if err := eligibleAccounts().Where("(tenant_id, account_id) IN ?", keys).Delete(&databaseAccountRecord{}).Error; err != nil {
+		if err := eligibleAccounts().Where(accountKeyValues(keys)).Delete(&databaseAccountRecord{}).Error; err != nil {
 			return err
 		}
 		// A credential belongs to this sweep only after its pending account was removed.
-		if err := tx.Where("(tenant_id, account_id) IN ? AND email_verified = ? AND managed_by_config = ? AND NOT EXISTS (SELECT 1 FROM accounts retained WHERE retained.tenant_id=password_credentials.tenant_id AND retained.account_id=password_credentials.account_id)", keys, false, false).Delete(&passwordCredentialRecord{}).Error; err != nil {
+		retainedAccounts := newSubquery(tx).Model(&databaseAccountRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Neq{Column: "account_id", Value: nil})
+		if err := tx.Where(accountKeyValues(keys), clause.Eq{Column: "email_verified", Value: false}, clause.Eq{Column: "managed_by_config", Value: false}, notInSubquery(accountKeyColumns, retainedAccounts)).Delete(&passwordCredentialRecord{}).Error; err != nil {
 			return err
 		}
 	}
 
-	if err := tx.Where("expires_unix <= ? OR consumed_at_unix <> 0", nowUnix).Delete(&databaseAccountChallengeRecord{}).Error; err != nil {
+	if err := tx.Where(clause.Or(clause.Lte{Column: "expires_unix", Value: nowUnix}, clause.Neq{Column: "consumed_at_unix", Value: 0})).Delete(&databaseAccountChallengeRecord{}).Error; err != nil {
 		return err
 	}
-	if err := tx.Where("expires_unix <= ?", nowUnix).Delete(&abuseBudgetRecord{}).Error; err != nil {
+	if err := tx.Where(clause.Lte{Column: "expires_unix", Value: nowUnix}).Delete(&abuseBudgetRecord{}).Error; err != nil {
 		return err
 	}
-	return tx.Where("expires_unix_nano <= ?", nowUnix*1000000000).Delete(&passwordFailureRecord{}).Error
+	return tx.Where(clause.Lte{Column: "expires_unix_nano", Value: nowUnix * 1000000000}).Delete(&passwordFailureRecord{}).Error
 }
 
 // CleanupExpired removes expired account challenges, abandoned signups, and abuse state.
@@ -238,11 +244,11 @@ func checkDatabaseAccountCapacity(tx *gorm.DB, tenantID string, signup bool) err
 	}
 	if signup {
 		var total, tenant int64
-		query := tx.Model(&databaseAccountRecord{}).Where("account_state = ?", accountStatePendingVerification)
+		query := tx.Model(&databaseAccountRecord{}).Where(clause.Eq{Column: "account_state", Value: accountStatePendingVerification})
 		if err := query.Count(&total).Error; err != nil {
 			return err
 		}
-		if err := query.Where("tenant_id = ?", tenantID).Count(&tenant).Error; err != nil {
+		if err := query.Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Count(&tenant).Error; err != nil {
 			return err
 		}
 		if total >= transientGlobalCapacity || tenant >= transientTenantCapacity {

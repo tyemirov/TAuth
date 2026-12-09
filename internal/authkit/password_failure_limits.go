@@ -101,16 +101,16 @@ func (store *DatabaseUserStore) reservePasswordAttempt(ctx context.Context, tena
 	}
 	var admissionErr error
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&abuseBudgetLock{}).Where("id = ?", 1).Update("id", 1).Error; err != nil {
+		if err := tx.Model(&abuseBudgetLock{}).Where(clause.Eq{Column: "id", Value: 1}).Update("id", 1).Error; err != nil {
 			return err
 		}
 		now := store.now()
-		if err := tx.Where("expires_unix_nano <= ?", now.UnixNano()).Delete(&passwordFailureRecord{}).Error; err != nil {
+		if err := tx.Where(clause.Lte{Column: "expires_unix_nano", Value: now.UnixNano()}).Delete(&passwordFailureRecord{}).Error; err != nil {
 			return err
 		}
 		key := passwordFailureKey(tenantID, email)
 		var record passwordFailureRecord
-		err := tx.Where("key = ?", key).Take(&record).Error
+		err := tx.Where(clause.Eq{Column: "key", Value: key}).Take(&record).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			var count int64
 			if err := tx.Model(&passwordFailureRecord{}).Count(&count).Error; err != nil {
@@ -136,10 +136,10 @@ func (store *DatabaseUserStore) reservePasswordAttempt(ctx context.Context, tena
 }
 func (store *DatabaseUserStore) clearPasswordAttempt(ctx context.Context, tenantID, email, ticket string) error {
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&abuseBudgetLock{}).Where("id = ?", 1).Update("id", 1).Error; err != nil {
+		if err := tx.Model(&abuseBudgetLock{}).Where(clause.Eq{Column: "id", Value: 1}).Update("id", 1).Error; err != nil {
 			return err
 		}
-		return tx.Where("key = ? AND ticket = ?", passwordFailureKey(tenantID, email), ticket).Delete(&passwordFailureRecord{}).Error
+		return tx.Where(clause.Eq{Column: "key", Value: passwordFailureKey(tenantID, email)}, clause.Eq{Column: "ticket", Value: ticket}).Delete(&passwordFailureRecord{}).Error
 	})
 	if err != nil {
 		return fmt.Errorf("password_auth.clear_attempt: %w", err)

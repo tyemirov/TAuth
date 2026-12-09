@@ -22,11 +22,12 @@ func NewSecretReference(tenantID, id, purpose string) (SecretReference, error) {
 }
 
 type secretRecord struct {
-	ID              string
-	TenantID        string
-	Purpose         string
-	EncryptedValue  []byte
-	EncryptionKeyID string
+	TenantID        string        `gorm:"primaryKey;not null"`
+	ID              string        `gorm:"primaryKey;not null"`
+	Purpose         string        `gorm:"not null"`
+	EncryptedValue  []byte        `gorm:"not null"`
+	EncryptionKeyID string        `gorm:"not null"`
+	Tenant          *tenantRecord `json:"-" gorm:"foreignKey:TenantID;references:ID;constraint:OnDelete:RESTRICT"`
 }
 
 func (secretRecord) TableName() string { return "tenant_secrets" }
@@ -48,7 +49,7 @@ func (store *Store) SaveSecret(ctx context.Context, ref SecretReference, value [
 // LoadSecret authenticates and decrypts one exact tenant secret reference.
 func (store *Store) LoadSecret(ctx context.Context, ref SecretReference) ([]byte, error) {
 	var record secretRecord
-	if err := store.db.WithContext(ctx).First(&record, "tenant_id = ? AND id = ? AND purpose = ?", ref.tenantID, ref.id, ref.purpose).Error; err != nil {
+	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: ref.tenantID}, clause.Eq{Column: "id", Value: ref.id}, clause.Eq{Column: "purpose", Value: ref.purpose}).First(&record).Error; err != nil {
 		return nil, fmt.Errorf("management.load_secret tenant=%s id=%s: %w", ref.tenantID, ref.id, err)
 	}
 	if record.EncryptionKeyID != store.keyID {

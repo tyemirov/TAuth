@@ -2,22 +2,12 @@ package authkit
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-const consoleGoogleAttestationMigration = "console_google_email_attestation"
-
-type retainedConsoleOwnerSubject struct {
-	Subject string `gorm:"primaryKey"`
-}
-
-func (retainedConsoleOwnerSubject) TableName() string { return "owner_login_bindings" }
 
 // ConfirmConsoleGoogleIdentity records a verified email for a matching active console account within the caller's transaction.
 func ConfirmConsoleGoogleIdentity(ctx context.Context, tx *gorm.DB, publicSubject string, identity GoogleAccountIdentity) (bool, error) {
@@ -46,73 +36,6 @@ func ConfirmConsoleGoogleIdentity(ctx context.Context, tx *gorm.DB, publicSubjec
 // ConfirmConsoleGoogleIdentity records a verified Google email for a matching active console account.
 func (store *DatabaseUserStore) ConfirmConsoleGoogleIdentity(ctx context.Context, publicSubject string, identity GoogleAccountIdentity) (bool, error) {
 	return ConfirmConsoleGoogleIdentity(ctx, store.db, publicSubject, identity)
-}
-
-// BackfillConsoleGoogleAttestations records provider evidence from retained Google-only owner accounts once.
-func (store *DatabaseUserStore) BackfillConsoleGoogleAttestations(ctx context.Context, issuer string) error {
-	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Claim the migration before reading. A failed backfill rolls back the claim.
-		marker := schemaMigrationRecord{StoreName: consoleGoogleAttestationMigration, Version: 1}
-		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&marker)
-		if result.Error != nil || result.RowsAffected == 0 {
-			return result.Error
-		}
-		var owners []retainedConsoleOwnerSubject
-		return tx.Where(
-			clause.Eq{Column: "issuer", Value: issuer},
-			clause.Eq{Column: "console_tenant_id", Value: tenants.ConsoleTenantID},
-		).FindInBatches(&owners, 100, func(batch *gorm.DB, _ int) error {
-			for _, owner := range owners {
-				if err := backfillGoogleIdentityEmail(batch, owner.Subject); err != nil {
-					return err
-				}
-			}
-			return nil
-		}).Error
-	})
-	if err != nil {
-		return fmt.Errorf("account.console_google_attestation.migrate: %w", err)
-	}
-	return nil
-}
-
-func backfillGoogleIdentityEmail(tx *gorm.DB, subject string) error {
-	var account databaseAccountRecord
-	if err := tx.Where(
-		clause.Eq{Column: "tenant_id", Value: tenants.ConsoleTenantID},
-		clause.Eq{Column: "user_id", Value: subject},
-		clause.Eq{Column: "account_state", Value: accountStateActive},
-	).Take(&account).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		return err
-	}
-	var identities []databaseAccountIdentityRecord
-	if err := tx.Where(
-		clause.Eq{Column: "tenant_id", Value: tenants.ConsoleTenantID},
-		clause.Eq{Column: "account_id", Value: account.AccountID},
-	).Limit(2).Find(&identities).Error; err != nil {
-		return err
-	}
-	if len(identities) != 1 || identities[0].Provider != accountProviderGoogle || identities[0].VerifiedEmail != "" {
-		return nil
-	}
-	var profile userProfileRecord
-	if err := tx.Where(
-		clause.Eq{Column: "tenant_id", Value: tenants.ConsoleTenantID},
-		clause.Eq{Column: "user_id", Value: subject},
-	).Take(&profile).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		return err
-	}
-	email, err := normalizePasswordEmail(profile.UserEmail)
-	if err != nil || !strings.EqualFold(email, account.UserEmail) {
-		return nil
-	}
-	return tx.Model(&identities[0]).Update("verified_email", email).Error
 }
 
 // ConsoleGoogleVerifiedEmails returns current Google attestations keyed by active console public subjects.

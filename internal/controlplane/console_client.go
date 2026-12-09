@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var googleWebClientPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$`)
@@ -25,7 +26,7 @@ func (store *Store) ReplaceConsoleGoogleClient(ctx context.Context, expected, re
 	}
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Serialize changes to the singleton before reading its current value.
-		if err := tx.Model(&consoleBootstrap{}).Where("id = ?", ConsoleTenantID).Update("id", ConsoleTenantID).Error; err != nil {
+		if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
 			return err
 		}
 		file, err := store.local(tx).Console(ctx)
@@ -40,7 +41,7 @@ func (store *Store) ReplaceConsoleGoogleClient(ctx context.Context, expected, re
 		if err != nil {
 			return fmt.Errorf("management.encode_console: %w", err)
 		}
-		return tx.Model(&consoleBootstrap{}).Where("id = ?", ConsoleTenantID).Updates(map[string]any{
+		return tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Updates(map[string]any{
 			"configuration": store.seal(data, ConsoleTenantID),
 			"digest":        fmt.Sprintf("%x", sha256.Sum256(data)),
 		}).Error

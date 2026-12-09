@@ -10,39 +10,42 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type originProof struct {
-	ID         string     `json:"id"`
-	TenantID   string     `json:"tenant_id"`
-	Revision   int64      `json:"revision"`
-	Hostname   string     `json:"hostname"`
-	Name       string     `json:"name"`
-	Value      string     `json:"value"`
-	State      string     `json:"state"`
-	ExpiresAt  time.Time  `json:"expires_at"`
+	ID         string     `json:"id" gorm:"primaryKey"`
+	TenantID   string     `json:"tenant_id" gorm:"not null"`
+	Revision   int64      `json:"revision" gorm:"not null"`
+	Hostname   string     `json:"hostname" gorm:"not null"`
+	Name       string     `json:"name" gorm:"not null"`
+	Value      string     `json:"value" gorm:"not null"`
+	State      string     `json:"state" gorm:"not null"`
+	ExpiresAt  time.Time  `json:"expires_at" gorm:"not null"`
 	VerifiedAt *time.Time `json:"verified_at"`
 }
 
 func (originProof) TableName() string { return "tenant_origin_proofs" }
 
 type originVerification struct {
-	ID        string    `json:"id"`
-	TenantID  string    `json:"tenant_id"`
-	ProofID   string    `json:"proof_id"`
-	State     string    `json:"state"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string        `json:"id" gorm:"primaryKey"`
+	TenantID  string        `json:"tenant_id" gorm:"not null"`
+	ProofID   string        `json:"proof_id" gorm:"not null"`
+	State     string        `json:"state" gorm:"not null"`
+	CreatedAt time.Time     `json:"created_at" gorm:"not null"`
+	Tenant    *tenantRecord `json:"-" gorm:"foreignKey:TenantID;references:ID"`
+	Proof     *originProof  `json:"-" gorm:"foreignKey:ProofID;references:ID"`
 }
 
 func (originVerification) TableName() string { return "tenant_origin_verifications" }
 
 type activation struct {
-	ID        string    `json:"id"`
-	TenantID  string    `json:"tenant_id"`
-	Revision  int64     `json:"revision"`
-	State     string    `json:"state"`
-	ErrorCode string    `json:"error_code"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string    `json:"id" gorm:"primaryKey"`
+	TenantID  string    `json:"tenant_id" gorm:"not null"`
+	Revision  int64     `json:"revision" gorm:"not null"`
+	State     string    `json:"state" gorm:"not null"`
+	ErrorCode string    `json:"error_code" gorm:"not null"`
+	CreatedAt time.Time `json:"created_at" gorm:"not null"`
 }
 
 func (activation) TableName() string { return "tenant_activations" }
@@ -74,7 +77,7 @@ func (management *Management) proofWrite(ctx *gin.Context, store *Store, tenant 
 			return resourceResult{}, failure(422, "proof_hostname_invalid")
 		}
 		var count int64
-		if err := store.db.Model(&originProof{}).Where("tenant_id = ? AND expires_at > ?", tenant.ID, management.now()).Count(&count).Error; err != nil {
+		if err := store.db.Model(&originProof{}).Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}, clause.Gt{Column: "expires_at", Value: management.now()}).Count(&count).Error; err != nil {
 			return resourceResult{}, err
 		}
 		if count >= 20 {
@@ -88,7 +91,7 @@ func (management *Management) proofWrite(ctx *gin.Context, store *Store, tenant 
 		if err := decodeBody(data, &struct{}{}); err != nil {
 			return resourceResult{}, err
 		}
-		if err := store.db.First(&proof, "tenant_id = ? AND id = ?", tenant.ID, parts[2]).Error; err != nil {
+		if err := store.db.Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}, clause.Eq{Column: "id", Value: parts[2]}).First(&proof).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return resourceResult{}, failure(404, "proof_not_found")
 			}
@@ -122,7 +125,7 @@ func (management *Management) proofWrite(ctx *gin.Context, store *Store, tenant 
 		}
 		proof.State = "verified"
 		proof.VerifiedAt = &now
-		if err := store.db.Model(&originProof{}).Where("id = ?", proof.ID).Updates(map[string]any{"state": proof.State, "verified_at": now}).Error; err != nil {
+		if err := store.db.Model(&originProof{}).Where(clause.Eq{Column: "id", Value: proof.ID}).Updates(map[string]any{"state": proof.State, "verified_at": now}).Error; err != nil {
 			return resourceResult{}, err
 		}
 	}
@@ -178,7 +181,10 @@ func (management *Management) checkOrigins(ctx context.Context, store *Store, te
 			}
 		}
 		var otherAPIs []string
-		if err := store.db.Table("tenant_configurations AS c").Select("c.api_base_url").Joins("JOIN tenants AS t ON t.id = c.tenant_id AND t.active_revision = c.revision").Where("t.state = ? AND t.id <> ?", "active", tenant.ID).Scan(&otherAPIs).Error; err != nil {
+		if err := store.db.Model(&configurationRecord{}).
+			Clauses(activeConfigurationSource(), clause.Select{Columns: []clause.Column{{Table: clause.CurrentTable, Name: "api_base_url"}}}).
+			Where(clause.Eq{Column: clause.Column{Table: tenantTable, Name: "state"}, Value: "active"}, clause.Neq{Column: clause.Column{Table: tenantTable, Name: "id"}, Value: tenant.ID}).
+			Pluck("api_base_url", &otherAPIs).Error; err != nil {
 			return err
 		}
 		for _, raw := range otherAPIs {
@@ -222,7 +228,7 @@ func (management *Management) activate(ctx *gin.Context, store *Store, tenant te
 	}
 	if validation == nil {
 		// The transaction's tentative revision is visible only to its snapshot builder.
-		if err := store.db.Model(&tenantRecord{}).Where("id = ?", tenant.ID).Updates(map[string]any{"state": "active", "active_revision": row.Revision, "version": tenant.Version + 1}).Error; err != nil {
+		if err := store.db.Model(&tenantRecord{}).Where(clause.Eq{Column: "id", Value: tenant.ID}).Updates(map[string]any{"state": "active", "active_revision": row.Revision, "version": tenant.Version + 1}).Error; err != nil {
 			return resourceResult{}, nil, err
 		}
 		config, err := store.RuntimeTenants(ctx.Request.Context())
@@ -231,7 +237,7 @@ func (management *Management) activate(ctx *gin.Context, store *Store, tenant te
 			candidate, validation = management.build(ctx.Request.Context(), config)
 		}
 		if validation != nil {
-			if err := store.db.Model(&tenantRecord{}).Where("id = ?", tenant.ID).Updates(map[string]any{"state": tenant.State, "active_revision": tenant.ActiveRevision, "version": tenant.Version}).Error; err != nil {
+			if err := store.db.Model(&tenantRecord{}).Where(clause.Eq{Column: "id", Value: tenant.ID}).Updates(map[string]any{"state": tenant.State, "active_revision": tenant.ActiveRevision, "version": tenant.Version}).Error; err != nil {
 				return resourceResult{}, candidate, err
 			}
 		}
@@ -278,7 +284,7 @@ func (management *Management) publishConfiguration(ctx *gin.Context, store *Stor
 	tenant.State = "active"
 	tenant.ActiveRevision = &record.Revision
 	tenant.Version++
-	if err := store.db.Model(&tenantRecord{}).Where("id = ?", tenant.ID).Updates(map[string]any{"state": tenant.State, "active_revision": record.Revision, "version": tenant.Version}).Error; err != nil {
+	if err := store.db.Model(&tenantRecord{}).Where(clause.Eq{Column: "id", Value: tenant.ID}).Updates(map[string]any{"state": tenant.State, "active_revision": record.Revision, "version": tenant.Version}).Error; err != nil {
 		return nil, err
 	}
 	config, err := store.RuntimeTenants(ctx.Request.Context())
