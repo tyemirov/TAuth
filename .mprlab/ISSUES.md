@@ -5,6 +5,12 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B159] (P0) Declare polling for the post-CI repository read
+  `make deploy` stopped after CI with `app_release.source_drift: resolve repository default branch: polling execution policy required: operation=app_lifecycle.repository_read`. Gateway reads the remote default branch under the `ci` phase policy, and the manifest declared polling for that read only through the lifecycle phase entries.
+  Resolution: Declare `app_lifecycle.repository_read` polling at the application level in the selected manifest, so the `ci` phase resolves it as the release, publish, and deploy phases do.
+  Validation: Policy resolution from Gateway v9.3.29 sources failed for the `ci` phase before the change and passed for the `ci`, `app-release`, `app-publish`, and `app-deploy` phases after it. `make test-repository-contract` passed.
+  Changed files include `.mprlab/deploy/resources.yml`.
+
 - [x] [B154] (P1) Verify an existing console sign-in method before linking another
   A signed-in owner must confirm with a linked Google, Apple, or email and password credential before adding a new one. Bind the confirmation to the owner and the method being added, and use it once.
   Resolution: Require a five-minute, single-use authorization for console enrollment. Bind it to the linked identity and current provider settings. Start Google verification with a fresh nonce after a failed attempt.
