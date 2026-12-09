@@ -25,26 +25,6 @@ mprlab_resources:
         - linux/amd64
         system: go
       id: test-fixture-linux-amd64
-    - id: retention-audit-darwin-arm64
-      build:
-        system: go
-        package: ./cmd/retentionaudit
-        binary: tauth-retention-audit
-        platforms:
-        - darwin/arm64
-        environment:
-        - name: CGO_ENABLED
-          value: '0'
-    - id: retention-audit-linux-amd64
-      build:
-        system: go
-        package: ./cmd/retentionaudit
-        binary: tauth-retention-audit
-        platforms:
-        - linux/amd64
-        environment:
-        - name: CGO_ENABLED
-          value: '0'
     container_images:
     - build:
         context: .
@@ -210,12 +190,6 @@ mprlab_resources:
       - artifact: test-fixture-linux-amd64
         id: test-fixture-linux-amd64
         repository: tyemirov/TAuth
-      - id: retention-audit-darwin-arm64
-        artifact: retention-audit-darwin-arm64
-        repository: tyemirov/TAuth
-      - id: retention-audit-linux-amd64
-        artifact: retention-audit-linux-amd64
-        repository: tyemirov/TAuth
   release:
     scheme: semver
   targets:
@@ -287,6 +261,11 @@ mprlab_resources:
             name: tauth.readiness.runtime.tauth-api
             version: 1
           environment:
+          - capability: pingwin.grpc
+            component: address
+            name: TAUTH_PINGWIN_ADDRESS
+          - name: TAUTH_PINGWIN_KEY_SETUP_URL
+            value: https://pingwin.mprlab.com/
           - input: tauth-tenant-encryption-key
             name: TAUTH_TENANT_ENCRYPTION_KEY
           - name: TAUTH_TRUSTED_PROXY_HOSTS

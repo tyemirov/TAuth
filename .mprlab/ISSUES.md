@@ -5,9 +5,20 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
-- [ ] [B160] Rerun `make up` against existing local data
+- [x] [B160] Rerun `make up` against existing local data
   `make up` stopped with `management.bootstrap_conflict` from `console-bootstrap` when `.cache/tauth-local` already held a bootstrapped console. The services then started only after running the compose step without bootstrap.
   Validation: A second `make up` on an existing local runtime must start the stack and keep its data.
+  Cause: Bootstrap compared the stored digest, a hash of the encoding written by the release that stored the console. After the console schema gained fields, an unchanged `local/console.yaml` no longer matched. On a copy of the local database bootstrapped on September 28, 2026, HEAD code returned `management.bootstrap_conflict`, and the stored console re-encoded under HEAD equaled the file.
+  Resolution: `Store.Bootstrap` compares the stored console in the current encoding with the file and stores a match in the current encoding. A changed console still fails with `management.bootstrap_conflict` and leaves the stored console unchanged.
+  Validation: `TestBootstrapMatchesConsoleStoredByEarlierRelease` failed before the fix and passes after it. HEAD with the fix bootstrapped the database copy twice. `make test-local-lifecycle` covers repeated `make up`. Final `make ci` passed.
+  Changed files: `internal/controlplane/store.go`, `internal/controlplane/bootstrap_test.go`, `internal/controlplane/email_transport_bridge_test.go`, `docs/tenant-console-operations.md`, and `docs/deployment.md`.
+
+- [x] [B161] (P1) Reject unprotected Pingwin addresses in tenant email delivery
+  The tenant console accepts any Pingwin server address, and the service checks only that a value is present. The Pingwin client in `github.com/tyemirov/pingwin` v1.1.14 connects with plaintext gRPC (`insecure.NewCredentials()`). `docs/service-configuration.md` requires a private network or an approved tunnel, but the console placeholder suggests `pingwin.example.com:443`. On the hosted service, an owner can send the Pingwin API key, invitation links, and password reset links unencrypted to a public host. An owner can also make the service connect to hosts on the operator network. Source review found this on December 9, 2026; no live send was attempted.
+  Validation: A tenant email delivery setting that sends the Pingwin API key or challenge links over an unprotected connection to a host that the operator did not approve fails validation and sends nothing.
+  Resolution: Implemented under F029. Tenants no longer name a Pingwin address or timeouts. The service configuration names the operator's Pingwin endpoint in `email_delivery`, and service startup requires a host and a numeric port. The providers resource and tenant configuration reject `server_address`, `connection_timeout_seconds`, and `operation_timeout_seconds`. Service startup and console bootstrap remove the stored fields through the one-off bridge that M408 removes, and log each tenant whose stored address differed from the service address.
+  Validation: Go tests reject tenant transport fields with 400, require the service block, and send through the service address. The bridge test rewrites legacy revisions, including one that the current schema rejects, and a second run changes nothing.
+  Changed files include `internal/appconfig/config.go`, `internal/controlplane/email_transport_bridge.go`, `internal/controlplane/providers.go`, `internal/tenants/config.go`, `cmd/server/main.go`, `cmd/server/console.go`, and `internal/deploymentconfig/render.go`.
 
 - [x] [B159] (P0) Declare polling for the post-CI repository read
   `make deploy` stopped after CI with `app_release.source_drift: resolve repository default branch: polling execution policy required: operation=app_lifecycle.repository_read`. Gateway reads the remote default branch under the `ci` phase policy, and the manifest declared polling for that read only through the lifecycle phase entries.
@@ -79,6 +90,21 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
   Changed files include `internal/authkit/request_limits.go`, `internal/authkit/routes.go`, `internal/authkit/password_invitation_preview.go`, `internal/controlplane/provisioning.go`, `internal/controlplane/resources.go`, `internal/deploymentconfig/render.go`, and their tests and documentation.
 
+- [x] [B162] Remove application-authored SQL
+  `.mprlab/POLICY.md` requires zero application-authored SQL. A December 9, 2026 search found 57 SQL statements and fragments passed to the ORM in 9 files, including raw inserts, recursive refresh-family queries, control-plane `CREATE TABLE` statements with a PostgreSQL `DO $$` block, SQLite `PRAGMA` and `sqlite_master` reads, and migration bridges.
+  Requirements: Replace each statement with ORM models and structured APIs. Where the ORM has no structured API for a statement, record the gap and the proposed approach for a decision before implementation.
+  Resolution: A search of application code and scripts finds no SQL statements or fragments.
+  - Predicates, inserts, updates, joins, subqueries, and `EXISTS` checks use `gorm.io/gorm/clause` expressions and ORM models. `EXISTS` and correlated subqueries became `IN` and `NOT IN` subqueries on non-null keys. The `COALESCE` and `CASE` profile updates became conditional updates. An independent review found no statement whose rows, writes, or locks changed.
+  - P004 decisions: refresh tokens store `root_token_id`, the first token of their rotation chain. One update locks the family root, a separate update revokes the family, and cleanup deletes families with an expired root and no live token. Control-plane tables are GORM models created by `AutoMigrate`; `schema.go`, the `CHECK` constraints, and the `tenant_providers` table are deleted, and the active revision has no database foreign key. Writable SQLite stores add `_pragma=journal_mode(WAL)` to the connection string. The retention audit feature is deleted.
+  - Deleted migration bridges and old-schema checks: the application-subject conversion and startup checks, the App hierarchy check, the Pingwin transport bridge (M408), the console Google attestation backfill, the version 9 erasure fix, `RemoveInitialOwner`, the `app-hierarchy`, `repair-import`, and `cleanup-schema` commands, and the schema-upgrade tests.
+  - The first deployment of this release needs an empty database. `docs/deployment.md` records the production and local procedure.
+  - `internal/authkit/structured_subquery_sql_test.go` records the generated SQL for SQLite and PostgreSQL, including the refresh family statements. Every management test checks that an active tenant names a stored configuration revision. `TestControlModelsCreateReferencedTablesFirst` checks that PostgreSQL creates each referenced control-plane table before the tables that reference it.
+  Validation: A search of application code and scripts finds no SQL statements or fragments. Final `make ci` passed on SQLite.
+  - PostgreSQL 17 (`postgres:17-alpine`, local container, December 9, 2026): a one-off test overlay gave each `internal/authkit`, `internal/oauthserver`, `internal/controlplane`, and `cmd/server` test its own PostgreSQL database. `cmd/server`, `internal/controlplane`, and `deployment/migrations` passed. A server test database held the control-plane tables, active tenants, and the composite origin foreign key.
+  - The remaining PostgreSQL failures are SQLite-only tests: SQLite triggers and `PRAGMA` statements that inject failures, WAL and `_pragma` connection-string checks, SQLite driver-label checks, and SQLite SQL renderings. One invitation test compares `time.Time` values with `reflect.DeepEqual`; PostgreSQL returns the same instants in the local time zone, so the comparison fails on location only.
+  - A one-off PostgreSQL race of a token replay against a rotation of the same family ran 300 times with both orders. No rotation issued a token that stayed valid after the replay.
+  Changed files: `internal/authkit` stores, `structured_subquery.go`, and their tests; the `internal/controlplane` models, `store.go`, `schema_order_test.go`, and deleted `schema.go`, `email_transport_bridge.go`, and `retention_audit.go`; `cmd/server/main.go`, `console.go`, and `management_test.go`; deleted `cmd/retentionaudit`; `deployment/migrations`; `Makefile`; `.mprlab/deploy/resources.yml`; `.mprlab/TENANT-CONSOLE.md`; `.mprlab/TERMINOLOGY.md`; `ARCHITECTURE.md`; and `docs/deployment.md`, `docs/application-subjects.md`, `docs/account-lifecycle.md`, and `docs/tenant-console-operations.md`.
+
 ## Improvements
 
 - [x] [I225] Use the standard MPR Lab header and footer on the public site
@@ -104,6 +130,42 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 - [ ] [I227] Add a Content Security Policy to the tenant console
   The console page loads the Google Identity Services script and has no Content Security Policy, so every script on the page can read form fields, including the write-only Apple key and Pingwin API key before they are sent. Define a policy that allows the console origin, `accounts.google.com`, the mpr-ui assets, and the runtime API origin from `runtime.json`. The API origin varies by deployment, so the policy needs a delivery mechanism that the static Pages host supports.
+
+- [x] [I228] Use illustrations on the public homepage
+  The hero leaves its right half empty, and the capability cards contain only text. Add a decorative illustration of application sign-in, the resulting session, and an API session check beside the hero text. Add an icon to each capability card. The header shows a TAuth mark with the name. The name links to the homepage only from other pages.
+  Requirements: The illustration and icons use the four site palettes, are hidden from assistive technology, and contain no interactive controls. Phone-width layouts can omit the illustration. Update the landing test that requires a hero without a figure.
+  Open decision: the TAuth mark. The repository has no logo asset.
+  Resolution: The hero shows a decorative sign-in, session, and API check illustration beside the text. The illustration is hidden from assistive technology and omitted at phone width. Each capability card has an icon. The header shows a TAuth mark with the name; the brand is plain text on the homepage and links to it from the integration guide. Decision: the TAuth mark is an inline SVG letter T in a rounded square.
+  Validation: `tests/docs-landing.browser.test.js` covers the illustration, icons, and brand link in each palette.
+  Changed files: `docs/index.html`, `docs/usage.html`, `docs/landing.css`, `web/app/palette.js`, and `tests/docs-landing.browser.test.js`.
+
+- [x] [I229] Present TAuth as a hosted service on the public pages
+  Owners use the hosted tenant console and API, so the public pages do not emphasize self-hosting. Remove "Self-hosted" from the homepage eyebrow, title, description, and structured data. Make the tenant console the primary homepage action and the integration guide the secondary action. Replace the "Try it locally" `make up` card with the `tauth.js` and `initAuthClient` snippet for `https://tauth-api.mprlab.com`. Move self-hosting and the database choice into one FAQ answer. Rename "Common questions" to "FAQ". Apply the same emphasis to the integration guide quickstart and the signed-out console introduction.
+  Open decision: whether every visitor can enroll as an owner on the hosted console. The primary homepage action depends on it.
+  Resolution: The homepage drops "Self-hosted" from the eyebrow, title, description, and structured data. **Open the tenant console** is the primary action and the integration guide the secondary action. The local `make up` card became a `tauth.js` and `initAuthClient` snippet, and self-hosting with the database choice is one FAQ answer. "Common questions" is now "FAQ". The integration guide quickstart starts with the hosted console. The current contract settles the open decision: each verified Google user can enroll as an owner.
+  Changed files: `docs/index.html`, `docs/usage.html`, `docs/usage.md`, and `tests/docs-landing.browser.test.js`.
+
+- [x] [I230] Align the tenant console sign-in provider sections
+  Remove the "Add Apple credentials to allow sign-in." hint. Keep the Apple status line for the provider settings load failure. Show Google sign-in as a collapsible section, like Apple credentials and Password policy.
+  Validation: `make test-console-browser` covers the collapsed Google section and the Apple section without the hint.
+  Resolution: The Apple hint is gone; the status line remains only for a provider settings load failure. Google sign-in is a collapsible section like Apple credentials and Password policy.
+  Validation: `make test-console-browser` covered the collapsed Google section and the Apple section without the hint.
+  Changed files: `web/app/index.html`, `web/app/provider-settings.js`, `web/app/workspace.css`, and `tests/console-workspace.browser.cjs`.
+
+- [x] [I231] Derive the Apple Key ID and return URL in the tenant console
+  Owners enter the Services ID, Team ID, and private key file, plus optional App IDs. The console reads the Key ID from the `AuthKey_<KEYID>.p8` file name and accepts a typed Key ID only when the file name does not contain one. The Apple return URL is `<Customer API origin>/auth/apple/callback`, because the customer API proxies that route to TAuth. The console shows the return URL read-only with a copy action, like the Google authorized JavaScript origins.
+  Requirements: The service derives the stored Apple redirect URI from the Customer API origin, and the providers resource no longer accepts it. Obtain independent architect review of the providers resource change before implementation.
+  Open decision: the Apple return URL for a tenant without a Customer API origin.
+  Resolution: The console reads the Key ID from `AuthKey_<KEYID>.p8` and accepts a typed Key ID only when the file name has none. The service derives the Apple redirect URI as `<customer API origin>/auth/apple/callback`, and the providers resource no longer accepts `redirect_uri`. The form shows the Return URL read-only with a copy action. Decision: Apple credentials require a customer API origin, and a write without one returns 409 `customer_api_configuration_required`. A configuration edit changes the stored Return URL only when the customer API origin changes. A stored Return URL that differs from the derived one stays until the next Apple save, and the form shows the URL that save stores. Contribution-bound tenants keep the Return URL of their contribution.
+  Validation: Go tests cover derivation on the first save, a moved origin, a cleared origin, an unrelated edit that keeps a different stored URL, and an Apple save that derives it. `make test-js` and `make test-console-browser` cover Key ID parsing and the read-only Return URL.
+  Changed files include `internal/controlplane/providers.go`, `internal/controlplane/resources.go`, `web/app/provider-settings.js`, `web/app/provider-payloads.js`, `web/app/workspace.js`, `web/app/index.html`, `docs/openapi.yaml`, `docs/tenant-console-operations.md`, and `cmd/server/providers_test.go`.
+
+- [x] [I232] Show all invitation setup steps in the Invitations section
+  "Set up email sign-in" opens Configuration and focuses the email and password switch. After a pointer click, Chromium draws no focus indicator, and the page gives no reason for the move. The service reports one missing requirement at a time. An owner returns to Invitations up to four times: allow email and password sign-in, configure email delivery, set the invitation setup URL, and activate the configuration.
+  Requirements: The invitations resource reports every missing requirement. The Invitations section lists each remaining step with its state. The email and password switch, the invitation setup URL, and activation work in place. A step that opens Configuration scrolls to and highlights its field, states why invitations need it, and offers a return to Invitations.
+  Resolution: The invitations resource reports `requirements`, every missing step for the latest saved revision, plus `configuration_inactive` when that revision is not active. A send while invitations are unavailable returns 409 `management.invitations_not_enabled` with the same list in `details.requirements`. **Finish invitation setup** in Invitations lists the four steps with their states. **Allow** and **Activate** (or **Resume** for a suspended tenant) work in place and show activation errors under the steps. **Add key** and **Enter URL** open Delivery setup in the same section, highlight the field, and state why invitations need it. Contribution-bound tenants see that the deployment manifest manages delivery.
+  Validation: Go tests assert the full requirement list in each tenant state and the 409 details. `make test-js` covers the client contract. `make test-console-browser` completed every step from the checklist without leaving Invitations.
+  Changed files include `internal/controlplane/invitations.go`, `internal/controlplane/management.go`, `docs/openapi.yaml`, `web/app/index.html`, `web/app/client.js`, `web/app/invitations.js`, `web/app/invitations-view.js`, `web/app/workspace.js`, `web/app/workspace.css`, `docs/tenant-console-operations.md`, `cmd/server/sign_in_policy_test.go`, `cmd/server/invitations_test.go`, `tests/console-invitations.test.js`, and `tests/console-workspace.browser.cjs`.
 
 ## Maintenance
 
@@ -286,6 +348,19 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Last run 2026-12-02: Reviewed 38 resolved entries against the current architecture, integration, and operator guides.
   Updated the architecture, application subjects, account lifecycle, deployment, and console operations guides.
 
+- [x] [M408] {F029} Remove the tenant Pingwin transport bridge
+  `internal/controlplane/email_transport_bridge.go` removed stored tenant Pingwin addresses and timeouts at service startup and console bootstrap.
+  Resolution: Deleted the bridge, its test, and both calls. The P004 decision replaces the existing database with an empty one, so no stored configuration needs the bridge.
+  Validation: `make ci` passed without the bridge.
+  Changed files: `internal/controlplane/email_transport_bridge.go`, `internal/controlplane/email_transport_bridge_test.go`, `cmd/server/main.go`, and `cmd/server/console.go`.
+
+- [ ] [M409] Move tenant import setup out of the deployment migration package
+  No service binary registers `migrations.NewCommand`. Its `tenant-ownership`, `freeze-source`, and `freeze-contribution` commands run only in tests. Test setup and `cmd/testfixture` call `migrations.Apply` to seed tenants through map inserts and a `tenant_imports` receipt table.
+  Requirements: Delete the unregistered commands with their tests. Move tenant seeding into test support or `cmd/testfixture`, and write tenants through the control-plane models.
+  The `examples/multi-tenant` and `examples/tauth-demo` Compose files mount `tenants.import.yaml`, which no service command reads. Remove the mounts and import files, or replace them with the current console setup.
+  Validation: No production package imports the migration package, and `make ci` passes.
+
+
 ### Other work
 
 - [ ] [TA-434] (P1) Add `tauth doctor` to proactively diagnose auth misconfiguration.
@@ -341,6 +416,15 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Resolution: The console uses the MPR UI header for the Google, Apple, and email icons and the shared email/password form. Existing owners link methods through the avatar menu. Explicit provider bootstrap updates keep retained sessions and owner bindings. Key export accepts a fresh linked proof bound to the current owner, tenant, and active revision.
   Validation: Controlled Apple and Pingwin fixtures, Chromium owner and workspace journeys, the Pages artifact, retained SQLite migration and credential checks, and independent review passed. Final `make ci` passed.
   Changed files include the reserved provider, proof, attestation, management and CLI code, the `web/app` sign-in components and challenge pages, the owner browser tests, and the configuration and API documentation.
+
+- [ ] [F029] {P003} Send tenant email through the operator's Pingwin service
+  Implementation of the P003 decision. The service configuration owns the Pingwin endpoint and deadlines in `email_delivery` (`server_address`, `connection_timeout_seconds`, `operation_timeout_seconds`, and an optional HTTPS `key_setup_url`). Tenants store only the Pingwin API key and the challenge URLs.
+  Resolution in this repository: Service startup requires the block. The deployment renderer reads `TAUTH_PINGWIN_ADDRESS` and `TAUTH_PINGWIN_KEY_SETUP_URL`. The providers resource reports `key_configured` and `key_setup_url`. The console Delivery setup asks only for the invitation URL and the API key and links to the key setup page. The one-off bridge that M408 removes rewrites stored configurations.
+  Requirements still open:
+  - Deploy order: set `TAUTH_PINGWIN_ADDRESS` in the deployment environment before the release, because startup fails without it. After the bridge rewrites stored configurations, the previous release cannot start, so a rollback needs a database restore.
+  - Before the deploy, run a read-only production inventory of stored tenant Pingwin addresses that differ from the operator endpoint, stored Apple redirect URIs that differ from `<customer API origin>/auth/apple/callback`, and configuration revisions that the current schema rejects. Tell the owners of redirected tenants to register their SMTP relay in the operator's Pingwin service and replace their API key.
+  - Other repositories still send the removed tenant fields and lack the service `email_delivery` block: NameSignal `configs/tauth-console.yaml`, loopaware `tests/configs/tauth-console.yml`, Kamu `integration/fixtures/tauth-render-request.yml`, and mpr-ui `demo/tauth-config.yaml`. Update them in their own repositories.
+  Validation: Production startup succeeds with the operator endpoint, the bridge log lists the expected tenants, and an invitation sent from a hosted tenant reaches Pingwin through the operator endpoint.
 
 ## Planning
 
@@ -420,3 +504,26 @@ Planning and recurring entries stay in this tracker with unresolved work.
   - Show why the recommended option is sufficient compared with improvements to individual application login.
   - State whether the available research supports a decision or requires further investigation.
   - Close P001 after the user accepts the analysis and decision, including a decision to defer or decline.
+
+- [x] [P003] Decide how owners configure email delivery on the hosted service
+  Goal:
+  The tenant console asks owners for a Pingwin server address, a Pingwin API key, and two timeouts. Pingwin is the only TAuth email transport, and Pingwin sends through the SMTP server of each Pingwin tenant. Owners of hosted application tenants expect to enter SMTP relay settings or to use delivery that the service supplies.
+  Deliverables:
+  - Compare service-supplied delivery through the operator's Pingwin, owner SMTP relay settings registered with Pingwin, and a direct SMTP sender in TAuth.
+  - For each option, specify the owner-facing fields, credential storage, transport security, and the effect on B161 and I232.
+  - Recommend one option for user approval.
+  Validation:
+  - Close P003 after the user accepts a decision. Record the approved implementation scope as a Feature.
+  Decision (December 9, 2026): TAuth sends through the operator's Pingwin service. Each owner brings any SMTP relay, such as Gmail, SES, or Postmark, through their own Pingwin tenant and enters only that tenant's Pingwin API key and the invitation URL in the console. The operator configures the Pingwin endpoint and deadlines once in the service configuration and can publish a Pingwin key setup page. A direct SMTP sender in TAuth was declined because it would store relay passwords and duplicate Pingwin. Implementation scope: F029.
+
+- [x] [P004] Decide the replacements for SQL that GORM cannot express
+  Goal: B162 converted every statement that GORM structured APIs can express. The statements below need a schema change, a changed check, or a policy decision. Each item needs a decision before implementation.
+  Deliverables:
+  1. Refresh-token families in `internal/authkit/database_refresh_store.go`: two `WITH RECURSIVE` updates that lock and revoke a family, and the family cleanup delete. Proposal: add an indexed `root_token_id` column, backfill it once in the refresh schema migration, and raise the refresh schema version. Lock a family with an update of its root token by primary key as the first statement of the transaction, revoke by `root_token_id`, and delete families whose `root_token_id` is not in a subquery of unexpired tokens. The backfill is a bounded data migration and needs an independent architect review and a rehearsal on a copy of the production database.
+  2. Control-plane schema in `internal/controlplane/schema.go`: `CREATE TABLE` statements with composite foreign keys, a deferrable active-revision foreign key, `CHECK` constraints, and a PostgreSQL `DO $$` block; and `gorm:"check:state = 'active'"` on `controlplane.Owner`. Proposal: ORM models with relationship and constraint tags and `AutoMigrate`. GORM has no tag for a deferrable foreign key, and a `check` tag holds SQL text. Options: enforce those rules in the store and drop the constraints, or record a policy exception in `.mprlab/POLICY.REPOSITORY.md`. A policy exception needs the user's approval. Compare the migrated schema with a copy of the production database before adoption.
+  3. SQLite journal mode in `internal/authkit/database_helpers.go`: writable stores run `PRAGMA journal_mode=WAL` and reject a database that does not report `wal`. Proposal: set `_pragma=journal_mode(WAL)` in the DSN of writable stores only. The DSN setting removes the startup check that B141 added, so a database that cannot enter WAL mode would start without an error.
+  4. Retention audit schema capture in `internal/controlplane/retention_audit.go`: `sqlite_master` text and `PRAGMA table_info`. Proposal: describe tables with `Migrator().GetTables`, `ColumnTypes`, and `GetIndexes`, skip `sqlite_` tables, and raise `retentionFrameSchema`. The structured description does not include constraint text, so the audit stops detecting changed constraints, and frames captured before the change do not compare with later frames.
+  Test fixtures still write SQL text to create broken or obsolete rows. `.mprlab/POLICY.md` names application code and scripts, so B162 leaves test fixtures unchanged.
+  Validation:
+  - Close P004 after the user accepts a decision for each item. Record approved implementation as BugFix or Maintenance entries.
+  Decision (December 9, 2026, relayed from a side session): 1. Store the first token ID of each rotation chain on every refresh token; no backfill. 2. Convert the control-plane schema to GORM models without backward compatibility or PostgreSQL-only statements; production and local databases are replaced with empty ones, and migration bridges and old-schema checks are removed. 3. Set `_pragma=journal_mode(WAL)` in the connection string of writable SQLite stores and test the connection string. 4. Delete the retention audit feature. Implementation scope: B162 and M408.
