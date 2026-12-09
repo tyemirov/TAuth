@@ -42,7 +42,7 @@
       sign-in-redirect-url="/app/"
       horizontal-links='{"alignment":"right","links":[{"label":"Quickstart","href":"#quickstart"},{"label":"Integration topics","href":"#integration-guides"},{"label":"Reference","href":"#reference"}]}'
     >
-      <a slot="brand" href="/">TAuth</a>
+      <a slot="brand" class="brand" href="/"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" /><path d="M7 7.5h10M12 7.5v8" /><circle cx="12" cy="17.4" r="1.7" /></svg>TAuth</a>
       <mpr-user
         slot="aux"
         display-mode="avatar"
@@ -63,14 +63,23 @@
         <h2 id="quickstart-title">Set up your first tenant</h2>
         <div class="quickstart guide-setup">
           <div class="quickstart-command">
-            <h3>Start TAuth locally</h3>
-            <p>Run this command from a TAuth checkout with Docker Compose.</p>
-            <pre><code>make up</code></pre>
-            <a href="https://github.com/tyemirov/TAuth/blob/master/docs/deployment.md#local-development">Read the local setup requirements</a>
+            <h3>Load the browser helper</h3>
+            <p>Your API forwards the sign-in routes to TAuth.</p>
+            <pre><code>&lt;script
+  src="https://tauth.mprlab.com/tauth.js"&gt;
+&lt;/script&gt;
+&lt;script&gt;
+  initAuthClient({
+    baseUrl: "https://api.example.com",
+    tenantId: "your-tenant-id",
+    onAuthenticated: showApp,
+  });
+&lt;/script&gt;</code></pre>
+            <a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#4-recommended-integration-tauthjs">Read the browser helper reference</a>
           </div>
           <div>
             <ol class="steps">
-              <li><strong>Sign in to the local tenant console.</strong> Visit <a href="http://localhost:8081/app/">localhost:8081/app/</a> and use Google to enroll as an owner.</li>
+              <li><strong>Sign in to the tenant console.</strong> Open the <a href="/app/">tenant console</a> and sign in to become an owner.</li>
               <li><strong>Create an App and tenant.</strong> Enter your application’s frontend origin and Google web client ID.</li>
               <li><strong>Connect the browser and API.</strong> Set the customer API origin on the same cookie site as your frontend, then use the tenant settings to integrate and validate sessions.</li>
             </ol>
@@ -122,6 +131,7 @@
         <p class="reference-links">
           <a id="reference-source" href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md">Read the full guide on GitHub</a>
           <a href="/usage.md">Markdown source</a>
+          <a href="https://github.com/tyemirov/TAuth/blob/master/docs/deployment.md">Run TAuth on your own servers</a>
         </p>
         <p data-reference-status role="status"></p>
         <article class="markdown" data-markdown hidden></article>

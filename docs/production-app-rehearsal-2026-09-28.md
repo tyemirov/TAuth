@@ -117,7 +117,7 @@ It does not qualify the complete installed Gateway deployment, live Google enrol
 No release, publication, production import, or deployment ran.
 
 The [installed release qualification](production-release-qualification-2026-09-30.md) subsequently resolved B106.
-Use the [deployment data migration procedure](tenant-console-operations.md#deployment-data-migration) for the controlled cutover.
+Use the deployment data migration procedure for the controlled cutover. The procedure was removed after the cutover completed.
 Enroll the real owner through verified console login and pass its stable account ID explicitly.
 Prepare the production console configuration and encryption key.
 Keep the captured tenant signing keys and provider settings.

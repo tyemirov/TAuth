@@ -489,14 +489,20 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [enabled, items]
+                required: [enabled, items, requirements]
                 properties:
-                  enabled: {type: boolean}
+                  enabled:
+                    type: boolean
+                    description: True when the active configuration sends invitations.
                   items: {type: array, items: {$ref: "#/components/schemas/PasswordInvitation"}}
-                  unavailable_reason:
-                    type: string
-                    enum: [configuration_inactive, password_disabled, email_delivery_required, invitation_url_required]
-                    description: Present when disabled. Describes the first unmet prerequisite for the active tenant configuration.
+                  requirements:
+                    description: >-
+                      Every step that remains before the latest saved configuration sends invitations, in setup order.
+                      `configuration_inactive` means the latest saved revision is not active. Empty when the active
+                      configuration is the latest revision and sends invitations.
+                    type: array
+                    uniqueItems: true
+                    items: {$ref: "#/components/schemas/InvitationRequirement"}
         default: {$ref: "#/components/responses/ManagementFailure"}
     post:
       operationId: createTenantInvitation
@@ -529,6 +535,13 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/PasswordInvitation"}
+        "409":
+          description: >-
+            `management.invitations_not_enabled` when the active configuration does not send invitations.
+            `details.requirements` lists every remaining step with the values of the list response.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ManagementError"}
         default: {$ref: "#/components/responses/ManagementFailure"}
   /api/management/tenants/{tenant_id}/invitations/{invitation_id}:
     parameters:
@@ -1018,6 +1031,9 @@ paths:
         Provisioning credentials require the exclusive provisioning shape. The console shape or a null provisioning value returns 422.
         An owner edit returns 409 while a provider or provisioning revision awaits activation.
         Sign-in policy changes apply to new sign-ins and preserve configured provider credentials and existing sessions.
+        With Apple enabled, an owner edit that changes api_base_url stores the Apple Return URL derived from the new origin,
+        and an empty api_base_url returns 409 customer_api_configuration_required. Other edits keep the stored Return URL.
+        A provisioning contribution keeps the Return URL of a bound tenant.
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       parameters:
         - {$ref: "#/components/parameters/ConsoleCSRF"}
@@ -1066,10 +1082,12 @@ paths:
         Save an encrypted provider draft without activating it. Omitted fields preserve
         current values; supplied native client lists replace all native Google audiences.
         Unknown fields and null return 400. Empty keys or invalid current tenant settings
-        return 422. Changing email server_address requires an explicit api_key in the same
-        patch. Requires configure for a scoped bearer credential; activation separately
+        return 422. The service configuration owns the Pingwin address and deadlines, so
+        email_delivery accepts only the API key and page URLs. Requires configure for a scoped bearer credential; activation separately
         requires activate. Provisioning-bound tenants and unrelated pending drafts return
-        409. Missing/stale If-Match returns 428/412, including no-op requests. A valid no-op
+        409. An Apple change that leaves Apple enabled without a customer API origin returns
+        409 customer_api_configuration_required; TAuth stores the derived Apple Return URL with
+        each Apple change. Missing/stale If-Match returns 428/412, including no-op requests. A valid no-op
         returns the unchanged revision. Suspended tenants remain suspended. Current tenant
         validation rejects disabling Apple while retained Apple settings remain; omitted
         secrets are never deleted implicitly.
@@ -1856,6 +1874,9 @@ components:
           schema:
             $ref: "#/components/schemas/OAuthError"
   schemas:
+    InvitationRequirement:
+      type: string
+      enum: [password_disabled, email_delivery_required, invitation_url_required, configuration_inactive]
     AccountErasureOperation:
       type: object
       additionalProperties: false
@@ -2204,20 +2225,19 @@ components:
         native_client_ids: {type: array, items: {type: string}}
         team_id: {type: string}
         key_id: {type: string}
-        redirect_uri: {type: string}
         private_key: {type: string, minLength: 1, writeOnly: true}
     EmailDeliveryProviderPatch:
       type: object
       additionalProperties: false
+      description: >-
+        Tenant email settings. The service configuration names the Pingwin service and its deadlines;
+        the API key selects the tenant's own Pingwin tenant, which holds its SMTP relay and sender.
       properties:
-        server_address: {type: string}
         api_key: {type: string, minLength: 1, writeOnly: true}
         email_verification_url: {type: string}
         password_reset_url: {type: string}
         password_link_url: {type: string}
         password_invitation_url: {type: string}
-        connection_timeout_seconds: {type: integer, minimum: 1}
-        operation_timeout_seconds: {type: integer, minimum: 1}
     TenantProvidersPatch:
       type: object
       additionalProperties: false
@@ -2255,21 +2275,29 @@ components:
             native_client_ids: {type: array, items: {type: string}}
             team_id: {type: string}
             key_id: {type: string}
-            redirect_uri: {type: string}
+            redirect_uri:
+              type: string
+              description: >-
+                Return URL to register for the Services ID. TAuth derives it from the customer API
+                origin as `<api_base_url>/auth/apple/callback`. While Apple sign-in is enabled, the
+                value is the stored URL that Apple receives; the next Apple save or customer API origin
+                change stores the derived URL. Before then, it is the URL that the first Apple save
+                stores, or empty without a customer API origin.
             key_configured: {type: boolean}
         email_delivery:
           type: object
           additionalProperties: false
-          required: [server_address, key_configured, email_verification_url, password_reset_url, password_link_url, connection_timeout_seconds, operation_timeout_seconds]
+          required: [key_configured, email_verification_url, password_reset_url, password_link_url]
           properties:
-            server_address: {type: string}
             key_configured: {type: boolean}
+            key_setup_url:
+              type: string
+              format: uri
+              description: Operator page where owners create the Pingwin tenant and API key. Absent when the operator names none.
             email_verification_url: {type: string}
             password_reset_url: {type: string}
             password_link_url: {type: string}
             password_invitation_url: {type: string}
-            connection_timeout_seconds: {type: integer, minimum: 0}
-            operation_timeout_seconds: {type: integer, minimum: 0}
     PasswordInvitation:
       type: object
       additionalProperties: false

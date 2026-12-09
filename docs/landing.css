@@ -147,6 +147,41 @@ p {
   flex-wrap: wrap;
 }
 
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+a.brand:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.brand-mark {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+}
+
+.brand-mark rect {
+  fill: var(--accent);
+}
+
+.brand-mark path {
+  fill: none;
+  stroke: var(--page);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.brand-mark circle {
+  fill: var(--page);
+}
+
 mpr-header:not(:defined) {
   display: block;
   padding: 1rem var(--gutter);
@@ -230,6 +265,175 @@ mpr-header:not(:defined) {
   padding-block: clamp(1.5rem, 4vw, 2.75rem);
 }
 
+.hero-art {
+  display: none;
+}
+
+@media (min-width: 52rem) {
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 2.5rem;
+    align-items: center;
+  }
+
+  .hero-art {
+    position: relative;
+    display: block;
+    justify-self: end;
+    width: min(100%, 27rem);
+    height: 19.5rem;
+  }
+}
+
+.hero-art::before {
+  content: "";
+  position: absolute;
+  inset: -2.5rem 0;
+  background: radial-gradient(
+    closest-side at 58% 46%,
+    color-mix(in srgb, var(--accent) 20%, transparent),
+    transparent
+  );
+}
+
+.hero-art-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 60%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 5;
+  stroke-linecap: round;
+}
+
+.hero-art-window,
+.hero-art-card {
+  position: absolute;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 22px 44px -26px rgb(0 0 0 / 0.65);
+}
+
+.hero-art-window {
+  top: 0;
+  left: 0;
+  width: 66%;
+  overflow: hidden;
+  background: var(--raised);
+}
+
+.hero-art-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--quiet);
+  font-size: 0.66rem;
+}
+
+.hero-art-bar i {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.hero-art-bar span {
+  margin-inline-start: 0.4rem;
+}
+
+.hero-art-sign-in {
+  display: grid;
+  gap: 0.38rem;
+  padding: 0.8rem;
+}
+
+.hero-art-sign-in strong {
+  margin-bottom: 0.15rem;
+  font-size: 0.82rem;
+}
+
+.hero-art-sign-in span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.34rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--page);
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.hero-art-sign-in b {
+  display: grid;
+  place-items: center;
+  width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-size: 0.6rem;
+}
+
+.hero-art-card {
+  z-index: 1;
+  display: grid;
+  gap: 0.22rem;
+  padding: 0.7rem 0.8rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.hero-art-card code {
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.hero-art-label {
+  color: var(--quiet);
+  font-size: 0.6rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hero-art-session {
+  top: 30%;
+  right: 0;
+  width: 50%;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.hero-art-api {
+  bottom: 0;
+  left: 22%;
+  width: 54%;
+}
+
+.hero-art-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--accent);
+  font-weight: 620;
+}
+
+.hero-art-ok::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent);
+}
+
 .eyebrow {
   color: var(--quiet);
   font-size: 0.75rem;
@@ -271,6 +475,21 @@ mpr-header:not(:defined) {
   padding: 0.85rem;
 }
 
+.capability-icon {
+  display: block;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-bottom: 0.7rem;
+  padding: 0.52rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .capabilities p,
 .quickstart p,
 .faq p {
@@ -281,6 +500,7 @@ mpr-header:not(:defined) {
 .quickstart,
 .faq {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem 2rem;
   align-items: start;
 }
@@ -300,7 +520,10 @@ mpr-header:not(:defined) {
 }
 
 .quickstart-command pre {
+  overflow-x: auto;
   margin-block: 0.7rem;
+  font-size: 0.74rem;
+  line-height: 1.5;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);

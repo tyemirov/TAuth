@@ -28,13 +28,18 @@ The root `app-deploy` completion budget is `5h10m` for the complete pipeline.
 The public API route retains its shared Caddy execution policy.
 
 The selected `resources.yml` supplies the deployment specification.
-The existing retained database volume contains tenant settings, users, keys, and sessions.
+The retained database volume contains tenant settings, users, keys, and sessions.
 
 Keep the existing server encryption key in the declared private input source.
-The completed timestamped cutover tools and their separate plans are removed.
 Production deployment does not run a separate tenant-import or App-assignment executable.
 
-The service continues to apply its current database schema migrations at startup.
+The service creates and updates its database schema from its ORM models at startup.
+
+The B162 release does not read databases from earlier releases.
+Before its first deployment, stop the service and delete the SQLite database file and its `-wal` and `-shm` files from the retained `/data` volume.
+A remaining WAL file can be replayed into the new database.
+This removes every owner, App, tenant, account, session, and OAuth grant.
+Owners enroll again in the console, and applications receive new user IDs.
 
 TAuth reads service settings from YAML and tenant configuration from its persistent owner database.
 The operator owns service secrets, routing, and deployment orchestration. This repository ships the generic service, configuration schema,
@@ -112,6 +117,13 @@ Gateway supplies reverse proxy trust automatically through the stable `caddy` Do
 The managed service receives `TAUTH_TRUSTED_PROXY_HOSTS=caddy` and `TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT=1s` from the manifest.
 Private proxy inputs and container IP addresses are not necessary.
 
+## Pingwin email delivery
+
+The rendered service configuration reads the Pingwin endpoint from `TAUTH_PINGWIN_ADDRESS` and the owner key page from `TAUTH_PINGWIN_KEY_SETUP_URL`.
+The manifest supplies the address from the `pingwin.grpc` capability and the page as a literal URL.
+The service does not start without a Pingwin address.
+Every tenant sends through this endpoint with its own Pingwin API key. Tenants cannot name another Pingwin address.
+
 TAuth compares the connection peer with the DNS response for each forwarded HTTPS request.
 A TAuth restart is not necessary after proxy replacement.
 DNS failures reject forwarded HTTPS requests and produce diagnostics.
@@ -151,7 +163,7 @@ The [service example](service-configuration.md#service-settings) shows those fie
 ## Database and encryption key
 
 The database URL and base64 encryption key are required. The decoded key must contain 32 bytes.
-Writable SQLite stores use write-ahead logging (WAL).
+Writable SQLite stores add `_pragma=journal_mode(WAL)` to their connection string and use write-ahead logging (WAL).
 
 This mode permits authentication writes while other service connections read the same database.
 Database diagnostics keep the selected journal mode unchanged.
@@ -169,8 +181,6 @@ Set `database_url` to a persistent SQLite or PostgreSQL DSN.
 The database stores tenant configuration, ownership, accounts, provider bindings, nonces, sessions, and OAuth grants.
 Structured zap logs report login, refresh, and logout operations.
 
-For a bounded ownership handoff, verify preserved authentication data with the [retention audit](retention-audit.md).
-
 ## Local development
 
 Run `make up` from the repository root. Docker Compose builds the current source and starts the service and browser frontend.
@@ -181,7 +191,8 @@ Both ports bind to `127.0.0.1`.
 Run `make down` to stop the containers. This command keeps the database volume and local keys for the next start.
 
 The first start creates random keys in `.cache/tauth-local/runtime.env` and initializes the reserved console tenant.
-Later starts use the same keys and database. Keep the key file with the database.
+Later starts, including starts after a source update, use the same keys and database. Keep the key file with the database.
+The B162 release does not support a local database from earlier releases. Remove it with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
 
 The local stack uses the same public Google client ID as the Ledger demo.
 For another Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first `make up`.

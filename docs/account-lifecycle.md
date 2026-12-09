@@ -126,6 +126,3 @@ These provider rules follow [Apple TN3194](https://developer.apple.com/documenta
 
 Completion does not delete RevenueCat records or backups. Previously issued
 access tokens can remain valid in an offline verifier until their expiry.
-Database schema version 9 adds encrypted grant storage and provider outcomes through automatic startup migration.
-
-The migration preserves existing accounts and marks earlier completed receipts as removed.
