@@ -19,6 +19,11 @@ server:
   enable_cors: true
   cors_allowed_origins: ["https://console.example.com"]
   enable_tenant_header_override: true
+email_delivery:
+  server_address: "${TAUTH_PINGWIN_ADDRESS}"
+  connection_timeout_seconds: 3
+  operation_timeout_seconds: 5
+  key_setup_url: "${TAUTH_PINGWIN_KEY_SETUP_URL}"
 ```
 
 The console origin must match the bootstrapped console tenant. Enable Apple or email/password for the reserved tenant with a private console provider profile. [Console sign-in configuration](tenant-console-operations.md#console-owner-sign-in)
@@ -30,7 +35,7 @@ The server encryption key must decode from base64 to exactly 32 bytes.
 
 ## Service field notes
 
-The service YAML contains the server settings below. It rejects the `tenants` field.
+The service YAML contains the server settings below and the required `email_delivery` block. It rejects the `tenants` field.
 
 | Key | Purpose | Example |
 | --- | --- | --- |
@@ -41,6 +46,15 @@ The service YAML contains the server settings below. It rejects the `tenants` fi
 | `cors_allowed_origin_exceptions` | Allowed non-tenant origins that may appear in `cors_allowed_origins` | `["https://accounts.google.com"]` |
 | `enable_tenant_header_override` | Allow explicit tenant selection for shared origins and non-browser clients | `true` / `false` |
 | `tenant_encryption_key` | Base64 encoding of a 32-byte service encryption key | Service secret input |
+
+The service operator owns the Pingwin endpoint. Tenants supply only their Pingwin API key and public page URLs.
+
+| `email_delivery` key | Purpose | Example |
+| --- | --- | --- |
+| `server_address` | Host and port of the operator's Pingwin gRPC service. Every tenant sends through it. | `pingwin-grpc:50051` |
+| `connection_timeout_seconds` | Positive deadline for the Pingwin connection | `3` |
+| `operation_timeout_seconds` | Positive deadline for each send | `5` |
+| `key_setup_url` | Optional HTTPS page where owners create a Pingwin API key. The tenant console links to it. | `https://pingwin.mprlab.com/` |
 
 ### Cookie and provider settings
 
@@ -223,13 +237,10 @@ tenants:
         enabled: true
       email_verification_ttl: "30m"
       email_delivery:
-        server_address: "pinguin-grpc:50051"
         api_key: "${PINGUIN_TENANT_API_KEY}"
         email_verification_url: "https://demo.example.com/verify-email"
         password_reset_url: "https://demo.example.com/reset-password"
         password_link_url: "https://demo.example.com/link-password"
-        connection_timeout_seconds: 3
-        operation_timeout_seconds: 5
       password_reset_ttl: "15m"
     jwt_signing_key: "demo-signing-key"
     cookie_domain: "demo.example.com"
@@ -265,10 +276,10 @@ Rules enforced at the tenant configuration boundary:
 - Tenant owners configure password policy in [Configuration](tenant-console-operations.md#password-policy). TAuth stores the policy under `password_auth.policy` in the tenant configuration. An empty policy accepts any nonempty password exactly as entered.
 - TAuth stores owner [sign-in availability](tenant-console-operations.md#sign-in-availability) under `sign_in_policy`. Optional `google`, `apple`, and `password` booleans override the tenant's provider defaults. The console owns these overrides, and deployment contributions retain them.
 - `account_management.enabled` enables the complete account lifecycle. `password_signup.enabled` requires account management.
-- Owners can update native Google, Apple, password, and email-delivery settings through the [provider draft resource](tenant-console-operations.md#native-providers-and-email-delivery). Omitted fields preserve stored settings. A changed email destination requires an explicit new API key. Activate the configuration as a separate operation.
-- `email_delivery` configures Pingwin for signup verification, password reset, password linking, and owner invitations. The API key selects the Pingwin tenant that supplies the sender. TAuth adds the single-use token to the URL fragment of the matching public page.
+- Owners can update native Google, Apple, password, and email-delivery settings through the [provider draft resource](tenant-console-operations.md#native-providers-and-email-delivery). Omitted fields preserve stored settings. Activate the configuration as a separate operation.
+- `email_delivery` configures Pingwin for signup verification, password reset, password linking, and owner invitations. TAuth sends through the service's Pingwin endpoint. The API key selects the Pingwin tenant that supplies the sender and its SMTP relay, so an owner can use any SMTP relay through their own Pingwin tenant. A tenant cannot name a Pingwin address or deadline. TAuth adds the single-use token to the URL fragment of the matching public page.
 - Set `email_delivery.password_invitation_url` to enable owner invitations for a password-enabled tenant. Select an exact configured frontend origin and use HTTPS in production. The setup URL can contain a fixed query and must omit user information and fragments. The tenant frontend must serve the recipient page at that URL; TAuth does not host it. A version of the shared `mpr-password-auth` component with `mode="invitation-complete"` handles the token fragment and uses `POST /auth/password/invitation-acceptances`. A custom page can use the [`tauth.js` acceptance helper](usage.md#55-emailpassword-accounts).
-- For invitation-only password access, set `password_auth.enabled: true` and `account_management.enabled: false`. The invitation-only email delivery block requires the setup URL, Pingwin server address, key, and timeouts. The ordinary challenge URLs are required when account management is enabled or when an ordinary challenge URL is supplied.
+- For invitation-only password access, set `password_auth.enabled: true` and `account_management.enabled: false`. The invitation-only email delivery block requires the setup URL and the Pingwin API key. The ordinary challenge URLs are required when account management is enabled or when an ordinary challenge URL is supplied.
 - The official Pingwin client is resolved through `go get github.com/tyemirov/pingwin@latest`. Its canonical send method is `/pingwin.NotificationService/SendNotification`; the integration test checks this literal wire path independently of generated server registration. Pingwin uses plaintext gRPC, so select a private network or approved tunnel and apply the operation deadline to each send.
 - Pingwin delivers challenge tokens by email. Remove the obsolete `return_challenge_tokens` field from configuration.
 - `session_cookie_name` / `refresh_cookie_name` must be specified for every tenant. Choose distinct cookie names for tenants that share a cookie domain, such as `app_session_notes` and `app_refresh_notes`.

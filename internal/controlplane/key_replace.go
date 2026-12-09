@@ -10,6 +10,7 @@ import (
 
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // KeyReplacement records the draft created by an offline operator cutover.
@@ -31,7 +32,7 @@ func (store *Store) ReplaceSessionKey(ctx context.Context, owner, id string, exp
 	}
 	result := KeyReplacement{TenantID: id, State: "suspended"}
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&consoleBootstrap{}).Where("id = ?", ConsoleTenantID).Update("id", ConsoleTenantID).Error; err != nil {
+		if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
 			return err
 		}
 		local := store.local(tx)
@@ -60,7 +61,7 @@ func (store *Store) ReplaceSessionKey(ctx context.Context, owner, id string, exp
 		if err := local.saveConfiguration(ctx, file, result.Revision, "operator-key-replacement"); err != nil {
 			return err
 		}
-		if err := tx.Model(&configurationRecord{}).Where("tenant_id = ? AND revision = ?", id, result.Revision).Updates(map[string]any{"api_base_url": record.APIBaseURL, "local_development": record.LocalDevelopment, "operator_integration": record.OperatorIntegration}).Error; err != nil {
+		if err := tx.Model(&configurationRecord{}).Where(clause.Eq{Column: "tenant_id", Value: id}, clause.Eq{Column: "revision", Value: result.Revision}).Updates(map[string]any{"api_base_url": record.APIBaseURL, "local_development": record.LocalDevelopment, "operator_integration": record.OperatorIntegration}).Error; err != nil {
 			return err
 		}
 		return local.audit(ctx, owner, id, "session-key.replaced", "succeeded", result.Revision)

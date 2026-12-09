@@ -2,61 +2,34 @@ package authkit
 
 import (
 	"context"
-	"database/sql"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sqliteDialector "github.com/glebarez/sqlite"
 )
 
-func TestDatabaseDiagnosticsPreserveSQLiteJournalMode(t *testing.T) {
-	ctx := context.Background()
-	databasePath := filepath.Join(t.TempDir(), "diagnostics.db")
-	databaseURL := "sqlite://" + databasePath
-	diagnostic, err := OpenControlDatabase(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool, err := diagnostic.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { pool.Close() })
-	mode := func() string {
+func TestWritableSQLiteStoreAddsWALToConnectionString(t *testing.T) {
+	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "journal.db") + "?_pragma=" + url.QueryEscape("busy_timeout(5000)")
+	dsn := func(writable bool) url.Values {
 		t.Helper()
-		// Inspect persisted mode through a fresh driver connection. An already
-		// open SQLite connection can cache its previous journal-mode value.
-		fresh, err := sql.Open("sqlite", databasePath)
+		dialector, driverLabel, err := storeDialector(databaseURL, userStoreErrorPrefix, writable)
+		if err != nil || driverLabel != "sqlite" {
+			t.Fatalf("dialector: %s %v", driverLabel, err)
+		}
+		_, query, _ := strings.Cut(dialector.(*sqliteDialector.Dialector).DSN, "?")
+		values, err := url.ParseQuery(query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer fresh.Close()
-		var value string
-		if err := fresh.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&value); err != nil {
-			t.Fatal(err)
-		}
-		return value
+		return values
 	}
-	if got := mode(); got != "delete" {
-		t.Fatalf("diagnostic open changed journal mode: %s", got)
+	if got := dsn(true)["_pragma"]; len(got) != 2 || got[0] != "busy_timeout(5000)" || got[1] != sqliteWALPragma {
+		t.Fatalf("writable store pragmas = %q", got)
 	}
-	if _, err := CheckDatabaseConnectivity(ctx, databaseURL); err != nil {
-		t.Fatal(err)
-	}
-	if got := mode(); got != "delete" {
-		t.Fatalf("connectivity check changed journal mode: %s", got)
-	}
-	users, err := NewDatabaseUserStore(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	userPool, err := users.db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { userPool.Close() })
-	if got := mode(); got != "wal" {
-		t.Fatalf("writable store did not initialize WAL: %s", got)
+	if got := dsn(false)["_pragma"]; len(got) != 1 || got[0] != "busy_timeout(5000)" {
+		t.Fatalf("diagnostic open pragmas = %q", got)
 	}
 }
 

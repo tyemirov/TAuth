@@ -527,6 +527,93 @@ pre {
 #apple-credentials-status:empty {
   display: none;
 }
+#invitation-setup {
+  margin: 0 0 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+#invitation-setup h4 {
+  margin: 0;
+}
+#invitation-setup-summary {
+  margin: 0.2rem 0 0.55rem;
+}
+#invitation-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+  counter-reset: invitation-step;
+}
+#invitation-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0.6rem;
+  align-items: center;
+  counter-increment: invitation-step;
+}
+#invitation-steps .step-text {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+#invitation-steps .step-mark {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 0.72rem;
+}
+#invitation-steps .step-mark::before {
+  content: counter(invitation-step);
+}
+#invitation-steps li[data-done="true"] .step-mark {
+  border-color: var(--success);
+  color: var(--success);
+}
+#invitation-steps li[data-done="true"] .step-mark::before {
+  content: "\2713";
+}
+#invitation-steps li[data-done="true"] strong {
+  color: var(--muted);
+}
+#invitation-steps .step-state {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+#invitation-steps button[hidden] {
+  display: none;
+}
+.setup-guide {
+  margin: 0.5rem 0;
+  padding: 0.45rem 0.6rem;
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+}
+.setup-guide[hidden] {
+  display: none;
+}
+.setup-target {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 420px) {
+  #invitation-steps li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  #invitation-steps .step-state {
+    display: none;
+  }
+  #invitation-steps button {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
 #invitation-delivery {
   margin-bottom: 0.75rem;
   padding-bottom: 0.65rem;
@@ -959,4 +1046,56 @@ dialog::backdrop {
   .invitation-action input {
     width: 100%;
   }
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+a.brand:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.brand-mark {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+}
+.brand-mark rect {
+  fill: var(--accent);
+}
+.brand-mark path {
+  fill: none;
+  stroke: var(--page);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.brand-mark circle {
+  fill: var(--page);
+}
+.derived-value {
+  grid-column: 1 / -1;
+}
+.copy-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  min-height: 30px;
+}
+.copy-value code {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.copy-value button {
+  min-height: 24px;
+  padding: 0.1rem 0.35rem;
+}
+.setting-fields input[readonly] {
+  color: var(--muted);
+  background: transparent;
 }

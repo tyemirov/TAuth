@@ -384,6 +384,10 @@ func TestTransientRefreshMixedFamilies(t *testing.T) {
 				records[index].TenantID = "tenant"
 				records[index].UserID = "user"
 				records[index].TokenHash = hashOpaque(records[index].TokenID)
+				records[index].RootTokenID = records[index].TokenID
+				if records[index].PreviousTokenID != "" {
+					records[index].RootTokenID = records[index].PreviousTokenID
+				}
 			}
 			var store RefreshTokenStore
 			var cleanup interface {
@@ -437,37 +441,6 @@ func TestTransientRefreshMixedFamilies(t *testing.T) {
 				t.Fatalf("last expiry retained rows%d", rows())
 			}
 		})
-	}
-}
-
-func TestTransientRefreshCleanupQueryPlan(t *testing.T) {
-	store, err := NewDatabaseRefreshTokenStore(context.Background(), sqliteDatabaseURL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	type queryPlan struct{ Detail string }
-	now := time.Now().Unix()
-	var revised []queryPlan
-	if err := store.db.Raw("EXPLAIN QUERY PLAN "+cleanupRefreshFamiliesSQL, now, now).Scan(&revised).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range revised {
-		t.Log("revised:", step.Detail)
-	}
-	var probe []queryPlan
-	if err := store.db.Raw("EXPLAIN QUERY PLAN SELECT token_id FROM refresh_tokens WHERE previous_token_id = '' AND expires_unix <= ? LIMIT 1", now).Scan(&probe).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range probe {
-		t.Log("probe:", step.Detail)
-	}
-	var current []queryPlan
-	oldSQL := `WITH RECURSIVE family AS (SELECT tenant_id,token_id,token_id AS root_id FROM refresh_tokens WHERE previous_token_id = '' UNION SELECT child.tenant_id,child.token_id,parent.root_id FROM refresh_tokens child JOIN family parent ON child.tenant_id=parent.tenant_id AND child.previous_token_id=parent.token_id),live_roots AS (SELECT DISTINCT family.tenant_id,family.root_id FROM family JOIN refresh_tokens token ON token.tenant_id=family.tenant_id AND token.token_id=family.token_id WHERE token.expires_unix > ?) DELETE FROM refresh_tokens WHERE (tenant_id,token_id) IN (SELECT family.tenant_id,family.token_id FROM family LEFT JOIN live_roots ON live_roots.tenant_id=family.tenant_id AND live_roots.root_id=family.root_id WHERE live_roots.root_id IS NULL)`
-	if err := store.db.Raw("EXPLAIN QUERY PLAN "+oldSQL, now).Scan(&current).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range current {
-		t.Log("prior:", step.Detail)
 	}
 }
 

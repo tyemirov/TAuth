@@ -10,10 +10,10 @@ const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
 /** @typedef {{field:string,message:string,missing:boolean}} FieldProblem */
 /** @typedef {{body:Record<string,Record<string,unknown>>|null,problem:FieldProblem|null}} PatchResult */
-/** @typedef {{invitationURL:string,serverAddress:string,keyConfigured:boolean,connectionTimeout:number,operationTimeout:number}} StoredDelivery */
-/** @typedef {{invitationURL:string,serverAddress:string,apiKey:string,connectionTimeout:string,operationTimeout:string}} DeliveryValues */
+/** @typedef {{invitationURL:string,keyConfigured:boolean,keySetupURL:string}} StoredDelivery */
+/** @typedef {{invitationURL:string,apiKey:string}} DeliveryValues */
 /** @typedef {{configured:boolean,clientID:string,nativeClientIDs:string[],teamID:string,keyID:string,redirectURI:string,keyConfigured:boolean}} StoredApple */
-/** @typedef {{clientID:string,nativeClientIDs:string,teamID:string,keyID:string,redirectURI:string,privateKey:string}} AppleValues */
+/** @typedef {{clientID:string,nativeClientIDs:string,teamID:string,keyID:string,privateKey:string}} AppleValues */
 
 /** @param {string} field @param {string} message @returns {PatchResult} */
 const missing = (field, message) => ({
@@ -46,15 +46,6 @@ function absoluteURL(value, local) {
   }
 }
 
-/** @param {string} value */
-function seconds(value) {
-  return /^[0-9]+$/.test(value) &&
-    Number(value) > 0 &&
-    Number.isSafeInteger(Number(value))
-    ? Number(value)
-    : NaN;
-}
-
 /**
  * Builds the email-delivery change for invitation setup.
  * @param {StoredDelivery} stored @param {DeliveryValues} values @param {string[]} origins @param {boolean} local
@@ -62,7 +53,6 @@ function seconds(value) {
  */
 export function deliveryPatch(stored, values, origins, local) {
   const invitationURL = values.invitationURL.trim();
-  const serverAddress = values.serverAddress.trim();
   const apiKey = values.apiKey.trim();
   if (!invitationURL)
     return missing(
@@ -81,49 +71,16 @@ export function deliveryPatch(stored, values, origins, local) {
         ? `Use an HTTPS page on one of this tenant's frontend origins: ${origins.join(", ")}.`
         : "Add a frontend origin in Configuration, then use an HTTPS page on it.",
     );
-  if (!serverAddress)
-    return missing(
-      "delivery-server-address",
-      "Enter the Pingwin server address to save delivery settings.",
-    );
-  if (/\s/.test(serverAddress))
-    return invalid(
-      "delivery-server-address",
-      "Enter the Pingwin server address as host:port, without spaces.",
-    );
-  const addressChanged = serverAddress !== stored.serverAddress.trim();
-  if (!apiKey && (!stored.keyConfigured || addressChanged))
+  if (!apiKey && !stored.keyConfigured)
     return missing(
       "delivery-api-key",
-      addressChanged && stored.keyConfigured
-        ? "Enter the Pingwin API key for the new server address."
-        : "Enter the Pingwin API key to save delivery settings.",
+      "Enter the Pingwin API key to save delivery settings.",
     );
-  const timeouts = [
-    ["delivery-connection-timeout", values.connectionTimeout.trim()],
-    ["delivery-operation-timeout", values.operationTimeout.trim()],
-  ];
-  for (const [field, value] of timeouts) {
-    if (!value)
-      return missing(field, "Enter both timeouts to save delivery settings.");
-    if (Number.isNaN(seconds(value)))
-      return invalid(
-        field,
-        "Enter a whole number of seconds greater than zero.",
-      );
-  }
-  const connection = seconds(timeouts[0][1]);
-  const operation = seconds(timeouts[1][1]);
   /** @type {Record<string,unknown>} */
   const change = {};
   if (invitationURL !== stored.invitationURL)
     change.password_invitation_url = invitationURL;
-  if (addressChanged) change.server_address = serverAddress;
   if (apiKey) change.api_key = apiKey;
-  if (connection !== stored.connectionTimeout)
-    change.connection_timeout_seconds = connection;
-  if (operation !== stored.operationTimeout)
-    change.operation_timeout_seconds = operation;
   return {
     body: Object.keys(change).length ? { email_delivery: change } : null,
     problem: null,
@@ -140,41 +97,48 @@ function appIDs(value) {
 
 /**
  * Builds the Apple provider change. The first save enables Apple and sends every
- * credential, because TAuth rejects Apple fields on a disabled provider.
- * @param {StoredApple} stored @param {AppleValues} values @param {boolean} local
+ * credential, because TAuth rejects Apple fields on a disabled provider. TAuth
+ * derives the Return URL from the customer API origin, so a tenant without that
+ * origin cannot save Apple credentials.
+ * @param {StoredApple} stored @param {AppleValues} values
  * @returns {PatchResult}
  */
-export function applePatch(stored, values, local) {
-  const fields = /** @type {const} */ ([
-    ["apple-client-id", "clientID", "Services ID"],
-    ["apple-team-id", "teamID", "Team ID"],
-    ["apple-key-id", "keyID", "Key ID"],
-    ["apple-redirect-uri", "redirectURI", "Return URL"],
-  ]);
+export function applePatch(stored, values) {
+  if (!stored.redirectURI)
+    return missing(
+      "api-base",
+      "Set the customer API origin under Application. Apple returns users through it.",
+    );
   /** @type {Record<string,string>} */
   const next = {};
-  for (const [field, key, label] of fields) {
+  for (const [field, key, label] of /** @type {const} */ ([
+    ["apple-client-id", "clientID", "Services ID"],
+    ["apple-team-id", "teamID", "Team ID"],
+  ])) {
     next[key] = values[key].trim();
     if (!next[key])
       return missing(field, `Enter the ${label} to save Apple credentials.`);
-    if (key !== "redirectURI" && /\s/.test(next[key]))
+    if (/\s/.test(next[key]))
       return invalid(field, `Enter the ${label} without spaces.`);
   }
-  if (!absoluteURL(next.redirectURI, local))
-    return invalid(
-      "apple-redirect-uri",
-      "Enter the HTTPS Return URL on a public host that is registered for the Services ID.",
-    );
-  const nativeClientIDs = appIDs(values.nativeClientIDs);
-  if (nativeClientIDs.some((id) => /\s/.test(id)))
-    return invalid("apple-native-clients", "Enter one App ID per line.");
-  if (new Set(nativeClientIDs).size !== nativeClientIDs.length)
-    return invalid("apple-native-clients", "List each App ID once.");
   if (!values.privateKey && !stored.keyConfigured)
     return missing(
       "apple-private-key",
       "Choose the .p8 private key file to save Apple credentials.",
     );
+  next.keyID = values.keyID.trim();
+  if (!next.keyID)
+    return missing(
+      "apple-key-id",
+      "Enter the Key ID that Apple shows for this private key.",
+    );
+  if (/\s/.test(next.keyID))
+    return invalid("apple-key-id", "Enter the Key ID without spaces.");
+  const nativeClientIDs = appIDs(values.nativeClientIDs);
+  if (nativeClientIDs.some((id) => /\s/.test(id)))
+    return invalid("apple-native-clients", "Enter one App ID per line.");
+  if (new Set(nativeClientIDs).size !== nativeClientIDs.length)
+    return invalid("apple-native-clients", "List each App ID once.");
   if (!stored.configured)
     return {
       body: {
@@ -184,7 +148,6 @@ export function applePatch(stored, values, local) {
           native_client_ids: nativeClientIDs,
           team_id: next.teamID,
           key_id: next.keyID,
-          redirect_uri: next.redirectURI,
           private_key: values.privateKey,
         },
       },
@@ -195,8 +158,6 @@ export function applePatch(stored, values, local) {
   if (next.clientID !== stored.clientID) change.client_id = next.clientID;
   if (next.teamID !== stored.teamID) change.team_id = next.teamID;
   if (next.keyID !== stored.keyID) change.key_id = next.keyID;
-  if (next.redirectURI !== stored.redirectURI)
-    change.redirect_uri = next.redirectURI;
   if (nativeClientIDs.join("\n") !== stored.nativeClientIDs.join("\n"))
     change.native_client_ids = nativeClientIDs;
   if (values.privateKey) change.private_key = values.privateKey;

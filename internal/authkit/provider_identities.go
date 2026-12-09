@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/tyemirov/tauth/pkg/oauthvalidator"
+	"gorm.io/gorm/clause"
 )
 
 // AccountIdentity is an immutable provider binding in the account store.
@@ -48,7 +49,7 @@ func (store *DatabaseUserStore) AccountIdentities(ctx context.Context, tenantID,
 		return nil, ErrAccountNotActive
 	}
 	var records []databaseAccountIdentityRecord
-	if err := store.db.WithContext(ctx).Where("tenant_id = ? AND account_id = ?", tenantID, accountID).Find(&records).Error; err != nil {
+	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "account_id", Value: accountID}).Find(&records).Error; err != nil {
 		return nil, fmt.Errorf("account.identities: %w", err)
 	}
 	identities := make([]AccountIdentity, 0, len(records))

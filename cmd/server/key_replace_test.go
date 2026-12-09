@@ -33,7 +33,7 @@ func TestConsoleSessionKeyReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.Server.CORSAllowedOrigins = console.TenantOrigins
-	configPath := writeTempConfig(t, "server:\n  database_url: "+config.Server.DatabaseURL+"\n  tenant_encryption_key: "+config.Server.TenantEncryptionKey+"\n")
+	configPath := writeTempConfig(t, "server:\n  database_url: "+config.Server.DatabaseURL+"\n  tenant_encryption_key: "+config.Server.TenantEncryptionKey+"\n"+testEmailDeliveryYAML)
 	newKey := strings.Repeat("replacement-key-", 3)
 	replacement := base64.StdEncoding.EncodeToString([]byte(newKey))
 	var ownerID, tenantPath, tenantID, oldSession string

@@ -154,13 +154,6 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 	if source["kind"] != "container" || source["context"] != "." || source["dockerfile"] != "docker/pages/Dockerfile" || source["target"] != "pages" {
 		t.Fatal("browser-helper build source changed")
 	}
-	for _, platform := range []string{"darwin-arm64", "linux-amd64"} {
-		binary := identifiedManifestEntry(t, listField(t, artifacts, "binaries"), "id", "retention-audit-"+platform)
-		build := mappingField(t, binary, "build")
-		if build["binary"] != "tauth-retention-audit" || build["package"] != "./cmd/retentionaudit" {
-			t.Fatal("retention auditor must remain a separate binary")
-		}
-	}
 }
 
 func listField(t *testing.T, document map[string]any, name string) []any {

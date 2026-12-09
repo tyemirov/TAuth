@@ -25,11 +25,10 @@ func accountLifecycleServerConfig(t *testing.T) appconfig.ApplicationConfig {
 	config.Tenants[0].AccountManagement = tenants.FileAccountManagement{
 		Enabled: true,
 		EmailDelivery: tenants.FileEmailDelivery{
-			ServerAddress: "localhost:50051", APIKey: "fixture",
-			EmailVerificationURL:     "https://alpha.localhost/verify",
-			PasswordResetURL:         "https://alpha.localhost/reset",
-			PasswordLinkURL:          "https://alpha.localhost/link",
-			ConnectionTimeoutSeconds: 1, OperationTimeoutSeconds: 1,
+			APIKey:               "fixture",
+			EmailVerificationURL: "https://alpha.localhost/verify",
+			PasswordResetURL:     "https://alpha.localhost/reset",
+			PasswordLinkURL:      "https://alpha.localhost/link",
 		},
 	}
 	config.Tenants[0].PasswordAuth.Enabled = true

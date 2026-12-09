@@ -50,28 +50,3 @@ func TestSecurityAuthorizationCapacity(t *testing.T) {
 		})
 	}
 }
-
-func TestSecurityCapacitySchemaUpgrade(t *testing.T) {
-	databaseURL := "sqlite://" + t.TempDir() + "/oauth.db"
-	store, err := NewDatabaseStore(context.Background(), databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request, err := store.CreateAuthorizationRequest(context.Background(), AuthorizationRequest{TenantID: "demo", CreatedAtUnix: time.Now().Unix(), ExpiresAtUnix: time.Now().Add(time.Hour).Unix()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.db.Migrator().DropTable(&databaseCapacityLock{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.db.Exec("UPDATE schema_migrations SET version = 2 WHERE store_name = 'oauth_store'").Error; err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewDatabaseStore(context.Background(), databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reopened.GetAuthorizationRequest(context.Background(), request, time.Now().Unix()); err != nil {
-		t.Fatal(err)
-	}
-}

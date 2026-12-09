@@ -138,17 +138,17 @@ func (store *DatabaseStore) CreateAuthorizationRequest(ctx context.Context, requ
 	}
 	var capacityErr error
 	createErr := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&databaseCapacityLock{}).Where("id = 1").Update("id", 1).Error; err != nil {
+		if err := tx.Model(&databaseCapacityLock{}).Where(clause.Eq{Column: "id", Value: 1}).Update("id", 1).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("expires_at_unix <= ?", request.CreatedAtUnix).Delete(&databaseAuthorizationRequest{}).Error; err != nil {
+		if err := tx.Where(clause.Lte{Column: "expires_at_unix", Value: request.CreatedAtUnix}).Delete(&databaseAuthorizationRequest{}).Error; err != nil {
 			return err
 		}
 		var globalCount, tenantCount int64
 		if err := tx.Model(&databaseAuthorizationRequest{}).Count(&globalCount).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&databaseAuthorizationRequest{}).Where("tenant_id = ?", request.TenantID).Count(&tenantCount).Error; err != nil {
+		if err := tx.Model(&databaseAuthorizationRequest{}).Where(clause.Eq{Column: "tenant_id", Value: request.TenantID}).Count(&tenantCount).Error; err != nil {
 			return err
 		}
 		if globalCount >= maximumPendingGlobal || tenantCount >= maximumPendingPerTenant {
@@ -171,7 +171,7 @@ func (store *DatabaseStore) GetAuthorizationRequest(ctx context.Context, request
 		return AuthorizationRequest{}, err
 	}
 	var record databaseAuthorizationRequest
-	queryErr := store.db.WithContext(ctx).Where("request_hash = ? AND expires_at_unix > ?", digestToken(requestToken), nowUnix).Take(&record).Error
+	queryErr := store.db.WithContext(ctx).Where(clause.Eq{Column: "request_hash", Value: digestToken(requestToken)}).Where(clause.Gt{Column: "expires_at_unix", Value: nowUnix}).Take(&record).Error
 	if queryErr != nil {
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			return AuthorizationRequest{}, ErrAuthorizationRequestInvalid
@@ -202,7 +202,7 @@ func (store *DatabaseStore) ConsumeAuthorizationRequest(ctx context.Context, req
 
 func consumeAuthorizationRequestDatabase(transaction *gorm.DB, requestToken string, nowUnix int64) (AuthorizationRequest, error) {
 	var record databaseAuthorizationRequest
-	err := transaction.Clauses(clause.Locking{Strength: "UPDATE"}).Where("request_hash = ?", digestToken(requestToken)).Take(&record).Error
+	err := transaction.Clauses(clause.Locking{Strength: "UPDATE"}).Where(clause.Eq{Column: "request_hash", Value: digestToken(requestToken)}).Take(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return AuthorizationRequest{}, ErrAuthorizationRequestInvalid
 	}
@@ -212,7 +212,7 @@ func consumeAuthorizationRequestDatabase(transaction *gorm.DB, requestToken stri
 	if record.ExpiresAtUnix <= nowUnix {
 		return AuthorizationRequest{}, ErrAuthorizationRequestInvalid
 	}
-	deleted := transaction.Where("request_hash = ?", record.RequestHash).Delete(&databaseAuthorizationRequest{})
+	deleted := transaction.Where(clause.Eq{Column: "request_hash", Value: record.RequestHash}).Delete(&databaseAuthorizationRequest{})
 	if deleted.Error != nil {
 		return AuthorizationRequest{}, deleted.Error
 	}
@@ -228,8 +228,15 @@ func (store *DatabaseStore) FindConsent(ctx context.Context, key ConsentKey, now
 	}
 	var record databaseConsent
 	queryErr := store.db.WithContext(ctx).
-		Where("tenant_id = ? AND user_id = ? AND client_id = ? AND resource = ? AND scope = ? AND disclosure_policy = ? AND revoked_at_unix = 0 AND expires_at_unix > ?", key.TenantID, key.UserID, key.ClientID, key.Resource, key.Scope, key.DisclosurePolicy, nowUnix).
-		Order("created_at_unix DESC").Take(&record).Error
+		Where(clause.Eq{Column: "tenant_id", Value: key.TenantID}).
+		Where(clause.Eq{Column: "user_id", Value: key.UserID}).
+		Where(clause.Eq{Column: "client_id", Value: key.ClientID}).
+		Where(clause.Eq{Column: "resource", Value: key.Resource}).
+		Where(clause.Eq{Column: "scope", Value: key.Scope}).
+		Where(clause.Eq{Column: "disclosure_policy", Value: key.DisclosurePolicy}).
+		Where(clause.Eq{Column: "revoked_at_unix", Value: int64(0)}).
+		Where(clause.Gt{Column: "expires_at_unix", Value: nowUnix}).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "created_at_unix"}, Desc: true}).Take(&record).Error
 	if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 		return Consent{}, false, nil
 	}
@@ -346,7 +353,7 @@ func (store *DatabaseStore) RedeemAuthorizationCode(ctx context.Context, code st
 			return err
 		}
 		var record databaseAuthorizationCode
-		queryErr := transaction.Clauses(clause.Locking{Strength: "UPDATE"}).Where("code_hash = ?", digestToken(code)).Take(&record).Error
+		queryErr := transaction.Clauses(clause.Locking{Strength: "UPDATE"}).Where(clause.Eq{Column: "code_hash", Value: digestToken(code)}).Take(&record).Error
 		if queryErr != nil {
 			if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 				return ErrAuthorizationCodeInvalid
@@ -368,7 +375,7 @@ func (store *DatabaseStore) RedeemAuthorizationCode(ctx context.Context, code st
 		if err := admitOAuthCapacity(transaction, &databaseOAuthRefreshToken{}, record.TenantID, maximumRefreshPerTenant, maximumRefreshGlobal); err != nil {
 			return err
 		}
-		update := transaction.Model(&databaseAuthorizationCode{}).Where("code_hash = ? AND consumed_at_unix = 0", record.CodeHash).Update("consumed_at_unix", exchange.NowUnix)
+		update := transaction.Model(&databaseAuthorizationCode{}).Where(clause.Eq{Column: "code_hash", Value: record.CodeHash}).Where(clause.Eq{Column: "consumed_at_unix", Value: int64(0)}).Update("consumed_at_unix", exchange.NowUnix)
 		if update.Error != nil {
 			return update.Error
 		}
@@ -441,7 +448,7 @@ func (store *DatabaseStore) RotateRefreshToken(ctx context.Context, refreshToken
 			return err
 		}
 		var record databaseOAuthRefreshToken
-		queryErr := transaction.Clauses(clause.Locking{Strength: "UPDATE"}).Where("token_hash = ?", digestToken(refreshToken)).Take(&record).Error
+		queryErr := transaction.Clauses(clause.Locking{Strength: "UPDATE"}).Where(clause.Eq{Column: "token_hash", Value: digestToken(refreshToken)}).Take(&record).Error
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
 			invalid = true
 			return nil
@@ -469,7 +476,7 @@ func (store *DatabaseStore) RotateRefreshToken(ctx context.Context, refreshToken
 			return nil
 		}
 		var consent databaseConsent
-		consentErr := transaction.Where("consent_id = ? AND revoked_at_unix = 0 AND expires_at_unix > ?", record.ConsentID, nowUnix).Take(&consent).Error
+		consentErr := transaction.Where(clause.Eq{Column: "consent_id", Value: record.ConsentID}).Where(clause.Eq{Column: "revoked_at_unix", Value: int64(0)}).Where(clause.Gt{Column: "expires_at_unix", Value: nowUnix}).Take(&consent).Error
 		if errors.Is(consentErr, gorm.ErrRecordNotFound) {
 			invalid = true
 			return nil
@@ -493,7 +500,7 @@ func (store *DatabaseStore) RotateRefreshToken(ctx context.Context, refreshToken
 		if tokenErr != nil {
 			return tokenErr
 		}
-		update := transaction.Model(&databaseOAuthRefreshToken{}).Where("token_hash = ? AND status = ?", record.TokenHash, refreshTokenStatusActive).
+		update := transaction.Model(&databaseOAuthRefreshToken{}).Where(clause.Eq{Column: "token_hash", Value: record.TokenHash}).Where(clause.Eq{Column: "status", Value: refreshTokenStatusActive}).
 			Updates(map[string]any{"status": refreshTokenStatusRotated, "rotated_at_unix": nowUnix})
 		if update.Error != nil {
 			return update.Error
@@ -534,7 +541,7 @@ func (store *DatabaseStore) RevokeRefreshToken(ctx context.Context, refreshToken
 			return err
 		}
 		var record databaseOAuthRefreshToken
-		queryErr := transaction.Where("token_hash = ?", digestToken(refreshToken)).Take(&record).Error
+		queryErr := transaction.Where(clause.Eq{Column: "token_hash", Value: digestToken(refreshToken)}).Take(&record).Error
 		if errors.Is(queryErr, gorm.ErrRecordNotFound) || (queryErr == nil && record.ClientID != clientID) {
 			return nil
 		}
@@ -575,16 +582,16 @@ func (store *DatabaseStore) RevokeUser(ctx context.Context, tenantID string, use
 			return err
 		}
 		if err := transaction.Model(&databaseConsent{}).
-			Where("tenant_id = ? AND user_id = ? AND revoked_at_unix = 0", tenantID, userID).
+			Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Where(clause.Eq{Column: "user_id", Value: userID}).Where(clause.Eq{Column: "revoked_at_unix", Value: int64(0)}).
 			Update("revoked_at_unix", nowUnix).Error; err != nil {
 			return err
 		}
 		if err := transaction.Model(&databaseOAuthRefreshToken{}).
-			Where("tenant_id = ? AND user_id = ?", tenantID, userID).
+			Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Where(clause.Eq{Column: "user_id", Value: userID}).
 			Updates(map[string]any{"status": refreshTokenStatusRevoked, "revoked_at_unix": nowUnix}).Error; err != nil {
 			return err
 		}
-		return transaction.Where("tenant_id = ? AND user_id = ?", tenantID, userID).Delete(&databaseAuthorizationCode{}).Error
+		return transaction.Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Where(clause.Eq{Column: "user_id", Value: userID}).Delete(&databaseAuthorizationCode{}).Error
 	})
 	if transactionErr != nil {
 		return fmt.Errorf("oauth_store.user.revoke.%s: %w", store.driverLabel, transactionErr)
@@ -595,15 +602,15 @@ func (store *DatabaseStore) RevokeUser(ctx context.Context, tenantID string, use
 func revokeRefreshFamilyDatabase(transaction *gorm.DB, familyID string, consentID string, nowUnix int64) error {
 	query := transaction.Model(&databaseOAuthRefreshToken{})
 	if familyID != "" {
-		query = query.Where("family_id = ?", familyID)
+		query = query.Where(clause.Eq{Column: "family_id", Value: familyID})
 	} else {
-		query = query.Where("consent_id = ?", consentID)
+		query = query.Where(clause.Eq{Column: "consent_id", Value: consentID})
 	}
 	if updateErr := query.Updates(map[string]any{"status": refreshTokenStatusRevoked, "revoked_at_unix": nowUnix}).Error; updateErr != nil {
 		return updateErr
 	}
 	if consentID != "" {
-		if updateErr := transaction.Model(&databaseConsent{}).Where("consent_id = ? AND revoked_at_unix = 0", consentID).Update("revoked_at_unix", nowUnix).Error; updateErr != nil {
+		if updateErr := transaction.Model(&databaseConsent{}).Where(clause.Eq{Column: "consent_id", Value: consentID}).Where(clause.Eq{Column: "revoked_at_unix", Value: int64(0)}).Update("revoked_at_unix", nowUnix).Error; updateErr != nil {
 			return updateErr
 		}
 	}
@@ -637,13 +644,13 @@ func refreshGrantFromDatabase(record databaseOAuthRefreshToken) RefreshGrant {
 
 // RevokeTenantGrants participates in the tenant suspension transaction.
 func RevokeTenantGrants(ctx context.Context, db *gorm.DB, tenantID string, nowUnix int64) error {
-	if err := db.WithContext(ctx).Model(&databaseOAuthRefreshToken{}).Where("tenant_id = ?", tenantID).Updates(map[string]any{"status": refreshTokenStatusRevoked, "revoked_at_unix": nowUnix}).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&databaseOAuthRefreshToken{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Updates(map[string]any{"status": refreshTokenStatusRevoked, "revoked_at_unix": nowUnix}).Error; err != nil {
 		return fmt.Errorf("oauth_store.suspend_tokens tenant=%s: %w", tenantID, err)
 	}
-	if err := db.WithContext(ctx).Model(&databaseConsent{}).Where("tenant_id = ?", tenantID).Update("revoked_at_unix", nowUnix).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&databaseConsent{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Update("revoked_at_unix", nowUnix).Error; err != nil {
 		return fmt.Errorf("oauth_store.suspend_consents tenant=%s: %w", tenantID, err)
 	}
-	if err := db.WithContext(ctx).Where("tenant_id = ?", tenantID).Delete(&databaseAuthorizationCode{}).Error; err != nil {
+	if err := db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Delete(&databaseAuthorizationCode{}).Error; err != nil {
 		return fmt.Errorf("oauth_store.suspend_codes tenant=%s: %w", tenantID, err)
 	}
 	return nil
@@ -653,7 +660,7 @@ func RevokeTenantGrants(ctx context.Context, db *gorm.DB, tenantID string, nowUn
 func (store *DatabaseStore) PurgeUser(ctx context.Context, tenantID, userID string) error {
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, model := range []any{&databaseAuthorizationCode{}, &databaseOAuthRefreshToken{}, &databaseConsent{}} {
-			if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, userID).Delete(model).Error; err != nil {
+			if err := tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Where(clause.Eq{Column: "user_id", Value: userID}).Delete(model).Error; err != nil {
 				return err
 			}
 		}
@@ -684,16 +691,22 @@ func (store *DatabaseStore) CleanupExpired(ctx context.Context, nowUnix int64) e
 			return err
 		}
 		for _, model := range []any{&databaseAuthorizationRequest{}, &databaseOAuthRefreshToken{}} {
-			if err := transaction.Where("expires_at_unix <= ?", nowUnix).Delete(model).Error; err != nil {
+			if err := transaction.Where(clause.Lte{Column: "expires_at_unix", Value: nowUnix}).Delete(model).Error; err != nil {
 				return err
 			}
 		}
-		if err := transaction.Where("expires_at_unix <= ? OR consumed_at_unix <> 0", nowUnix).Delete(&databaseAuthorizationCode{}).Error; err != nil {
+		if err := transaction.Where(clause.Or(clause.Lte{Column: "expires_at_unix", Value: nowUnix}, clause.Neq{Column: "consumed_at_unix", Value: int64(0)})).Delete(&databaseAuthorizationCode{}).Error; err != nil {
 			return err
 		}
-		codes := transaction.Model(&databaseAuthorizationCode{}).Select("consent_id").Where("expires_at_unix > ?", nowUnix)
-		refresh := transaction.Model(&databaseOAuthRefreshToken{}).Select("consent_id").Where("expires_at_unix > ?", nowUnix)
-		return transaction.Where("(expires_at_unix <= ? OR revoked_at_unix <> 0) AND consent_id NOT IN (?) AND consent_id NOT IN (?)", nowUnix, codes, refresh).Delete(&databaseConsent{}).Error
+		// consent_id is NOT NULL in both subqueries, so NOT IN matches the consents that no live grant uses.
+		subquery := transaction.Session(&gorm.Session{NewDB: true})
+		codes := subquery.Model(&databaseAuthorizationCode{}).Select("consent_id").Where(clause.Gt{Column: "expires_at_unix", Value: nowUnix})
+		refresh := subquery.Model(&databaseOAuthRefreshToken{}).Select("consent_id").Where(clause.Gt{Column: "expires_at_unix", Value: nowUnix})
+		return transaction.Where(
+			clause.Or(clause.Lte{Column: "expires_at_unix", Value: nowUnix}, clause.Neq{Column: "revoked_at_unix", Value: int64(0)}),
+			clause.Neq{Column: "consent_id", Value: []any{codes}},
+			clause.Neq{Column: "consent_id", Value: []any{refresh}},
+		).Delete(&databaseConsent{}).Error
 	})
 	if err != nil {
 		return fmt.Errorf("oauth_store.cleanup.%s: %w", store.driverLabel, err)
@@ -701,14 +714,14 @@ func (store *DatabaseStore) CleanupExpired(ctx context.Context, nowUnix int64) e
 	return nil
 }
 func lockOAuthCapacity(transaction *gorm.DB) error {
-	return transaction.Model(&databaseCapacityLock{}).Where("id = 1").Update("id", 1).Error
+	return transaction.Model(&databaseCapacityLock{}).Where(clause.Eq{Column: "id", Value: 1}).Update("id", 1).Error
 }
 func admitOAuthCapacity(transaction *gorm.DB, model any, tenantID string, tenantLimit, globalLimit int64) error {
 	var tenantCount, globalCount int64
 	if err := transaction.Model(model).Count(&globalCount).Error; err != nil {
 		return err
 	}
-	if err := transaction.Model(model).Where("tenant_id = ?", tenantID).Count(&tenantCount).Error; err != nil {
+	if err := transaction.Model(model).Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Count(&tenantCount).Error; err != nil {
 		return err
 	}
 	if tenantCount >= tenantLimit || globalCount >= globalLimit {

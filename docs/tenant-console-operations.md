@@ -14,8 +14,8 @@ make deploy
 
 Gateway completes missing preparation, publication, deployment, and verification through this one command.
 The selected manifest retains the database and existing server encryption key.
-The service applies current schema migrations at startup.
-The completed tenant, App, and application-subject cutovers require no separate executable or migration command.
+The service creates its database schema from its ORM models at startup.
+The first deployment of the B162 release requires an empty database. See the [production lifecycle](deployment.md#production-lifecycle).
 
 ## Service inputs
 
@@ -58,16 +58,13 @@ refresh_ttl: 720h
 account_management:
   enabled: true
   email_delivery:
-    server_address: REPLACE_WITH_PINGUIN_ADDRESS
     api_key: REPLACE_WITH_PINGUIN_KEY
-    connection_timeout_seconds: 3
-    operation_timeout_seconds: 5
     email_verification_url: https://tauth.mprlab.com/app/verify
     password_reset_url: https://tauth.mprlab.com/app/reset
     password_link_url: https://tauth.mprlab.com/app/link
 ```
 
-This bootstrap example enables Google. The account management block includes Pingwin settings for email challenges. Enable console email sign-in to use them.
+This bootstrap example enables Google. The account management block holds the console's Pingwin API key and challenge pages. TAuth sends through the Pingwin endpoint in the service `email_delivery` block. Enable console email sign-in to use them.
 The bootstrap command resolves environment inputs before it stores the console configuration.
 Do not include the console tenant in the application tenant YAML.
 Keep the console cookie domain empty. This value creates host-only cookies on the API hostname.
@@ -77,7 +74,7 @@ tauth --config service.yaml console-bootstrap --tenant-file console.yaml
 tauth --config service.yaml
 ```
 
-An identical bootstrap retry succeeds. A changed configuration fails with `management.bootstrap_conflict`.
+An identical bootstrap retry succeeds, also after an upgrade that changes the stored console format; the retry stores the console in the current format. A changed configuration fails with `management.bootstrap_conflict`.
 A missing bootstrap record or an incorrect encryption key prevents console startup.
 The `--tenant-file` option initializes the console or confirms the current configuration. Use a provider profile to update sign-in methods on a retained console.
 
@@ -108,10 +105,7 @@ apple_oauth:
 email_password:
   signup_enabled: true
   email_delivery:
-    server_address: pingwin.example.com:443
     api_key: PINGWIN_API_KEY
-    connection_timeout_seconds: 3
-    operation_timeout_seconds: 5
     email_verification_url: https://console.example.com/app/verify/
     password_reset_url: https://console.example.com/app/reset/
     password_link_url: https://console.example.com/app/link/
@@ -202,41 +196,14 @@ Record live Google qualification separately from software acceptance.
 Production deployment uses the current manifest and retained database.
 Deployment and live-provider evidence remain separate from release and publication records.
 
-## App hierarchy migration
+## App hierarchy
 
 F017 established account → Apps → tenants as the ownership model.
 App membership is required.
 Each tenant and its App must have the same owner.
 Tenant settings, accounts, and sessions remain isolated within each App.
 
-The completed cutover preserved tenant IDs, states, revisions, keys, and authentication data.
-It stored a receipt and rejected changed mappings, duplicates, omissions, and cross-owner assignments.
-The cutover removed earlier POST receipts because their responses lacked App membership.
-Historical local assignments placed 22 tenants in 19 Apps.
-Kamu had two tenants. Prompt Bubbles had three.
-
-B143 removed the completed cutover executable and deployment readers.
-The current service requires the canonical persisted ownership contract at startup.
-
-## Deployment data migration
-
-The production tenant, App, and application-subject cutovers are completed.
-The current release contains no separate tenant-import executable or migration plan.
-The [production lifecycle](deployment.md#production-lifecycle) retains the database and applies current schema migrations at startup.
-
-The tenant cutover preserved IDs, keys, cookies, providers, policies, lifetimes, users, identities, credentials, sessions, and OAuth grants.
-Tenant writes and the completion receipt committed together.
-An identical retry returned the receipt.
-Conflicting inputs failed without partial tenant writes.
-
-The completion receipt stored a keyed source digest without secret values.
-Candidate databases protected the original data during failed operations.
-The destination owner was verified explicitly, without a first-owner or personal-email rule.
-The cutover also removed `console_bootstraps.initial_owner_id` and obsolete `return_challenge_tokens` inputs.
-
-B098 repaired inactive imported definitions through bounded cookie-name and tenant-header corrections.
-Those corrections preserved keys, providers, origins, ownership, and unrelated data.
-See the [dated local record](local-tenant-migration-2026-09-28.md) for historical evidence.
+## Tenant configuration storage
 
 Runtime reads use encrypted database revisions without tenant environment expansion.
 The service rejects the `tenants` YAML field, including an empty array.
@@ -307,7 +274,9 @@ Configuration reads include a sparse `sign_in_policy` object and the effective `
 
 ### Apple credentials
 
-In Configuration, expand **Apple credentials** under **Apple sign-in**. Enter the Services ID, the Return URL registered for that Services ID, the Team ID, and the Key ID. Choose the `.p8` private key file that Apple provided. A file named `AuthKey_<KEYID>.p8` sets the Key ID to `<KEYID>`, because each Apple key has its own Key ID. Optionally list native App IDs, one per line.
+In Configuration, expand **Apple credentials** under **Apple sign-in**. Enter the Services ID and the Team ID, and choose the `.p8` private key file that Apple provided. The console reads the Key ID from a file named `AuthKey_<KEYID>.p8`, because each Apple key has its own Key ID. For a file with another name, enter the Key ID. Optionally list native App IDs, one per line.
+
+TAuth derives the Return URL from the customer API origin as `<customer API origin>/auth/apple/callback`, because the customer API forwards that route to TAuth. The form shows the Return URL with a copy button; register it for the Services ID at Apple. Apple credentials require a customer API origin. With Apple enabled, a change of the customer API origin changes the Return URL immediately, so register the new Return URL at Apple. Other configuration edits keep the stored Return URL. If a stored Return URL differs from the derived one, the form shows the URL that the next Apple credential save stores; register it at Apple first. A provisioning contribution keeps the Return URL that it supplies for a bound tenant.
 
 The console saves when every required value is valid, after an edit is committed or Enter is pressed. The first save enables the Apple provider and stores all credentials together. Later saves send only changed values. The console reads the key file in the browser, checks that it is under 8 KiB and contains one `PRIVATE KEY` block, and sends it once. TAuth validates the key, stores it encrypted, and reports only that a key is saved. Choose a new file only to replace the key.
 
@@ -322,9 +291,9 @@ Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read th
 Send `PATCH` to the same resource with `If-Match` and the fields to change. Console sessions require the exact console Origin and `X-TAuth-CSRF: 1`. Provisioning bearer credentials require the current owner, App, tenant grant, and `configure` operation; reads require `read`. Bearer requests carry their authorization header without browser Origin or cookies. Credentials are checked again inside the shared mutation transaction.
 
 - `google_native_clients` replaces the complete native Google audience list, including a standalone desktop audience previously configured through `google_native_client_id`. Omitting the list preserves it. Each entry accepts optional `acquisition_flow`, which defaults to `authorization_code` on every platform and retains configured code-flow redirects. Explicit `google_credential_manager` requires Android, a server/Web audience, and no redirects. All audiences for one normalized platform must use the same flow. Responses include the effective flow even when the input omitted it.
-- `apple` accepts partial `enabled`, `client_id` (Services ID), `native_client_ids` (App IDs), `team_id`, `key_id`, `redirect_uri`, and write-only `private_key` fields. Omitted fields preserve stored values. Use the [owner sign-in switch](#sign-in-availability) to disable sign-in while keeping a configured Apple provider. TAuth owns the Apple network endpoints, scopes, and server-event settings.
+- `apple` accepts partial `enabled`, `client_id` (Services ID), `native_client_ids` (App IDs), `team_id`, `key_id`, and write-only `private_key` fields. The read-only `redirect_uri` is the derived Return URL. An Apple change without a customer API origin returns 409 `customer_api_configuration_required`. Omitted fields preserve stored values. Use the [owner sign-in switch](#sign-in-availability) to disable sign-in while keeping a configured Apple provider. TAuth owns the Apple network endpoints, scopes, and server-event settings.
 - `password` accepts explicit `enabled` and `account_management_enabled` booleans. Existing signup policy and configured user records are retained.
-- `email_delivery` accepts partial `server_address`, write-only `api_key`, public challenge URLs including `password_invitation_url`, and positive `connection_timeout_seconds` and `operation_timeout_seconds`. Supply an explicit API key in the same request when changing the server address. Omit the key to retain it at the configured address.
+- `email_delivery` accepts a write-only `api_key` and public challenge URLs including `password_invitation_url`. Omit the key to retain it. The service configuration owns the Pingwin address and deadlines, and a request that names them returns `400`. The view reports `key_configured` and, when the operator configures it, the `key_setup_url` page where owners create a Pingwin API key.
 
 Unknown fields and explicit `null` values return `400`. Empty keys and invalid canonical tenant settings return `422`. Error responses, audit events, and retry receipts contain no key material.
 
@@ -334,12 +303,19 @@ A valid no-op returns the existing revision. Missing preconditions return `428`;
 
 ### Account invitations
 
-Open the tenant's **Invitations** section and expand **Delivery setup**. Enter the invitation setup URL, an HTTPS page on one of the tenant's frontend origins. Enter the Pingwin server address, the Pingwin API key, and the connection and send timeouts in seconds. The console suggests 3 and 5 seconds for a new setup. It saves when every value is valid, after an edit is committed or Enter is pressed, and creates a draft revision. The Invitations prompt opens Configuration at **Activate configuration**; activate the revision there. Allow **Email and password** sign-in in Configuration. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.
+Open the tenant's **Invitations** section. Until invitations work, **Finish invitation setup** lists each step and marks the completed ones:
 
-The API key field is write-only. The console sends a typed key once and clears the field after TAuth stores it, when the tenant changes, and when the page closes. A changed server address requires a new key. Delivery setup leaves the email verification, password reset, and link URLs unchanged; account management requires those URLs and they come from the provider resource or the deployment contribution. The same resource also accepts these settings through `email_delivery`.
+1. **Allow email and password sign-in.** **Allow** turns on the sign-in method in place and saves the configuration.
+2. **Add a Pingwin API key.** TAuth sends invitations through the operator's Pingwin service. In Pingwin, add your SMTP relay, such as Gmail, SES, or Postmark, and create an API key. When the operator configures a key setup page, **Delivery setup** links to it.
+3. **Set the invitation setup URL.** Enter an HTTPS page on one of the tenant's frontend origins that serves the invitation form.
+4. **Activate the configuration.** **Activate** applies the latest saved revision in place and shows an activation error under the steps. A suspended tenant shows **Resume** instead.
+
+**Add key** and **Enter URL** open **Delivery setup** in the same section, highlight the field, and state why invitations need it. Delivery setup saves when every value is valid, after an edit is committed or Enter is pressed, and creates a draft revision. A contribution-bound tenant shows that its deployment manifest manages the delivery steps. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.
+
+The API key field is write-only. The console sends a typed key once and clears the field after TAuth stores it, when the tenant changes, and when the page closes. Delivery setup leaves the email verification, password reset, and link URLs unchanged; account management requires those URLs and they come from the provider resource or the deployment contribution. The same resource also accepts these settings through `email_delivery`.
 
 Open the active tenant's **Invitations** section, enter the recipient email, and select **Send invitation**. TAuth records the invitation before requesting delivery and creates the credential at acceptance. The owner view shows the latest invitations and the recorded Pingwin outcome. A queued or sent result is evidence of transport handoff. Check the destination inbox for receipt.
-If an invitation prerequisite is missing, the console identifies it and links to the delivery field or Configuration setting. A pending draft shows an activation prompt in Invitations. Existing invitation records remain visible.
+The invitations resource reports `requirements`, every remaining step for the latest saved revision, and `enabled` for the active configuration. A saved change that awaits activation keeps the steps visible as **Apply saved invitation changes**. Existing invitation records remain visible.
 
 The setup link expires after 48 hours and can be used once. The recipient selects a password and receives the normal application session after acceptance. For an expired invitation or a confirmed failure without a Pingwin notification ID, select **Send invitation** again to issue a fresh link. A request with the same idempotency key reads the existing invitation. A dispatch left in progress for more than one minute appears as uncertain. Use the Pingwin event log to reconcile it.
 

@@ -35,7 +35,17 @@ func TestConsoleProviderProfile(t *testing.T) {
 	encryptionKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{70}, 32))
 	const sessionKeyReference = "${TAUTH_TEST_CONSOLE_PROVIDER_SESSION_KEY}"
 	t.Setenv("TAUTH_TEST_CONSOLE_PROVIDER_SESSION_KEY", "fixture-console-session-key$literal")
-	configPath := writeTempConfig(t, fmt.Sprintf("server:\n  database_url: %s\n  tenant_encryption_key: %s\n  enable_cors: true\n  cors_allowed_origins: [%s]\n", databaseURL, encryptionKey, consoleTestOrigin))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := &mainRecordingNotificationService{requests: make(chan *grpcapi.NotificationRequest, 1)}
+	mailServer := grpc.NewServer()
+	grpcapi.RegisterNotificationServiceServer(mailServer, mail)
+	go func() { _ = mailServer.Serve(listener) }()
+	t.Cleanup(mailServer.Stop)
+	// The service, not the console tenant, names the Pingwin address.
+	configPath := writeTempConfig(t, fmt.Sprintf("server:\n  database_url: %s\n  tenant_encryption_key: %s\n  enable_cors: true\n  cors_allowed_origins: [%s]\nemail_delivery:\n  server_address: %s\n  connection_timeout_seconds: 2\n  operation_timeout_seconds: 2\n", databaseURL, encryptionKey, consoleTestOrigin, listener.Addr().String()))
 	initial := writeTempConfig(t, fmt.Sprintf(`
 id: tauth-console
 display_name: TAuth console
@@ -49,10 +59,7 @@ refresh_ttl: 720h
 account_management:
   enabled: true
   email_delivery:
-    server_address: localhost:50051
     api_key: fixture-inactive-delivery
-    connection_timeout_seconds: 1
-    operation_timeout_seconds: 1
     email_verification_url: %s/app/verify
     password_reset_url: %s/app/reset
     password_link_url: %s/app/link
@@ -121,28 +128,16 @@ apple_oauth:
   private_key_base64: %s
   redirect_uri: https://api.example.com/auth/apple/callback
 `, base64.StdEncoding.EncodeToString([]byte(keyPEM)))
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mail := &mainRecordingNotificationService{requests: make(chan *grpcapi.NotificationRequest, 1)}
-	mailServer := grpc.NewServer()
-	grpcapi.RegisterNotificationServiceServer(mailServer, mail)
-	go func() { _ = mailServer.Serve(listener) }()
-	t.Cleanup(mailServer.Stop)
 	const verifyURL = consoleTestOrigin + "/app/verify/"
 	email := fmt.Sprintf(`
 email_password:
   signup_enabled: true
   email_delivery:
-    server_address: %s
     api_key: fixture-console-email$key
-    connection_timeout_seconds: 2
-    operation_timeout_seconds: 2
     email_verification_url: %s
     password_reset_url: https://console.example.com/app/reset/
     password_link_url: https://console.example.com/app/link/
-`, listener.Addr().String(), verifyURL)
+`, verifyURL)
 	invalid := writeTempConfig(t, apple+strings.ReplaceAll(email, consoleTestOrigin, "https://other.example.com"))
 	if receipt, err := app("--provider-file", invalid); err == nil || strings.Contains(err.Error()+receipt, "fixture-console-email$key") {
 		t.Fatal("foreign email challenge destinations were accepted or exposed")

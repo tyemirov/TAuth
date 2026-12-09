@@ -42,7 +42,6 @@ Verified console login -> owner_login_bindings -> owner_accounts
                                                           |
                                                           +-- tenant_configurations
                                                           +-- tenant_origins
-                                                          +-- tenant_providers
                                                           +-- tenant_secrets
                                                           +-- existing application users and sessions
 ```
@@ -52,11 +51,9 @@ Verified console login -> owner_login_bindings -> owner_accounts
 | `owner_accounts` | `id`, display name, contact email, state, timestamps | Stable opaque ID. Email is profile data. |
 | `owner_login_bindings` | `owner_account_id`, issuer, console tenant ID, subject | Each verified login tuple binds to one owner account. |
 | `tenants` | Existing tenant ID, `owner_account_id`, name, state, active revision, timestamps | Required owner foreign key. Exactly one owner per tenant. |
-| `tenant_configurations` | Tenant ID, revision, session policy, account policy, cookie settings | Unique tenant and revision pair. Active revision belongs to that tenant. |
+| `tenant_configurations` | Tenant ID, revision, session policy, account policy, cookie settings | Unique tenant and revision pair. Activation stores the revision before the tenant names it; no database foreign key enforces the active revision. |
 | `tenant_origins` | Tenant ID, revision, exact origin, proof reference | Origin belongs to the addressed configuration revision. |
-| `tenant_providers` | Tenant ID, revision, provider type, typed public settings, secret references | One configuration per provider in each revision. |
 | `tenant_secrets` | Secret ID, tenant ID, purpose, encrypted value, encryption key ID | Secret references remain within their tenant. |
-| `tenant_imports` | Import ID, source digest, owner ID, tenant IDs, completion time | An identical retry has no duplicate effect. A conflicting retry fails. |
 | `tenant_audit_events` | Actor account, tenant ID, operation, revision, result, timestamp | Record ownership and configuration changes without secret values. |
 
 Use foreign keys and uniqueness constraints for ownership and revision relationships.

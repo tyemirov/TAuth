@@ -102,6 +102,7 @@ service_id="$(docker run --detach --network "$network_id" --network-alias tauth 
   --env "TAUTH_TENANT_ENCRYPTION_KEY=$encryption_key" \
   --env "TAUTH_TRUSTED_PROXY_HOSTS=$trusted_proxy_host" \
   --env TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT=1s \
+  --env TAUTH_PINGWIN_ADDRESS=pingwin.invalid:50051 \
   --mount "type=bind,src=$test_root/config.yaml,dst=/config/config.yaml,readonly" \
   --mount "type=bind,src=$test_root/data,dst=/data" \
   "$image_name" --config /config/config.yaml)"

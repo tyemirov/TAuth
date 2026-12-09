@@ -6,23 +6,25 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"strings"
 )
 
 const AppsPath = "/api/management/apps"
 
 type appRecord struct {
-	ID             string `json:"id"`
-	OwnerAccountID string `json:"-"`
-	Name           string `json:"name"`
-	Version        int64  `json:"version"`
+	ID             string `json:"id" gorm:"primaryKey;uniqueIndex:idx_apps_owner,priority:1"`
+	OwnerAccountID string `json:"-" gorm:"not null;uniqueIndex:idx_apps_owner,priority:2"`
+	Name           string `json:"name" gorm:"not null"`
+	Version        int64  `json:"version" gorm:"not null;default:1"`
+	Owner          *Owner `json:"-" gorm:"foreignKey:OwnerAccountID;references:ID;constraint:OnDelete:RESTRICT"`
 }
 
 func (appRecord) TableName() string { return "apps" }
 func appETag(version int64) string  { return fmt.Sprintf(`"app-%d"`, version) }
 func (store *Store) app(ctx context.Context, owner, id string) (appRecord, error) {
 	var row appRecord
-	err := store.db.WithContext(ctx).First(&row, "id = ? AND owner_account_id = ?", id, owner).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "id", Value: id}, clause.Eq{Column: "owner_account_id", Value: owner}).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = failure(404, "app_not_found")
 	}
@@ -38,7 +40,7 @@ func (management *Management) readApps(ctx *gin.Context, owner string, parts []s
 		return resourceResult{}, err
 	}
 	rows := []appRecord{}
-	err = management.store.db.WithContext(ctx.Request.Context()).Where("owner_account_id = ? AND id > ?", owner, cursor).Order("id").Limit(limit + 1).Find(&rows).Error
+	err = management.store.db.WithContext(ctx.Request.Context()).Where(clause.Eq{Column: "owner_account_id", Value: owner}, clause.Gt{Column: "id", Value: cursor}).Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Limit(limit + 1).Find(&rows).Error
 	next := ""
 	if len(rows) > limit {
 		rows = rows[:limit]
@@ -70,13 +72,13 @@ func (management *Management) writeApp(ctx *gin.Context, store *Store, owner str
 		row = current
 		row.Name = body.Name
 		row.Version++
-		if err := store.db.Model(&appRecord{}).Where("id = ?", row.ID).Updates(map[string]any{"name": row.Name, "version": row.Version}).Error; err != nil {
+		if err := store.db.Model(&appRecord{}).Where(clause.Eq{Column: "id", Value: row.ID}).Updates(map[string]any{"name": row.Name, "version": row.Version}).Error; err != nil {
 			return resourceResult{}, err
 		}
 		status, operation = 200, "app.updated"
 	} else {
 		var count int64
-		if err := store.db.Model(&appRecord{}).Where("owner_account_id = ?", owner).Count(&count).Error; err != nil {
+		if err := store.db.Model(&appRecord{}).Where(clause.Eq{Column: "owner_account_id", Value: owner}).Count(&count).Error; err != nil {
 			return resourceResult{}, err
 		}
 		if count >= 100 {
@@ -87,7 +89,7 @@ func (management *Management) writeApp(ctx *gin.Context, store *Store, owner str
 		}
 		location = AppsPath + "/" + row.ID
 	}
-	if err := store.db.Table("tenant_audit_events").Create(map[string]any{"id": newID(), "actor_account_id": owner, "tenant_id": nil, "operation": operation, "revision": row.Version, "result": "succeeded", "created_at": management.now().UTC()}).Error; err != nil {
+	if err := store.db.Create(&accountAuditEvent{ID: newID(), ActorAccountID: owner, Operation: operation, Revision: &row.Version, Result: "succeeded", CreatedAt: management.now().UTC()}).Error; err != nil {
 		return resourceResult{}, err
 	}
 	return resourceResult{Status: status, Body: row, Location: location, ETag: appETag(row.Version)}, nil

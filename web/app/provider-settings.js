@@ -55,7 +55,6 @@ const appleKeyInput = field("apple-private-key");
 const apiKeyInput = field("delivery-api-key");
 const RETRY_DELAY = 5000;
 const STALE_RETRY_DELAY = 500;
-const DEFAULT_TIMEOUTS = Object.freeze({ connection: "3", operation: "5" });
 
 let selection = /** @type {Selection|null} */ (null);
 let view = /** @type {ProviderView|null} */ (null);
@@ -63,6 +62,8 @@ let generation = 0;
 let loadTimer = 0;
 // The chosen Apple key stays in memory only until TAuth stores it.
 let appleKey = "";
+// The Key ID is typed only for a chosen key file whose name does not carry it.
+let appleKeyIDTyped = false;
 
 /** @param {string} id @param {string} value */
 function show(id, value) {
@@ -87,6 +88,36 @@ function read(form) {
   };
 }
 
+/**
+ * Shows the values TAuth and Apple derive: the Return URL follows the customer
+ * API origin, and the Key ID follows the key file name.
+ * @param {ProviderView} current
+ */
+function showAppleDerivedValues(current) {
+  const returnURL = current.apple.redirectURI;
+  // A provisioning contribution owns the Return URL of a bound tenant.
+  const bound = selection?.config.provisioned ?? false;
+  const origin = selection?.config.api_base_url ?? "";
+  const derived = origin && !bound ? `${origin}/auth/apple/callback` : "";
+  element("apple-return-url").textContent = returnURL;
+  element("copy-apple-return-url").hidden = !returnURL;
+  // A Return URL entered before TAuth derived it stays until the next Apple save.
+  element("apple-return-help").textContent =
+    current.apple.configured && derived && returnURL !== derived
+      ? `Your next Apple credential save changes the Return URL to ${derived}. Register it for the Services ID at Apple first.`
+      : returnURL
+        ? "Register this Return URL for the Services ID at Apple. Your customer API forwards it to TAuth."
+        : "Set the customer API origin under Application. The Return URL follows it.";
+  element("api-base-help").textContent =
+    current.apple.configured && !bound
+      ? "Apple sign-in returns through this origin. After you change it, register the new Return URL at Apple."
+      : "";
+  field("apple-key-id").readOnly = !appleKeyIDTyped;
+  element("apple-key-id-help").textContent = appleKeyIDTyped
+    ? "This file name has no Key ID. Enter the Key ID that Apple shows for the key."
+    : "Read from the key file name, AuthKey_<Key ID>.p8.";
+}
+
 /** @type {ProviderForm} */
 const apple = {
   subject: "Apple credentials",
@@ -96,7 +127,6 @@ const apple = {
   error: element("apple-credentials-error"),
   inputs: [
     "apple-client-id",
-    "apple-redirect-uri",
     "apple-team-id",
     "apple-key-id",
     "apple-native-clients",
@@ -112,31 +142,29 @@ const apple = {
   leaveWarned: false,
   secret: () => appleKey,
   clearSecret: (sent) => {
-    if (appleKey === sent) appleKey = "";
+    if (appleKey === sent) {
+      appleKey = "";
+      appleKeyIDTyped = false;
+    }
     appleKeyInput.value = "";
   },
   build: (current, { fields, secret }) =>
-    applePatch(
-      current.apple,
-      {
-        clientID: fields["apple-client-id"],
-        redirectURI: fields["apple-redirect-uri"],
-        teamID: fields["apple-team-id"],
-        keyID: fields["apple-key-id"],
-        nativeClientIDs: fields["apple-native-clients"],
-        privateKey: secret,
-      },
-      local(),
-    ),
+    applePatch(current.apple, {
+      clientID: fields["apple-client-id"],
+      teamID: fields["apple-team-id"],
+      keyID: fields["apple-key-id"],
+      nativeClientIDs: fields["apple-native-clients"],
+      privateKey: secret,
+    }),
   stored: (current) => ({
     "apple-client-id": current.apple.clientID,
-    "apple-redirect-uri": current.apple.redirectURI,
     "apple-team-id": current.apple.teamID,
     "apple-key-id": current.apple.keyID,
     "apple-native-clients": current.apple.nativeClientIDs.join("\n"),
   }),
   fill: (current) => {
     fillFields(apple, current);
+    showAppleDerivedValues(current);
     element("apple-key-state").textContent = appleKey
       ? "The chosen key file saves with these credentials."
       : current.apple.keyConfigured
@@ -152,12 +180,7 @@ const delivery = {
   fields: /** @type {HTMLFieldSetElement} */ (element("delivery-fields")),
   status: element("delivery-status"),
   error: element("delivery-error"),
-  inputs: [
-    "delivery-invitation-url",
-    "delivery-server-address",
-    "delivery-connection-timeout",
-    "delivery-operation-timeout",
-  ],
+  inputs: ["delivery-invitation-url"],
   dirty: new Set(),
   block: "",
   conflictRevision: 0,
@@ -176,23 +199,13 @@ const delivery = {
       current.delivery,
       {
         invitationURL: fields["delivery-invitation-url"],
-        serverAddress: fields["delivery-server-address"],
         apiKey: secret,
-        connectionTimeout: fields["delivery-connection-timeout"],
-        operationTimeout: fields["delivery-operation-timeout"],
       },
       selection ? selection.config.frontend_origins : [],
       local(),
     ),
   stored: ({ delivery: stored }) => ({
     "delivery-invitation-url": stored.invitationURL,
-    "delivery-server-address": stored.serverAddress,
-    "delivery-connection-timeout": stored.connectionTimeout
-      ? String(stored.connectionTimeout)
-      : DEFAULT_TIMEOUTS.connection,
-    "delivery-operation-timeout": stored.operationTimeout
-      ? String(stored.operationTimeout)
-      : DEFAULT_TIMEOUTS.operation,
   }),
   fill: (current) => {
     const stored = current.delivery;
@@ -200,6 +213,11 @@ const delivery = {
     element("delivery-key-state").textContent = stored.keyConfigured
       ? "A key is saved. Enter a new key only to replace it."
       : "TAuth stores the key encrypted and never shows it again.";
+    const setup = /** @type {HTMLAnchorElement} */ (
+      element("delivery-key-setup")
+    );
+    setup.href = stored.keySetupURL || "#";
+    setup.hidden = !stored.keySetupURL;
   },
 };
 const forms = [apple, delivery];
@@ -260,6 +278,18 @@ function failed(form, error, revision) {
   if (error instanceof DOMException && error.name === "AbortError") return;
   if (error instanceof RequestError && error.status === 401) {
     document.dispatchEvent(new CustomEvent("mpr-ui:auth:unauthenticated"));
+    return;
+  }
+  if (
+    error instanceof RequestError &&
+    error.code === "management.customer_api_configuration_required"
+  ) {
+    showProblem(form, {
+      field: "api-base",
+      message:
+        "Set the customer API origin under Application. Apple returns users through it.",
+      missing: true,
+    });
     return;
   }
   if (error instanceof RequestError && error.status === 409) {
@@ -405,6 +435,7 @@ export async function saveProviderEdits() {
 
 function clearSecrets() {
   appleKey = "";
+  appleKeyIDTyped = false;
   appleKeyInput.value = "";
   apiKeyInput.value = "";
   for (const form of forms) {
@@ -432,7 +463,12 @@ function clearForms() {
     form.status.textContent = "";
   }
   element("apple-key-state").textContent = "";
+  element("apple-return-url").textContent = "";
+  element("copy-apple-return-url").hidden = true;
+  element("apple-return-help").textContent = "";
+  element("api-base-help").textContent = "";
   element("delivery-key-state").textContent = "";
+  element("delivery-key-setup").hidden = true;
 }
 
 function clearSettings() {
@@ -488,9 +524,7 @@ async function loadSettings(selected) {
       config.google_web_client_id || provider.nativeGoogleConfigured
     );
     appleSwitch.disabled = !credentials.configured;
-    appleStatus.textContent = credentials.configured
-      ? ""
-      : "Add Apple credentials to allow sign-in.";
+    appleStatus.textContent = "";
     for (const form of forms) {
       form.fill(provider);
       paint(form);
@@ -499,9 +533,12 @@ async function loadSettings(selected) {
       delivery.details.open =
         !delivery.block &&
         !(provider.delivery.invitationURL && provider.delivery.keyConfigured);
-    // Edits kept while a form was read-only save once it unlocks.
+    // Edits kept while a form was read-only save once it unlocks. Edits that
+    // waited on a missing value check it again, because a saved configuration
+    // change, such as the customer API origin, can supply it.
     forms.forEach((form, index) => {
-      if (blocked[index] && !form.block && unsaved(form)) void persist(form);
+      if (!form.block && unsaved(form) && (blocked[index] || form.hint))
+        void persist(form);
     });
   } catch (error) {
     if (version !== generation || signal.aborted) return;
@@ -569,12 +606,27 @@ appleKeyInput.addEventListener("change", async () => {
   apple.leaveWarned = false;
   // Apple names each key file after its Key ID, and a new key has a new ID.
   const keyID = keyIDFromFileName(file.name);
-  if (keyID && field("apple-key-id").value.trim() !== keyID) {
+  appleKeyIDTyped = !keyID;
+  if (field("apple-key-id").value.trim() !== keyID) {
     field("apple-key-id").value = keyID;
     apple.dirty.add("apple-key-id");
   }
   if (view) apple.fill(view);
   void persist(apple);
+});
+
+element("copy-apple-return-url").addEventListener("click", async () => {
+  const returnURL = view?.apple.redirectURI;
+  if (!returnURL) return;
+  const shown = view;
+  let message;
+  try {
+    await navigator.clipboard.writeText(returnURL);
+    message = "Copied the Return URL.";
+  } catch {
+    message = "Clipboard unavailable. Select the Return URL to copy it.";
+  }
+  if (view === shown) element("apple-return-help").textContent = message;
 });
 
 document.addEventListener("tauth-console:clear-secrets", clearSettings);

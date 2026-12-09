@@ -123,16 +123,14 @@ type AccountManagement struct {
 	passwordResetTTL      time.Duration
 }
 
-// EmailDelivery represents tenant-level notification service settings.
+// EmailDelivery represents tenant-level email settings. The operator's Pingwin service sends the
+// email; the API key selects the tenant's own Pingwin tenant, which holds its SMTP relay.
 type EmailDelivery struct {
-	serverAddress            string
-	apiKey                   string
-	emailVerificationURL     string
-	passwordResetURL         string
-	passwordLinkURL          string
-	passwordInvitationURL    string
-	connectionTimeoutSeconds int
-	operationTimeoutSeconds  int
+	apiKey                string
+	emailVerificationURL  string
+	passwordResetURL      string
+	passwordLinkURL       string
+	passwordInvitationURL string
 }
 
 type tenantCookieScope struct {
@@ -635,12 +633,7 @@ func (settings AccountManagement) EmailDelivery() EmailDelivery {
 
 // Enabled indicates whether email delivery is configured.
 func (settings EmailDelivery) Enabled() bool {
-	return settings.serverAddress != ""
-}
-
-// ServerAddress returns the Pinguin gRPC server address.
-func (settings EmailDelivery) ServerAddress() string {
-	return settings.serverAddress
+	return settings.apiKey != ""
 }
 
 // APIKey returns the tenant Pinguin API key.
@@ -666,16 +659,6 @@ func (settings EmailDelivery) PasswordLinkURL() string {
 // PasswordInvitationURL returns the tenant's public invitation setup page.
 func (settings EmailDelivery) PasswordInvitationURL() string {
 	return settings.passwordInvitationURL
-}
-
-// ConnectionTimeoutSeconds returns the Pinguin connection timeout.
-func (settings EmailDelivery) ConnectionTimeoutSeconds() int {
-	return settings.connectionTimeoutSeconds
-}
-
-// OperationTimeoutSeconds returns the Pinguin operation timeout.
-func (settings EmailDelivery) OperationTimeoutSeconds() int {
-	return settings.operationTimeoutSeconds
 }
 
 // PasswordResetTTL returns the password-reset challenge lifetime.
@@ -1346,25 +1329,21 @@ func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, allowI
 }
 
 func parseEmailDelivery(raw FileEmailDelivery, tenantID TenantID, allowInsecureHTTP bool, required bool) (EmailDelivery, error) {
-	serverAddress := strings.TrimSpace(raw.ServerAddress)
 	apiKey := strings.TrimSpace(raw.APIKey)
 	emailVerificationURL := strings.TrimSpace(raw.EmailVerificationURL)
 	passwordResetURL := strings.TrimSpace(raw.PasswordResetURL)
 	passwordLinkURL := strings.TrimSpace(raw.PasswordLinkURL)
 	passwordInvitationURL := strings.TrimSpace(raw.PasswordInvitationURL)
-	configured := serverAddress != "" || apiKey != "" || emailVerificationURL != "" || passwordResetURL != "" || passwordLinkURL != "" || passwordInvitationURL != "" || raw.ConnectionTimeoutSeconds != 0 || raw.OperationTimeoutSeconds != 0
+	configured := apiKey != "" || emailVerificationURL != "" || passwordResetURL != "" || passwordLinkURL != "" || passwordInvitationURL != ""
 	if !configured && !required {
 		return EmailDelivery{}, nil
 	}
-	if serverAddress == "" || apiKey == "" || raw.ConnectionTimeoutSeconds <= 0 || raw.OperationTimeoutSeconds <= 0 {
+	if apiKey == "" {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeInvalidEmailDelivery, tenantID)
 	}
 	delivery := EmailDelivery{
-		serverAddress:            serverAddress,
-		apiKey:                   apiKey,
-		passwordInvitationURL:    passwordInvitationURL,
-		connectionTimeoutSeconds: raw.ConnectionTimeoutSeconds,
-		operationTimeoutSeconds:  raw.OperationTimeoutSeconds,
+		apiKey:                apiKey,
+		passwordInvitationURL: passwordInvitationURL,
 	}
 	if !required && passwordInvitationURL != "" && emailVerificationURL == "" && passwordResetURL == "" && passwordLinkURL == "" {
 		return delivery, nil
@@ -1743,7 +1722,6 @@ func expandFileTenantEnv(tenant FileTenant) FileTenant {
 		tenant.PasswordAuth.Users[index].PasswordHash = expandPasswordHashEnv(tenant.PasswordAuth.Users[index].PasswordHash)
 	}
 	tenant.AccountManagement.EmailVerificationTTL = os.ExpandEnv(tenant.AccountManagement.EmailVerificationTTL)
-	tenant.AccountManagement.EmailDelivery.ServerAddress = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.ServerAddress)
 	tenant.AccountManagement.EmailDelivery.APIKey = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.APIKey)
 	tenant.AccountManagement.EmailDelivery.EmailVerificationURL = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.EmailVerificationURL)
 	tenant.AccountManagement.EmailDelivery.PasswordResetURL = os.ExpandEnv(tenant.AccountManagement.EmailDelivery.PasswordResetURL)
@@ -1862,16 +1840,14 @@ type FileAccountManagement struct {
 	PasswordResetTTL     string             `json:"password_reset_ttl" yaml:"password_reset_ttl"`
 }
 
-// FileEmailDelivery represents raw tenant notification service settings.
+// FileEmailDelivery represents raw tenant email settings. The service configuration owns the
+// Pingwin address and deadlines.
 type FileEmailDelivery struct {
-	ServerAddress            string `json:"server_address" yaml:"server_address"`
-	APIKey                   string `json:"api_key" yaml:"api_key"`
-	EmailVerificationURL     string `json:"email_verification_url" yaml:"email_verification_url"`
-	PasswordResetURL         string `json:"password_reset_url" yaml:"password_reset_url"`
-	PasswordLinkURL          string `json:"password_link_url" yaml:"password_link_url"`
-	PasswordInvitationURL    string `json:"password_invitation_url,omitempty" yaml:"password_invitation_url,omitempty"`
-	ConnectionTimeoutSeconds int    `json:"connection_timeout_seconds" yaml:"connection_timeout_seconds"`
-	OperationTimeoutSeconds  int    `json:"operation_timeout_seconds" yaml:"operation_timeout_seconds"`
+	APIKey                string `json:"api_key" yaml:"api_key"`
+	EmailVerificationURL  string `json:"email_verification_url" yaml:"email_verification_url"`
+	PasswordResetURL      string `json:"password_reset_url" yaml:"password_reset_url"`
+	PasswordLinkURL       string `json:"password_link_url" yaml:"password_link_url"`
+	PasswordInvitationURL string `json:"password_invitation_url,omitempty" yaml:"password_invitation_url,omitempty"`
 }
 
 // FilePasswordSignup represents the raw public signup toggle.

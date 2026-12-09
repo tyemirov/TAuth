@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const providerResourceSegment = "providers"
@@ -35,28 +37,22 @@ type appleProviderPatch struct {
 	NativeClientIDs *[]string `json:"native_client_ids"`
 	TeamID          *string   `json:"team_id"`
 	KeyID           *string   `json:"key_id"`
-	RedirectURI     *string   `json:"redirect_uri"`
 	PrivateKey      *string   `json:"private_key"`
 }
 type emailDeliveryPatch struct {
-	ServerAddress            *string `json:"server_address"`
-	APIKey                   *string `json:"api_key"`
-	EmailVerificationURL     *string `json:"email_verification_url"`
-	PasswordResetURL         *string `json:"password_reset_url"`
-	PasswordLinkURL          *string `json:"password_link_url"`
-	PasswordInvitationURL    *string `json:"password_invitation_url"`
-	ConnectionTimeoutSeconds *int    `json:"connection_timeout_seconds"`
-	OperationTimeoutSeconds  *int    `json:"operation_timeout_seconds"`
+	APIKey                *string `json:"api_key"`
+	EmailVerificationURL  *string `json:"email_verification_url"`
+	PasswordResetURL      *string `json:"password_reset_url"`
+	PasswordLinkURL       *string `json:"password_link_url"`
+	PasswordInvitationURL *string `json:"password_invitation_url"`
 }
 type emailDeliveryView struct {
-	ServerAddress            string `json:"server_address"`
-	KeyConfigured            bool   `json:"key_configured"`
-	EmailVerificationURL     string `json:"email_verification_url"`
-	PasswordResetURL         string `json:"password_reset_url"`
-	PasswordLinkURL          string `json:"password_link_url"`
-	PasswordInvitationURL    string `json:"password_invitation_url,omitempty"`
-	ConnectionTimeoutSeconds int    `json:"connection_timeout_seconds"`
-	OperationTimeoutSeconds  int    `json:"operation_timeout_seconds"`
+	KeyConfigured         bool   `json:"key_configured"`
+	KeySetupURL           string `json:"key_setup_url,omitempty"`
+	EmailVerificationURL  string `json:"email_verification_url"`
+	PasswordResetURL      string `json:"password_reset_url"`
+	PasswordLinkURL       string `json:"password_link_url"`
+	PasswordInvitationURL string `json:"password_invitation_url,omitempty"`
 }
 type nativeProviderView struct {
 	AcquisitionFlow tenants.NativeGoogleAcquisitionFlow `json:"acquisition_flow"`
@@ -81,7 +77,39 @@ type providerView struct {
 	Password            passwordProviderView `json:"password"`
 }
 
-func publicProviders(file tenants.FileTenant, revision int64) providerView {
+// appleRedirectURI returns the Apple callback that the tenant's customer API forwards to TAuth.
+// An empty customer API origin has no callback.
+func appleRedirectURI(customerAPIOrigin string) string {
+	if customerAPIOrigin == "" {
+		return ""
+	}
+	return customerAPIOrigin + authkit.AppleCallbackPath
+}
+
+// deriveAppleRedirectURI stores the Apple callback for an owner write. Enabled Apple sign-in
+// requires the customer API origin; disabled Apple sign-in stores no callback.
+func deriveAppleRedirectURI(file *tenants.FileTenant, customerAPIOrigin string) error {
+	if !bool(file.AppleOAuth.Enabled) {
+		file.AppleOAuth.RedirectURI = ""
+		return nil
+	}
+	if customerAPIOrigin == "" {
+		return failure(409, customerAPIConfigurationRequired)
+	}
+	file.AppleOAuth.RedirectURI = appleRedirectURI(customerAPIOrigin)
+	return nil
+}
+
+// appleRedirectURIView returns the callback Apple receives: the stored callback while Apple
+// sign-in is enabled, and the callback an owner write would store before then.
+func appleRedirectURIView(apple tenants.FileAppleOAuth, customerAPIOrigin string) string {
+	if bool(apple.Enabled) {
+		return apple.RedirectURI
+	}
+	return appleRedirectURI(customerAPIOrigin)
+}
+
+func publicProviders(file tenants.FileTenant, revision int64, customerAPIOrigin, keySetupURL string) providerView {
 	clients := make([]nativeProviderView, 0, len(file.GoogleNativeClients)+1)
 	if id := strings.TrimSpace(file.GoogleNativeClientID); id != "" {
 		clients = append(clients, nativeProviderView{AcquisitionFlow: tenants.NativeGoogleAuthorizationCode, Platform: "desktop", ClientID: id})
@@ -97,15 +125,13 @@ func publicProviders(file tenants.FileTenant, revision int64) providerView {
 		Apple: appleProviderView{
 			Enabled: bool(apple.Enabled), ClientID: apple.ClientID,
 			NativeClientIDs: append([]string{}, apple.NativeClientIDs...),
-			TeamID:          apple.TeamID, KeyID: apple.KeyID, RedirectURI: apple.RedirectURI,
+			TeamID:          apple.TeamID, KeyID: apple.KeyID, RedirectURI: appleRedirectURIView(apple, customerAPIOrigin),
 			KeyConfigured: strings.TrimSpace(apple.PrivateKey) != "" || strings.TrimSpace(apple.PrivateKeyBase64) != "",
 		},
 		EmailDelivery: emailDeliveryView{
-			ServerAddress: email.ServerAddress, KeyConfigured: strings.TrimSpace(email.APIKey) != "",
+			KeyConfigured: strings.TrimSpace(email.APIKey) != "", KeySetupURL: keySetupURL,
 			EmailVerificationURL: email.EmailVerificationURL, PasswordResetURL: email.PasswordResetURL,
-			PasswordLinkURL: email.PasswordLinkURL, ConnectionTimeoutSeconds: email.ConnectionTimeoutSeconds,
-			PasswordInvitationURL:   email.PasswordInvitationURL,
-			OperationTimeoutSeconds: email.OperationTimeoutSeconds,
+			PasswordLinkURL: email.PasswordLinkURL, PasswordInvitationURL: email.PasswordInvitationURL,
 		},
 		Password: passwordProviderView{
 			Enabled:                  bool(file.PasswordAuth.Enabled),
@@ -119,7 +145,7 @@ func providerAppScope(ctx *gin.Context, tenant tenantRecord) error {
 	}
 	return nil
 }
-func (store *Store) readProviders(ctx *gin.Context, owner, id string) (resourceResult, error) {
+func (store *Store) readProviders(ctx *gin.Context, owner, id, keySetupURL string) (resourceResult, error) {
 	tenant, err := store.tenant(ctx.Request.Context(), owner, id)
 	if err != nil {
 		return resourceResult{}, err
@@ -131,7 +157,7 @@ func (store *Store) readProviders(ctx *gin.Context, owner, id string) (resourceR
 	if err != nil {
 		return resourceResult{}, err
 	}
-	return resourceResult{Status: 200, Body: publicProviders(file, row.Revision), ETag: configETag(row.Revision)}, nil
+	return resourceResult{Status: 200, Body: publicProviders(file, row.Revision, row.APIBaseURL, keySetupURL), ETag: configETag(row.Revision)}, nil
 }
 func hasJSONNull(value any) bool {
 	switch entry := value.(type) {
@@ -167,7 +193,7 @@ func providerConfigurationJSON(file tenants.FileTenant) ([]byte, error) {
 	}
 	return json.Marshal(file)
 }
-func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []byte) (resourceResult, error) {
+func (store *Store) writeProviders(ctx *gin.Context, owner, id, keySetupURL string, data []byte) (resourceResult, error) {
 	tenant, err := store.tenant(ctx.Request.Context(), owner, id)
 	if err != nil {
 		return resourceResult{}, err
@@ -191,14 +217,14 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []by
 		return resourceResult{}, failure(400, "body_invalid")
 	}
 	var binding provisioningBinding
-	if err = store.db.Where("tenant_id = ?", id).Take(&binding).Error; err == nil {
+	if err = store.db.Where(clause.Eq{Column: "tenant_id", Value: id}).Take(&binding).Error; err == nil {
 		return resourceResult{}, failure(409, "configuration_provisioning_bound")
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return resourceResult{}, err
 	}
 	if tenant.ActiveRevision == nil || row.Revision != *tenant.ActiveRevision {
 		var count int64
-		if err = store.db.Model(&auditEvent{}).Where("tenant_id = ? AND revision = ? AND operation = ?", id, row.Revision, providerConfigurationOperation).Count(&count).Error; err != nil {
+		if err = store.db.Model(&auditEvent{}).Where(clause.Eq{Column: "tenant_id", Value: id}, clause.Eq{Column: "revision", Value: row.Revision}, clause.Eq{Column: "operation", Value: providerConfigurationOperation}).Count(&count).Error; err != nil {
 			return resourceResult{}, err
 		}
 		if count != 1 {
@@ -240,7 +266,7 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []by
 		for _, field := range []struct {
 			input  *string
 			target *string
-		}{{apple.ClientID, &file.AppleOAuth.ClientID}, {apple.TeamID, &file.AppleOAuth.TeamID}, {apple.KeyID, &file.AppleOAuth.KeyID}, {apple.RedirectURI, &file.AppleOAuth.RedirectURI}} {
+		}{{apple.ClientID, &file.AppleOAuth.ClientID}, {apple.TeamID, &file.AppleOAuth.TeamID}, {apple.KeyID, &file.AppleOAuth.KeyID}} {
 			if field.input != nil {
 				*field.target = strings.TrimSpace(*field.input)
 			}
@@ -255,31 +281,22 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []by
 			file.AppleOAuth.PrivateKey = strings.TrimSpace(*apple.PrivateKey)
 			file.AppleOAuth.PrivateKeyBase64 = ""
 		}
+		if err = deriveAppleRedirectURI(&file, row.APIBaseURL); err != nil {
+			return resourceResult{}, err
+		}
 	}
 	if email := patch.EmailDelivery; email != nil {
 		stored := &file.AccountManagement.EmailDelivery
-		if (email.ConnectionTimeoutSeconds != nil && *email.ConnectionTimeoutSeconds <= 0) || (email.OperationTimeoutSeconds != nil && *email.OperationTimeoutSeconds <= 0) {
-			return resourceResult{}, failure(422, "provider_configuration_invalid")
-		}
-		if email.ServerAddress != nil && strings.TrimSpace(*email.ServerAddress) != strings.TrimSpace(stored.ServerAddress) && email.APIKey == nil {
-			return resourceResult{}, failure(422, "provider_configuration_invalid")
-		}
 		if email.APIKey != nil && strings.TrimSpace(*email.APIKey) == "" {
 			return resourceResult{}, failure(422, "provider_configuration_invalid")
 		}
 		for _, field := range []struct {
 			input  *string
 			target *string
-		}{{email.ServerAddress, &stored.ServerAddress}, {email.APIKey, &stored.APIKey}, {email.EmailVerificationURL, &stored.EmailVerificationURL}, {email.PasswordResetURL, &stored.PasswordResetURL}, {email.PasswordLinkURL, &stored.PasswordLinkURL}, {email.PasswordInvitationURL, &stored.PasswordInvitationURL}} {
+		}{{email.APIKey, &stored.APIKey}, {email.EmailVerificationURL, &stored.EmailVerificationURL}, {email.PasswordResetURL, &stored.PasswordResetURL}, {email.PasswordLinkURL, &stored.PasswordLinkURL}, {email.PasswordInvitationURL, &stored.PasswordInvitationURL}} {
 			if field.input != nil {
 				*field.target = strings.TrimSpace(*field.input)
 			}
-		}
-		if email.ConnectionTimeoutSeconds != nil {
-			stored.ConnectionTimeoutSeconds = *email.ConnectionTimeoutSeconds
-		}
-		if email.OperationTimeoutSeconds != nil {
-			stored.OperationTimeoutSeconds = *email.OperationTimeoutSeconds
 		}
 	}
 	if _, err = tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{file}}); err != nil {
@@ -293,17 +310,17 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id string, data []by
 		return resourceResult{}, err
 	}
 	if bytes.Equal(before, after) {
-		return resourceResult{Status: 200, Body: publicProviders(file, row.Revision), ETag: configETag(row.Revision)}, nil
+		return resourceResult{Status: 200, Body: publicProviders(file, row.Revision, row.APIBaseURL, keySetupURL), ETag: configETag(row.Revision)}, nil
 	}
 	row.Revision++
 	if err = store.saveConfiguration(ctx.Request.Context(), file, row.Revision, providerConfigurationProvenance); err != nil {
 		return resourceResult{}, err
 	}
-	if err = store.db.Model(&configurationRecord{}).Where("tenant_id = ? AND revision = ?", id, row.Revision).Updates(map[string]any{"api_base_url": row.APIBaseURL, "local_development": row.LocalDevelopment, "operator_integration": row.OperatorIntegration}).Error; err != nil {
+	if err = store.db.Model(&configurationRecord{}).Where(clause.Eq{Column: "tenant_id", Value: id}, clause.Eq{Column: "revision", Value: row.Revision}).Updates(map[string]any{"api_base_url": row.APIBaseURL, "local_development": row.LocalDevelopment, "operator_integration": row.OperatorIntegration}).Error; err != nil {
 		return resourceResult{}, err
 	}
 	if err = store.audit(ctx.Request.Context(), owner, id, providerConfigurationOperation, "succeeded", row.Revision); err != nil {
 		return resourceResult{}, err
 	}
-	return resourceResult{Status: 200, Body: publicProviders(file, row.Revision), ETag: configETag(row.Revision)}, nil
+	return resourceResult{Status: 200, Body: publicProviders(file, row.Revision, row.APIBaseURL, keySetupURL), ETag: configETag(row.Revision)}, nil
 }

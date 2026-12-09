@@ -56,13 +56,10 @@ func TestHTTPMixedTenantChallengeDelivery(t *testing.T) {
 `, mode.id)
 		if mode.deliverEmail {
 			document.WriteString(`      email_delivery:
-        server_address: pinguin:50051
         api_key: fixture-key
         email_verification_url: https://ui.example.com/verify-email
         password_reset_url: https://ui.example.com/reset-password
         password_link_url: https://ui.example.com/link-password
-        connection_timeout_seconds: 1
-        operation_timeout_seconds: 1
 `)
 		}
 	}

@@ -8,6 +8,12 @@ server:
   cors_allowed_origins: ["${TAUTH_CONSOLE_ORIGIN}"]
   enable_tenant_header_override: true
 
+# The local stack runs no Pingwin service. Email sends fail until one listens here.
+email_delivery:
+  server_address: "127.0.0.1:8090"
+  connection_timeout_seconds: 3
+  operation_timeout_seconds: 5
+
 oauth:
   enabled: true
   allow_insecure_http: true

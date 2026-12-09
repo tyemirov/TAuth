@@ -6,6 +6,7 @@ const emptyState = () => ({
   enabled: false,
   loaded: false,
   items: [],
+  requirements: [],
   email: "",
   loading: false,
   sending: false,
@@ -72,18 +73,18 @@ export class Invitations {
       this.dependencies.onUnauthorized();
       return;
     }
-    const conflict =
-      error &&
-      typeof error === "object" &&
-      "code" in error &&
-      error.code === "management.invitation_conflict";
+    const code =
+      error && typeof error === "object" && "code" in error ? error.code : "";
     this.state = {
       ...this.state,
-      error: conflict
-        ? "An account or pending invitation already exists for this email address."
-        : error instanceof Error
-          ? error.message
-          : "The invitation request failed.",
+      error:
+        code === "management.invitation_conflict"
+          ? "An account or pending invitation already exists for this email address."
+          : code === "management.invitations_not_enabled"
+            ? "Invitations are not set up. Complete the remaining setup steps."
+            : error instanceof Error
+              ? error.message
+              : "The invitation request failed.",
     };
   }
   async refresh() {
@@ -109,7 +110,6 @@ export class Invitations {
       this.state = {
         ...this.state,
         ...result,
-        unavailable_reason: result.unavailable_reason,
         loaded: true,
         error: "",
       };

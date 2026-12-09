@@ -28,15 +28,11 @@ Use the same database store for account records and user profiles.
 If an operator adds a removed password credential again, use its existing provider identity and keep both identifiers.
 Write configured profile changes during the credential write. Keep explicit display overrides.
 
-An application can continue to use its existing user ID as an external record key.
+An application can use its user ID as an external record key.
 For example, Kamu uses `tauth:<user-id>` as its RevenueCat customer key.
-The completed conversion preserved that key. The application controls its billing and permissions.
+A user ID is stable within one database. A new empty database assigns new user IDs. The application controls its billing and permissions.
 
-## Completed Database Migration
-
-The one-time `20261006-application-subjects` conversion preserved the public IDs present at conversion, internal account IDs, provider bindings, roles, profile overrides, account states, signing keys, and refresh ownership. It rejected conflicting associations before it published the database candidate and its completion receipt together. B125 records the conversion and B143 records the retirement of the cutover tools.
-
-Current deployments retain the database and its encryption key. Service startup applies current schema migrations and checks the stored identity bindings. An unmapped profile, a credential and account ID mismatch, a dangling provider link, or an inconsistent pending erasure stops startup. Password login reads the stored account. See [the current production lifecycle](deployment.md#production-lifecycle).
+Deployments retain the database and its encryption key. Password login reads the stored account. See [the current production lifecycle](deployment.md#production-lifecycle).
 
 ## Validation
 

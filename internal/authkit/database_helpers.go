@@ -23,9 +23,8 @@ const (
 	schemaMigrationTableName     = "schema_migrations"
 	schemaMigrationNameColumn    = "store_name"
 	schemaMigrationVersionColumn = "version"
-	schemaMigrationLookupByName  = "store_name = ?"
 	schemaErrorFormat            = "%s.schema.%s: %w"
-	refreshStoreSchemaVersion    = 2
+	refreshStoreSchemaVersion    = 3
 	userStoreSchemaVersion       = 14
 	nonceStoreSchemaVersion      = 2
 	oauthStoreSchemaVersion      = 3
@@ -57,7 +56,7 @@ type storeSchemaPolicy struct {
 }
 
 var storeSchemaPolicies = map[string]storeSchemaPolicy{
-	"control_store":        {StoreName: "control_store", Version: 1},
+	"control_store":        {StoreName: "control_store", Version: 2},
 	githubStoreErrorPrefix: {StoreName: githubStoreErrorPrefix, Version: 2},
 	refreshStoreErrorPrefix: {
 		StoreName: refreshStoreErrorPrefix,
@@ -102,18 +101,9 @@ func openDatabase(requestContext context.Context, databaseURL string, errorPrefi
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, "", fmt.Errorf("%s.open: %w", errorPrefix, errEmptyDatabaseURL)
 	}
-	dialector, driverLabel, resolveError := resolveDialector(databaseURL, errorPrefix)
+	dialector, driverLabel, resolveError := storeDialector(databaseURL, errorPrefix, len(models) > 0)
 	if resolveError != nil {
 		return nil, "", resolveError
-	}
-	if driverLabel == "sqlite" && len(models) > 0 {
-		parsed, _ := url.Parse(databaseURL) // resolveDialector already validated the URL.
-		for _, pragma := range parsed.Query()["_pragma"] {
-			canonical := strings.ToLower(strings.Join(strings.Fields(pragma), ""))
-			if strings.Contains(canonical, "journal_mode") && canonical != "journal_mode(wal)" && canonical != "journal_mode=wal" {
-				return nil, "", fmt.Errorf("%s.journal_mode: conflicting SQLite journal pragma", errorPrefix)
-			}
-		}
 	}
 	databaseHandle, openError := gorm.Open(dialector, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
@@ -122,22 +112,6 @@ func openDatabase(requestContext context.Context, databaseURL string, errorPrefi
 		return nil, "", fmt.Errorf("%s.open.%s: %w", errorPrefix, driverLabel, openError)
 	}
 	if len(models) > 0 {
-		// Initialize writable stores in WAL mode so independent service pools can
-		// commit authentication writes while another pool holds a read snapshot.
-		// Connectivity checks and diagnostic opens do not change journal mode.
-		if driverLabel == "sqlite" {
-			pool, err := databaseHandle.DB()
-			if err != nil {
-				return nil, "", fmt.Errorf("%s.journal_mode: %w", errorPrefix, err)
-			}
-			var journalMode string
-			if err := databaseHandle.WithContext(requestContext).Raw("PRAGMA journal_mode=WAL").Scan(&journalMode).Error; err != nil {
-				return nil, "", fmt.Errorf("%s.journal_mode: %w", errorPrefix, errors.Join(err, pool.Close()))
-			}
-			if journalMode != "wal" && journalMode != "memory" {
-				return nil, "", errors.Join(fmt.Errorf("%s.journal_mode: require wal, got %s", errorPrefix, journalMode), pool.Close())
-			}
-		}
 		if errorPrefix == refreshStoreErrorPrefix || errorPrefix == nonceStoreErrorPrefix || errorPrefix == githubStoreErrorPrefix {
 			models = append(models, &transientCapacityLock{})
 		}
@@ -182,6 +156,30 @@ func CheckDatabaseConnectivity(requestContext context.Context, databaseURL strin
 		return "", fmt.Errorf("%s.close.%s: %w", refreshStoreErrorPrefix, driverLabel, closeError)
 	}
 	return driverLabel, nil
+}
+
+// sqliteWALPragma puts a writable SQLite store in WAL mode, so independent service pools can
+// commit authentication writes while another pool holds a read snapshot.
+const sqliteWALPragma = "journal_mode(WAL)"
+
+// storeDialector selects the driver for a store. A writable SQLite store adds sqliteWALPragma to
+// its connection string. Connectivity checks and diagnostic opens keep the stored journal mode.
+func storeDialector(databaseURL string, errorPrefix string, writable bool) (gorm.Dialector, string, error) {
+	dialector, driverLabel, err := resolveDialector(databaseURL, errorPrefix)
+	if err != nil || driverLabel != "sqlite" || !writable {
+		return dialector, driverLabel, err
+	}
+	parsed, _ := url.Parse(databaseURL) // resolveDialector already validated the URL.
+	query := parsed.Query()
+	for _, pragma := range query["_pragma"] {
+		canonical := strings.ToLower(strings.Join(strings.Fields(pragma), ""))
+		if strings.Contains(canonical, "journal_mode") && canonical != "journal_mode(wal)" && canonical != "journal_mode=wal" {
+			return nil, "", fmt.Errorf("%s.journal_mode: conflicting SQLite journal pragma", errorPrefix)
+		}
+	}
+	query.Add("_pragma", sqliteWALPragma)
+	parsed.RawQuery = query.Encode()
+	return resolveDialector(parsed.String(), errorPrefix)
 }
 
 func resolveDialector(databaseURL string, errorPrefix string) (gorm.Dialector, string, error) {
@@ -256,7 +254,7 @@ func ensureSchemaVersion(requestContext context.Context, databaseHandle *gorm.DB
 	}
 	var migrationRecord schemaMigrationRecord
 	queryError := databaseHandle.WithContext(requestContext).
-		Where(schemaMigrationLookupByName, storePolicy.StoreName).
+		Where(clause.Eq{Column: "store_name", Value: storePolicy.StoreName}).
 		Take(&migrationRecord).Error
 	if queryError != nil {
 		if errors.Is(queryError, gorm.ErrRecordNotFound) {
@@ -279,11 +277,6 @@ func migrateDatabaseSchema(requestContext context.Context, databaseHandle *gorm.
 	migrationError := databaseHandle.WithContext(requestContext).AutoMigrate(models...)
 	if migrationError != nil {
 		return fmt.Errorf("%s.migrate.%s: %w", errorPrefix, driverLabel, migrationError)
-	}
-	if errorPrefix == userStoreErrorPrefix && migrationRecord.Version >= 9 {
-		if err := databaseHandle.WithContext(requestContext).Model(&databaseAccountErasure{}).Where("state = ? AND account_id IS NULL", erasureCompleted).Update("account_state", erasureAccountRemoved).Error; err != nil {
-			return fmt.Errorf(schemaErrorFormat, errorPrefix, driverLabel, err)
-		}
 	}
 	upsertError := databaseHandle.WithContext(requestContext).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: schemaMigrationNameColumn}},

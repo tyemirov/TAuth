@@ -20,7 +20,7 @@ async function harness(options = {}) {
   const renders = [], calls = [];
   let key = 0;
   const view = new Invitations({
-    read: async (id, signal) => { calls.push({ method: 'GET', id, signal }); return { enabled: true, items: [] }; },
+    read: async (id, signal) => { calls.push({ method: 'GET', id, signal }); return { enabled: true, items: [], requirements: [] }; },
     create: async (id, email, key, signal) => { calls.push({ method: 'POST', id, email, key, signal }); return resource({ email }); },
     render: state => renders.push(structuredClone(state)),
     onUnauthorized: () => calls.push({ unauthorized: true }),
@@ -79,7 +79,7 @@ test('tenant switching aborts in-flight reads and rejects responses from the pre
   const oldRead = deferred();
   const { view, calls } = await harness({ read: async (id, signal) => {
     calls.push({ id, signal });
-    return id === 'tenant-a' ? oldRead.promise : { enabled: true, items: [resource({ email: 'new-owner@example.test' })] };
+    return id === 'tenant-a' ? oldRead.promise : { enabled: true, items: [resource({ email: 'new-owner@example.test' })], requirements: [] };
   } });
   await view.select('tenant-a', new AbortController().signal);
   const loading = view.setVisible(true);
@@ -87,7 +87,7 @@ test('tenant switching aborts in-flight reads and rejects responses from the pre
   await view.select('tenant-b', new AbortController().signal);
   assert.equal(calls[0].signal.aborted, true);
   assert.equal(view.state.email, '');
-  oldRead.resolve({ enabled: true, items: [resource()] });
+  oldRead.resolve({ enabled: true, items: [resource()], requirements: [] });
   await loading;
   assert.equal(view.state.items[0].email, 'new-owner@example.test');
   const owner = new AbortController();
@@ -114,13 +114,13 @@ test('late send completion cannot populate another tenant or erase its draft', a
 });
 
 test('disabled tenants cannot send and authentication failure clears protected invitation state', async () => {
-  const { view, calls } = await harness({ read: async () => ({ enabled: false, unavailable_reason: 'password_disabled', items: [] }) });
+  const { view, calls } = await harness({ read: async () => ({ enabled: false, requirements: ['password_disabled', 'configuration_inactive'], items: [] }) });
   await view.select('tenant-a', new AbortController().signal);
   await view.setVisible(true);
   view.setEmail('reader@example.test');
   await view.send();
   assert.equal(calls.length, 0);
-  assert.equal(view.state.unavailable_reason, 'password_disabled');
+  assert.deepEqual(view.state.requirements, ['password_disabled', 'configuration_inactive']);
   const failed = await harness({ read: async () => { throw { status: 401, message: 'Sign in again' }; } });
   await failed.view.select('tenant-a', new AbortController().signal);
   await failed.view.setVisible(true);
@@ -131,12 +131,18 @@ test('disabled tenants cannot send and authentication failure clears protected i
 test('invitation resource validation keeps safe fields and derives accepted and expired states only', async () => {
   const { invitation, invitationList, invitationStatus } = await moduleFrom('client.js');
   assert.deepEqual(invitation({ ...resource(), token: 'secret', password: 'secret' }), resource());
-  assert.deepEqual(invitationList({ enabled: true, items: [resource()] }), { enabled: true, items: [resource()] });
-  assert.deepEqual(invitationList({ enabled: false, unavailable_reason: 'email_delivery_required', items: [resource()] }), {
-    enabled: false, unavailable_reason: 'email_delivery_required', items: [resource()],
+  assert.deepEqual(invitationList({ enabled: true, items: [resource()], requirements: [] }), { enabled: true, items: [resource()], requirements: [] });
+  // An active setup can coexist with saved changes that still need activation.
+  assert.deepEqual(invitationList({ enabled: true, items: [], requirements: ['configuration_inactive'] }),
+    { enabled: true, items: [], requirements: ['configuration_inactive'] });
+  const every = ['password_disabled', 'email_delivery_required', 'invitation_url_required', 'configuration_inactive'];
+  assert.deepEqual(invitationList({ enabled: false, requirements: every, items: [resource()] }), {
+    enabled: false, requirements: every, items: [resource()],
   });
-  assert.throws(() => invitationList({ enabled: false, unavailable_reason: 'unsupported_reason', items: [] }));
-  assert.throws(() => invitationList({ enabled: 'yes', items: [] }));
+  assert.throws(() => invitationList({ enabled: false, requirements: ['unsupported_reason'], items: [] }));
+  assert.throws(() => invitationList({ enabled: false, requirements: [], items: [] }));
+  assert.throws(() => invitationList({ enabled: false, unavailable_reason: 'password_disabled', items: [] }));
+  assert.throws(() => invitationList({ enabled: 'yes', items: [], requirements: [] }));
   assert.throws(() => invitation(resource({ delivery_status: 'made-up' })));
   assert.throws(() => invitation(resource({ expires_at: 'invalid' })));
   const now = Date.parse('2026-12-02T00:00:00Z');
@@ -153,7 +159,7 @@ test('invitation client uses the scoped collection, session credentials, CSRF, a
   const requests = [];
   t.mock.method(global, 'fetch', async (url, options) => {
     requests.push({ url, options });
-    return { ok: true, json: async () => options.method === 'GET' ? { enabled: true, items: [resource()] } : resource(), headers: new Headers() };
+    return { ok: true, json: async () => options.method === 'GET' ? { enabled: true, items: [resource()], requirements: [] } : resource(), headers: new Headers() };
   });
   const client = new Client('https://auth.example.test');
   const signal = new AbortController().signal;
@@ -172,7 +178,7 @@ test('a fresh list confirming the newest recipient invitation expired retires it
   let items = [];
   const keys = [];
   const { view } = await harness({
-    read: async () => ({ enabled: true, items }),
+    read: async () => ({ enabled: true, items, requirements: [] }),
     create: async (_id, _email, key) => { keys.push(key); throw new Error('Unknown delivery outcome'); },
   });
   await view.select('tenant-a', new AbortController().signal);

@@ -30,10 +30,9 @@ func TestSignInPolicyEnforcesApplicationRoutes(t *testing.T) {
 		AccountManagement: tenants.FileAccountManagement{
 			Enabled: true, PasswordSignup: tenants.FilePasswordSignup{Enabled: true},
 			EmailDelivery: tenants.FileEmailDelivery{
-				ServerAddress: "localhost:50051", APIKey: "fixture",
+				APIKey:               "fixture",
 				EmailVerificationURL: "https://app.example/verify", PasswordResetURL: "https://app.example/reset",
 				PasswordLinkURL: "https://app.example/link", PasswordInvitationURL: "https://app.example/invite",
-				ConnectionTimeoutSeconds: 1, OperationTimeoutSeconds: 1,
 			},
 		},
 	}

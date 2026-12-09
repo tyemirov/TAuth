@@ -206,7 +206,7 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 		return nil, registryErr
 	}
 	var emailChallengeSender authkit.EmailChallengeSender
-	pinguinConfigs := buildPinguinTenantConfigs(tenantConfig)
+	pinguinConfigs := buildPinguinTenantConfigs(tenantConfig, appConfig.EmailDelivery)
 	if len(pinguinConfigs) > 0 {
 		pinguinLogger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		pinguinSender, pinguinSenderErr := notification.NewPinguinEmailChallengeSender(pinguinLogger, pinguinConfigs)

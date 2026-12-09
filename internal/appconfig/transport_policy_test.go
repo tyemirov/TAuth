@@ -15,7 +15,7 @@ func TestTransportPolicyConfiguration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TAUTH_TRUSTED_PROXY_CIDRS", tc.env)
-			config, err := ParseConfig([]byte("server:\n  trusted_proxy_cidrs: ['${TAUTH_TRUSTED_PROXY_CIDRS}']\n"))
+			config, err := ParseConfig([]byte("server:\n  trusted_proxy_cidrs: ['${TAUTH_TRUSTED_PROXY_CIDRS}']\n" + testEmailDeliveryYAML))
 			if (err != nil) != tc.wantError {
 				t.Fatalf("error %v wantError %v", err, tc.wantError)
 			}

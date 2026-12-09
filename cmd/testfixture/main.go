@@ -290,7 +290,7 @@ func prepare(request fixtureRequest, application tenants.FileTenant, payload []b
 		}
 	}()
 	const consoleOrigin = "https://console.test-fixture.invalid"
-	console := tenants.FileTenant{ID: controlplane.ConsoleTenantID, DisplayName: "Isolated test console", TenantOrigins: []string{consoleOrigin}, GoogleWebClientID: "test-fixture-console.apps.googleusercontent.com", JWTSigningKey: consoleKey, SessionCookieName: "tauth_console_session", RefreshCookieName: "tauth_console_refresh", SessionTTL: "15m", RefreshTTL: "720h", AccountManagement: tenants.FileAccountManagement{Enabled: true, EmailDelivery: tenants.FileEmailDelivery{ServerAddress: "localhost:50051", APIKey: "test-only", EmailVerificationURL: consoleOrigin + "/verify", PasswordResetURL: consoleOrigin + "/reset", PasswordLinkURL: consoleOrigin + "/link", ConnectionTimeoutSeconds: 1, OperationTimeoutSeconds: 1}}}
+	console := tenants.FileTenant{ID: controlplane.ConsoleTenantID, DisplayName: "Isolated test console", TenantOrigins: []string{consoleOrigin}, GoogleWebClientID: "test-fixture-console.apps.googleusercontent.com", JWTSigningKey: consoleKey, SessionCookieName: "tauth_console_session", RefreshCookieName: "tauth_console_refresh", SessionTTL: "15m", RefreshTTL: "720h", AccountManagement: tenants.FileAccountManagement{Enabled: true, EmailDelivery: tenants.FileEmailDelivery{APIKey: "test-only", EmailVerificationURL: consoleOrigin + "/verify", PasswordResetURL: consoleOrigin + "/reset", PasswordLinkURL: consoleOrigin + "/link"}}}
 	if err := store.Bootstrap(ctx, console); err != nil {
 		return fmt.Errorf("bootstrap isolated console: %w", err)
 	}
@@ -365,7 +365,7 @@ func prepare(request fixtureRequest, application tenants.FileTenant, payload []b
 	if closeErr != nil {
 		return fmt.Errorf("close fixture store: %w", closeErr)
 	}
-	service := appconfig.ApplicationConfig{Server: appconfig.ServerSettings{ListenAddr: request.Server.ListenAddr, DatabaseURL: "sqlite://" + filepath.Join(mountPath, databaseName), TenantEncryptionKey: key, EnableCORS: true, CORSAllowedOrigins: []string{request.Tenant.Origin}, EnableTenantHeaderOverride: true}}
+	service := appconfig.ApplicationConfig{Server: appconfig.ServerSettings{ListenAddr: request.Server.ListenAddr, DatabaseURL: "sqlite://" + filepath.Join(mountPath, databaseName), TenantEncryptionKey: key, EnableCORS: true, CORSAllowedOrigins: []string{request.Tenant.Origin}, EnableTenantHeaderOverride: true}, EmailDelivery: fixtureEmailDelivery(request)}
 	serviceYAML, err := yaml.Marshal(service)
 	if err != nil {
 		return err

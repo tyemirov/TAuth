@@ -20,6 +20,7 @@ import (
 	"github.com/tyemirov/tauth/internal/controlplane"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Receipt identifies a completed deployment transaction without recording secrets.
@@ -106,10 +107,10 @@ func Apply(ctx context.Context, databaseURL, encodedKey, id, ownerID, appID, app
 			return err
 		}
 		var owner controlplane.Owner
-		if err := tx.First(&owner, "id = ? AND state = ?", ownerID, "active").Error; err != nil {
+		if err := tx.Where(clause.Eq{Column: "id", Value: ownerID}, clause.Eq{Column: "state", Value: "active"}).First(&owner).Error; err != nil {
 			return fmt.Errorf("migration.owner_required: %w", err)
 		}
-		err := tx.First(&receipt, "id = ?", id).Error
+		err := tx.Where(clause.Eq{Column: "id", Value: id}).First(&receipt).Error
 		if err == nil {
 			if receipt.SourceDigest != digest || receipt.OwnerAccountID != ownerID {
 				return errors.New("migration.receipt_conflict")
@@ -124,7 +125,7 @@ func Apply(ctx context.Context, databaseURL, encodedKey, id, ownerID, appID, app
 			return err
 		}
 		var existingApp struct{ OwnerAccountID, Name string }
-		err = tx.Table("apps").Where("id = ?", appID).Take(&existingApp).Error
+		err = tx.Table("apps").Where(clause.Eq{Column: "id", Value: appID}).Take(&existingApp).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if err := tx.Table("apps").Create(map[string]any{"id": appID, "owner_account_id": ownerID, "name": appName, "version": 1}).Error; err != nil {
 				return err
@@ -160,13 +161,10 @@ func Apply(ctx context.Context, databaseURL, encodedKey, id, ownerID, appID, app
 					return err
 				}
 			}
-			if err := tx.Table("tenants").Where("id = ?", file.ID).Updates(map[string]any{"state": "active", "active_revision": 1}).Error; err != nil {
+			if err := tx.Table("tenants").Where(clause.Eq{Column: "id", Value: file.ID}).Updates(map[string]any{"state": "active", "active_revision": 1}).Error; err != nil {
 				return err
 			}
 			ids = append(ids, file.ID)
-		}
-		if err := removeInitialOwner(tx); err != nil {
-			return err
 		}
 		idsJSON, _ := json.Marshal(ids)
 		receipt = Receipt{ID: id, SourceDigest: digest, OwnerAccountID: ownerID, TenantIDs: string(idsJSON), CompletedAt: time.Now().UTC()}
@@ -176,46 +174,4 @@ func Apply(ctx context.Context, databaseURL, encodedKey, id, ownerID, appID, app
 		return Receipt{}, fmt.Errorf("migration.apply: %w", err)
 	}
 	return receipt, nil
-}
-
-// RemoveInitialOwner removes the obsolete schema field during deployment, including empty installations.
-func RemoveInitialOwner(ctx context.Context, databaseURL string) error {
-	db, err := authkit.OpenControlDatabase(ctx, databaseURL)
-	if err != nil {
-		return err
-	}
-	raw, err := db.DB()
-	if err != nil {
-		return err
-	}
-	defer raw.Close()
-	return db.WithContext(ctx).Transaction(removeInitialOwner)
-}
-
-type obsoleteBootstrap struct {
-	ID             string `gorm:"primaryKey"`
-	Configuration  []byte
-	Digest         string
-	InitialOwnerID *string
-}
-
-func (obsoleteBootstrap) TableName() string { return "console_bootstraps" }
-
-func removeInitialOwner(tx *gorm.DB) error {
-	migrator := tx.Migrator()
-	if !migrator.HasColumn("console_bootstraps", "initial_owner_id") {
-		return nil
-	}
-	if migrator.HasConstraint("console_bootstraps", "fk_console_bootstraps_initial_owner") {
-		if err := migrator.DropConstraint("console_bootstraps", "fk_console_bootstraps_initial_owner"); err != nil {
-			return fmt.Errorf("migration.drop_initial_owner_constraint: %w", err)
-		}
-	}
-	if err := migrator.DropColumn(&obsoleteBootstrap{}, "initial_owner_id"); err != nil {
-		return fmt.Errorf("migration.drop_initial_owner_column: %w", err)
-	}
-	if migrator.HasColumn("console_bootstraps", "initial_owner_id") {
-		return errors.New("migration.initial_owner_column_remains")
-	}
-	return nil
 }

@@ -508,13 +508,10 @@ account_management:
     enabled: true
   email_verification_ttl: "30m"
   email_delivery:
-    server_address: "pinguin-grpc:50051"
     api_key: "${PINGUIN_TENANT_API_KEY}"
     email_verification_url: "https://app.example.com/verify-email"
     password_reset_url: "https://app.example.com/reset-password"
     password_link_url: "https://app.example.com/link-password"
-    connection_timeout_seconds: 3
-    operation_timeout_seconds: 5
   password_reset_ttl: "15m"
 ```
 
@@ -550,7 +547,7 @@ const resetProfile = await completePasswordReset({
 });
 ```
 
-For invitation-only access, enable password authentication and configure an invitation URL on the tenant's frontend origin. Public account management and signup can remain disabled. The Pingwin server address, tenant API key, and positive connection and operation timeouts are still required. The ordinary verification, reset, and link URLs are required when account management is enabled.
+For invitation-only access, enable password authentication and configure an invitation URL on the tenant's frontend origin. Public account management and signup can remain disabled. The tenant's Pingwin API key is still required. The service configuration supplies the Pingwin address and deadlines. The ordinary verification, reset, and link URLs are required when account management is enabled.
 
 The tenant frontend serves the recipient page at `password_invitation_url`. TAuth appends `#token=<opaque>` to that URL. A version of the shared `mpr-password-auth` component with `mode="invitation-complete"` and `token-fragment-parameter="token"` reads the token, removes it from browser history, and posts to `/auth/password/invitation-acceptances` through its own auth controller. Configure that controller's `auth.password.invitationCompletePath` to this endpoint. The page can first post `{ "token": "<invitation_token>" }` to `/auth/password/invitation-previews` with the same tenant selection to display the verified recipient email. Preview does not consume the invitation or issue cookies; submission accepts the invitation.
 

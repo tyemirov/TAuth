@@ -11,10 +11,7 @@ allow_insecure_http: "${TAUTH_CONSOLE_ALLOW_INSECURE_HTTP}"
 account_management:
   enabled: true
   email_delivery:
-    server_address: "${TAUTH_CONSOLE_PINGUIN_ADDRESS}"
     api_key: "${TAUTH_CONSOLE_PINGUIN_KEY}"
-    connection_timeout_seconds: 3
-    operation_timeout_seconds: 5
     email_verification_url: "${TAUTH_CONSOLE_ORIGIN}/app/verify"
     password_reset_url: "${TAUTH_CONSOLE_ORIGIN}/app/reset"
     password_link_url: "${TAUTH_CONSOLE_ORIGIN}/app/link"

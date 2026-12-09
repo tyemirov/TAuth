@@ -23,12 +23,13 @@ type provisioningInput struct {
 	Contribution json.RawMessage `json:"contribution"`
 }
 type provisioningBinding struct {
-	TenantID          string `json:"tenant_id"`
-	ContributionOwner string `json:"contribution_owner"`
-	ContributionID    string `json:"contribution_id"`
-	Generation        int64  `json:"generation"`
-	Revision          int64  `json:"revision"`
-	Digest            string `json:"-"`
+	TenantID          string        `json:"tenant_id" gorm:"primaryKey"`
+	ContributionOwner string        `json:"contribution_owner" gorm:"not null;uniqueIndex:idx_provisioning_contribution,priority:1"`
+	ContributionID    string        `json:"contribution_id" gorm:"not null;uniqueIndex:idx_provisioning_contribution,priority:2"`
+	Generation        int64         `json:"generation" gorm:"not null"`
+	Revision          int64         `json:"revision" gorm:"not null"`
+	Digest            string        `json:"-" gorm:"not null"`
+	Tenant            *tenantRecord `json:"-" gorm:"foreignKey:TenantID;references:ID"`
 }
 
 func (provisioningBinding) TableName() string { return "provisioning_bindings" }
@@ -39,7 +40,7 @@ func (store *Store) configurationView(ctx context.Context, id string) (configura
 	}
 	view := publicConfiguration(file, row)
 	var binding provisioningBinding
-	err = store.db.WithContext(ctx).First(&binding, "tenant_id = ?", id).Error
+	err = store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: id}).First(&binding).Error
 	if err == nil {
 		view.Provisioning = &binding
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -75,7 +76,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		return resourceResult{}, err
 	}
 	var binding provisioningBinding
-	err = store.db.First(&binding, "tenant_id = ?", tenant.ID).Error
+	err = store.db.Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}).First(&binding).Error
 	if err == nil {
 		if binding.ContributionOwner != projection.Owner || binding.ContributionID != projection.ContributionID {
 			return resourceResult{}, failure(409, "contribution_binding_conflict")
@@ -143,12 +144,12 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	if err := store.saveConfiguration(ctx.Request.Context(), next, revision, "gateway-draft"); err != nil {
 		return resourceResult{}, err
 	}
-	if err := store.db.Model(&configurationRecord{}).Where("tenant_id = ? AND revision = ?", tenant.ID, revision).Updates(map[string]any{"api_base_url": current.APIBaseURL, "local_development": local, "operator_integration": true}).Error; err != nil {
+	if err := store.db.Model(&configurationRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}, clause.Eq{Column: "revision", Value: revision}).Updates(map[string]any{"api_base_url": current.APIBaseURL, "local_development": local, "operator_integration": true}).Error; err != nil {
 		return resourceResult{}, err
 	}
 	binding = provisioningBinding{TenantID: tenant.ID, ContributionOwner: projection.Owner, ContributionID: projection.ContributionID, Generation: input.Generation, Revision: revision, Digest: digest}
 	// A contribution and a tenant have one stable binding across credential replacement.
-	if err := store.db.Where("tenant_id = ?", tenant.ID).Delete(&provisioningBinding{}).Error; err != nil {
+	if err := store.db.Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}).Delete(&provisioningBinding{}).Error; err != nil {
 		return resourceResult{}, err
 	}
 	if err := store.db.Create(&binding).Error; err != nil {
@@ -175,6 +176,13 @@ func isOwnerPolicyOnlyChange(file tenants.FileTenant, record configurationRecord
 		input.LocalDevelopment == record.LocalDevelopment &&
 		nextSessionTTL == currentSessionTTL &&
 		nextRefreshTTL == currentRefreshTTL
+}
+
+// provisioningBound reports whether a provisioning contribution owns the tenant's configuration.
+func (store *Store) provisioningBound(ctx context.Context, tenantID string) (bool, error) {
+	var count int64
+	err := store.db.WithContext(ctx).Model(&provisioningBinding{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Count(&count).Error
+	return count > 0, err
 }
 
 func (store *Store) ownerPolicyBindingMayAdvance(ctx context.Context, tenantID string, revision int64) (bool, error) {

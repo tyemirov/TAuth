@@ -204,7 +204,7 @@ func checkAppleLinkErasureFence(tx *gorm.DB, tenant, subjectHash string) error {
 
 func (store *DatabaseUserStore) captureErasureProviders(ctx context.Context, tx *gorm.DB, job databaseAccountErasure) error {
 	var identities []databaseAccountIdentityRecord
-	if err := tx.Where("tenant_id = ? AND account_id = ?", job.TenantID, *job.AccountID).Find(&identities).Error; err != nil {
+	if err := tx.Where(clause.Eq{Column: "tenant_id", Value: job.TenantID}, clause.Eq{Column: "account_id", Value: *job.AccountID}).Find(&identities).Error; err != nil {
 		return err
 	}
 	subjects := map[string]bool{}
@@ -218,7 +218,7 @@ func (store *DatabaseUserStore) captureErasureProviders(ctx context.Context, tx 
 			return errors.New("account.erasure.grant_cipher_unavailable")
 		}
 		var records []databaseAppleGrant
-		if err := tx.Where("tenant_id = ? AND account_id = ?", job.TenantID, *job.AccountID).Order("subject_hash,audience").Find(&records).Error; err != nil {
+		if err := tx.Where(clause.Eq{Column: "tenant_id", Value: job.TenantID}, clause.Eq{Column: "account_id", Value: *job.AccountID}).Order(clause.OrderByColumn{Column: clause.Column{Name: "subject_hash"}}).Order(clause.OrderByColumn{Column: clause.Column{Name: "audience"}}).Find(&records).Error; err != nil {
 			return err
 		}
 		grants := []appleGrant{}
@@ -265,7 +265,7 @@ func (store *DatabaseUserStore) captureErasureProviders(ctx context.Context, tx 
 		}
 	}
 	var github databaseGitHubCredential
-	err := tx.Where("tenant_id = ? AND user_id = ?", job.TenantID, *job.UserID).Take(&github).Error
+	err := tx.Where(clause.Eq{Column: "tenant_id", Value: job.TenantID}, clause.Eq{Column: "user_id", Value: *job.UserID}).Take(&github).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
@@ -387,7 +387,7 @@ var errAppleManual = errors.New(appleManualReason)
 
 func (store *DatabaseUserStore) snapshotClaimedErasure(ctx context.Context, job databaseAccountErasure) error {
 	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		fenced := tx.Model(&databaseAccountErasure{}).Where("operation_id = ? AND lease_token = ? AND provider_snapshot = ?", job.OperationID, job.LeaseToken, false).Update("provider_snapshot", true)
+		fenced := tx.Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "lease_token", Value: job.LeaseToken}, clause.Eq{Column: "provider_snapshot", Value: false}).Update("provider_snapshot", true)
 		if fenced.Error != nil {
 			return fenced.Error
 		}
@@ -400,7 +400,7 @@ func (store *DatabaseUserStore) snapshotClaimedErasure(ctx context.Context, job 
 
 func (coordinator *AccountErasureCoordinator) revokeProviders(ctx context.Context, job databaseAccountErasure) error {
 	var providers []databaseErasureProvider
-	if err := coordinator.accounts.db.WithContext(ctx).Where("operation_id = ? AND state <> ?", job.OperationID, providerRevoked).Order("provider").Find(&providers).Error; err != nil {
+	if err := coordinator.accounts.db.WithContext(ctx).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Neq{Column: "state", Value: providerRevoked}).Order(clause.OrderByColumn{Column: clause.Column{Name: "provider"}}).Find(&providers).Error; err != nil {
 		return err
 	}
 	for _, obligation := range providers {
@@ -436,7 +436,9 @@ func (coordinator *AccountErasureCoordinator) revokeProviders(ctx context.Contex
 			return err
 		}
 		now := coordinator.accounts.now().UTC().Unix()
-		changed := coordinator.accounts.db.WithContext(ctx).Model(&databaseErasureProvider{}).Where("operation_id = ? AND provider = ? AND EXISTS (SELECT 1 FROM account_erasures WHERE operation_id = ? AND lease_token = ? AND lease_until_unix > ?)", job.OperationID, obligation.Provider, job.OperationID, job.LeaseToken, now).Updates(map[string]any{"state": providerRevoked, "ciphertext": nil, "subject_hash": ""})
+		db := coordinator.accounts.db.WithContext(ctx)
+		leased := newSubquery(db).Model(&databaseAccountErasure{}).Select("operation_id").Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "lease_token", Value: job.LeaseToken}, clause.Gt{Column: "lease_until_unix", Value: now})
+		changed := db.Model(&databaseErasureProvider{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "provider", Value: obligation.Provider}, inSubquery("operation_id", leased)).Updates(map[string]any{"state": providerRevoked, "ciphertext": nil, "subject_hash": ""})
 		if changed.Error != nil {
 			return changed.Error
 		}
@@ -449,7 +451,9 @@ func (coordinator *AccountErasureCoordinator) revokeProviders(ctx context.Contex
 
 func (store *DatabaseUserStore) finishErasure(ctx context.Context, job databaseAccountErasure) error {
 	now := store.now().UTC().Unix()
-	changed := store.db.WithContext(ctx).Model(&databaseAccountErasure{}).Where("operation_id = ? AND lease_token = ? AND lease_until_unix > ? AND account_state = ? AND NOT EXISTS (SELECT 1 FROM account_erasure_providers WHERE operation_id = ? AND state <> ?)", job.OperationID, job.LeaseToken, now, erasureAccountRemoved, job.OperationID, providerRevoked).Updates(map[string]any{"state": erasureCompleted, "reason": "", "phase": "", "lease_token": "", "lease_until_unix": 0, "next_attempt_unix": 0, "attempt_count": 0, "updated_unix": now, "expires_unix": now + int64(erasureReceiptTTL.Seconds())})
+	db := store.db.WithContext(ctx)
+	pending := newSubquery(db).Model(&databaseErasureProvider{}).Select("operation_id").Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Neq{Column: "state", Value: providerRevoked})
+	changed := db.Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "lease_token", Value: job.LeaseToken}, clause.Gt{Column: "lease_until_unix", Value: now}, clause.Eq{Column: "account_state", Value: erasureAccountRemoved}, notInSubquery("operation_id", pending)).Updates(map[string]any{"state": erasureCompleted, "reason": "", "phase": "", "lease_token": "", "lease_until_unix": 0, "next_attempt_unix": 0, "attempt_count": 0, "updated_unix": now, "expires_unix": now + int64(erasureReceiptTTL.Seconds())})
 	if changed.Error != nil {
 		return changed.Error
 	}
@@ -470,7 +474,7 @@ func (databaseAppleErasureSubject) TableName() string { return "apple_erasure_su
 func (store *DatabaseUserStore) persistAppleSnapshot(ctx context.Context, job databaseAccountErasure, incoming *appleErasureSnapshot) error {
 	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := store.now().UTC().Unix()
-		fenced := tx.Model(&databaseAccountErasure{}).Where("operation_id = ? AND state = ? AND lease_token = ? AND lease_until_unix > ?", job.OperationID, erasureRunning, job.LeaseToken, now).Update("updated_unix", now)
+		fenced := tx.Model(&databaseAccountErasure{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "state", Value: erasureRunning}, clause.Eq{Column: "lease_token", Value: job.LeaseToken}, clause.Gt{Column: "lease_until_unix", Value: now}).Update("updated_unix", now)
 		if fenced.Error != nil {
 			return fenced.Error
 		}
@@ -478,7 +482,7 @@ func (store *DatabaseUserStore) persistAppleSnapshot(ctx context.Context, job da
 			return errErasureLeaseLost
 		}
 		var obligation databaseErasureProvider
-		if err := tx.Where("operation_id = ? AND provider = ?", job.OperationID, accountProviderApple).Take(&obligation).Error; err != nil {
+		if err := tx.Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "provider", Value: accountProviderApple}).Take(&obligation).Error; err != nil {
 			return err
 		}
 		if obligation.State == providerRevoked {
@@ -518,7 +522,7 @@ func (store *DatabaseUserStore) persistAppleSnapshot(ctx context.Context, job da
 		if err != nil {
 			return err
 		}
-		changed := tx.Model(&databaseErasureProvider{}).Where("operation_id = ? AND provider = ? AND state <> ?", job.OperationID, accountProviderApple, providerRevoked).Update("ciphertext", ciphertext)
+		changed := tx.Model(&databaseErasureProvider{}).Where(clause.Eq{Column: "operation_id", Value: job.OperationID}, clause.Eq{Column: "provider", Value: accountProviderApple}, clause.Neq{Column: "state", Value: providerRevoked}).Update("ciphertext", ciphertext)
 		if changed.Error != nil {
 			return changed.Error
 		}
@@ -532,7 +536,7 @@ func (store *DatabaseUserStore) persistAppleSnapshot(ctx context.Context, job da
 
 func (coordinator *AccountErasureCoordinator) resolveSnapshotConfiguration(ctx context.Context, job *databaseAccountErasure) error {
 	var appleIdentities int64
-	if err := coordinator.accounts.db.WithContext(ctx).Model(&databaseAccountIdentityRecord{}).Where("tenant_id = ? AND account_id = ? AND provider = ?", job.TenantID, *job.AccountID, accountProviderApple).Count(&appleIdentities).Error; err != nil {
+	if err := coordinator.accounts.db.WithContext(ctx).Model(&databaseAccountIdentityRecord{}).Where(clause.Eq{Column: "tenant_id", Value: job.TenantID}, clause.Eq{Column: "account_id", Value: *job.AccountID}, clause.Eq{Column: "provider", Value: accountProviderApple}).Count(&appleIdentities).Error; err != nil {
 		return err
 	}
 	if appleIdentities == 0 {

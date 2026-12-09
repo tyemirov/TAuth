@@ -170,12 +170,6 @@ export function editable(value) {
     password_sign_in: value.password_sign_in,
   };
 }
-/** @param {unknown} value @returns {number} */
-function seconds(value) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
-    throw new Error("Invalid delivery timeout");
-  return value;
-}
 /** @param {unknown} value */
 export function providerSettings(value) {
   const view = object(value);
@@ -205,10 +199,11 @@ export function providerSettings(value) {
         delivery.password_invitation_url === undefined
           ? ""
           : text(delivery.password_invitation_url),
-      serverAddress: text(delivery.server_address),
       keyConfigured: delivery.key_configured,
-      connectionTimeout: seconds(delivery.connection_timeout_seconds),
-      operationTimeout: seconds(delivery.operation_timeout_seconds),
+      keySetupURL:
+        delivery.key_setup_url === undefined
+          ? ""
+          : text(delivery.key_setup_url),
     },
   };
 }
@@ -549,27 +544,36 @@ export function invitation(value) {
     result.notification_id = text(item.notification_id);
   return result;
 }
-const INVITATION_REQUIREMENTS = /** @type {const} */ ([
-  "configuration_inactive",
+/** Invitation setup steps in the order the console shows them. */
+export const INVITATION_REQUIREMENTS = /** @type {const} */ ([
   "password_disabled",
-  "invitation_url_required",
   "email_delivery_required",
+  "invitation_url_required",
+  "configuration_inactive",
 ]);
 /** @typedef {typeof INVITATION_REQUIREMENTS[number]} InvitationRequirement */
-/** @typedef {{enabled:boolean,items:Invitation[],unavailable_reason?:InvitationRequirement}} InvitationList */
+/** @typedef {{enabled:boolean,items:Invitation[],requirements:InvitationRequirement[]}} InvitationList */
 /** @param {unknown} value @returns {InvitationList} */
 export function invitationList(value) {
   const result = object(value);
-  if (typeof result.enabled !== "boolean" || !Array.isArray(result.items))
+  if (
+    typeof result.enabled !== "boolean" ||
+    !Array.isArray(result.items) ||
+    !Array.isArray(result.requirements)
+  )
     throw new Error("Invalid invitation list");
-  const items = result.items.map(invitation);
-  if (result.enabled) return { enabled: true, items };
-  const reason = /** @type {InvitationRequirement} */ (
-    result.unavailable_reason
-  );
-  if (!INVITATION_REQUIREMENTS.includes(reason))
+  const requirements = result.requirements.map((requirement) => {
+    if (!INVITATION_REQUIREMENTS.includes(requirement))
+      throw new Error("Invalid invitation setup requirement");
+    return /** @type {InvitationRequirement} */ (requirement);
+  });
+  if (!result.enabled && !requirements.length)
     throw new Error("Invalid invitation setup requirement");
-  return { enabled: false, items, unavailable_reason: reason };
+  return {
+    enabled: result.enabled,
+    items: result.items.map(invitation),
+    requirements,
+  };
 }
 /** @param {Invitation} item @param {number} now @returns {keyof typeof INVITATION_STATUSES} */
 export function invitationStatus(item, now) {

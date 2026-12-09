@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const refreshTokenTableName = "refresh_tokens"
@@ -27,13 +28,15 @@ func (store *DatabaseRefreshTokenStore) Driver() string {
 
 type refreshTokenRecord struct {
 	TokenID         string `gorm:"column:token_id;primaryKey"`
-	TenantID        string `gorm:"column:tenant_id;index;index:idx_refresh_family_children,priority:1;not null"`
+	TenantID        string `gorm:"column:tenant_id;index;not null"`
 	UserID          string `gorm:"column:user_id;index;not null"`
 	TokenHash       string `gorm:"column:token_hash;uniqueIndex;not null"`
 	ExpiresUnix     int64  `gorm:"column:expires_unix;index;index:idx_refresh_root_expiry,priority:2;not null"`
 	RevokedAtUnix   int64  `gorm:"column:revoked_at_unix;not null;default:0"`
-	PreviousTokenID string `gorm:"column:previous_token_id;index;index:idx_refresh_root_expiry,priority:1;index:idx_refresh_family_children,priority:2;not null;default:''"`
-	IssuedAtUnix    int64  `gorm:"column:issued_at_unix;not null"`
+	PreviousTokenID string `gorm:"column:previous_token_id;index:idx_refresh_root_expiry,priority:1;not null;default:''"`
+	// RootTokenID names the first token of the rotation chain. Every token of one family shares it.
+	RootTokenID  string `gorm:"column:root_token_id;index:idx_refresh_family;not null"`
+	IssuedAtUnix int64  `gorm:"column:issued_at_unix;not null"`
 }
 
 func (refreshTokenRecord) TableName() string {
@@ -70,6 +73,7 @@ func (store *DatabaseRefreshTokenStore) Issue(ctx context.Context, tenantID stri
 		ExpiresUnix:     expiresUnix,
 		RevokedAtUnix:   0,
 		PreviousTokenID: previousTokenID,
+		RootTokenID:     tokenID,
 		IssuedAtUnix:    now.Unix(),
 	}
 	var rotationErr error
@@ -91,17 +95,22 @@ func (store *DatabaseRefreshTokenStore) Issue(ctx context.Context, tenantID stri
 			return err
 		}
 		if previousTokenID != "" {
-			if err := lockRefreshFamily(tx, tenantID, previousTokenID); err != nil {
+			if err := lockRefreshFamily(tx, tenantID, previousTokenID).Error; err != nil {
 				return err
 			}
-			result := tx.Model(&refreshTokenRecord{}).Where("tenant_id = ? AND token_id = ? AND user_id = ? AND revoked_at_unix = 0 AND expires_unix > ?", tenantID, previousTokenID, applicationUserID, now.Unix()).Update("revoked_at_unix", now.Unix())
+			result := tx.Model(&refreshTokenRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_id", Value: previousTokenID}, clause.Eq{Column: "user_id", Value: applicationUserID}, clause.Eq{Column: "revoked_at_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: now.Unix()}).Update("revoked_at_unix", now.Unix())
 			if result.Error != nil {
 				return result.Error
 			}
 			if result.RowsAffected != 1 {
 				rotationErr = ErrRefreshTokenRevoked
-				return revokeRefreshFamily(tx, tenantID, previousTokenID, now.Unix())
+				return revokeRefreshFamily(tx, tenantID, previousTokenID, now.Unix()).Error
 			}
+			var previous refreshTokenRecord
+			if err := tx.Select("root_token_id").Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_id", Value: previousTokenID}).Take(&previous).Error; err != nil {
+				return err
+			}
+			record.RootTokenID = previous.RootTokenID
 		}
 		return tx.Create(&record).Error
 	})
@@ -121,7 +130,7 @@ func (store *DatabaseRefreshTokenStore) Validate(ctx context.Context, tenantID s
 	}
 	hashValue := hashOpaque(tokenOpaque)
 	var record refreshTokenRecord
-	err := store.db.WithContext(ctx).Where("tenant_id = ? AND token_hash = ?", tenantID, hashValue).Take(&record).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_hash", Value: hashValue}).Take(&record).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if cleanupErr := store.CleanupExpired(ctx, store.now().Unix()); cleanupErr != nil {
@@ -137,10 +146,10 @@ func (store *DatabaseRefreshTokenStore) Validate(ctx context.Context, tenantID s
 	now := store.now().UTC()
 	if record.RevokedAtUnix != 0 {
 		if err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := lockRefreshFamily(tx, tenantID, record.TokenID); err != nil {
+			if err := lockRefreshFamily(tx, tenantID, record.TokenID).Error; err != nil {
 				return err
 			}
-			return revokeRefreshFamily(tx, tenantID, record.TokenID, now.Unix())
+			return revokeRefreshFamily(tx, tenantID, record.TokenID, now.Unix()).Error
 		}); err != nil {
 			return "", "", 0, fmt.Errorf("refresh_store.reuse.%s: %w", store.driverLabel, err)
 		}
@@ -153,37 +162,39 @@ func (store *DatabaseRefreshTokenStore) Validate(ctx context.Context, tenantID s
 }
 
 // lockRefreshFamily serializes rotations and reuse revocation on the immutable root.
-func lockRefreshFamily(tx *gorm.DB, tenantID, tokenID string) error {
-	// One write statement acquires the root lock before later reads on both SQLite and Postgres.
-	result := tx.Exec(`WITH RECURSIVE ancestors AS (
-		SELECT token_id, previous_token_id FROM refresh_tokens WHERE tenant_id = ? AND token_id = ?
-		UNION SELECT parent.token_id, parent.previous_token_id FROM refresh_tokens parent JOIN ancestors child ON parent.token_id = child.previous_token_id WHERE parent.tenant_id = ?
-	) UPDATE refresh_tokens SET issued_at_unix = issued_at_unix WHERE tenant_id = ? AND token_id IN (SELECT token_id FROM ancestors WHERE previous_token_id = '')`, tenantID, tokenID, tenantID, tenantID)
-	return result.Error
+// One write statement acquires the root lock before later reads on both SQLite and PostgreSQL.
+func lockRefreshFamily(tx *gorm.DB, tenantID, tokenID string) *gorm.DB {
+	return tx.Model(&refreshTokenRecord{}).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, inSubquery("token_id", familyRoot(tx, tenantID, tokenID))).
+		Update("issued_at_unix", clause.Column{Name: "issued_at_unix"})
 }
 
-func revokeRefreshFamily(tx *gorm.DB, tenantID, tokenID string, nowUnix int64) error {
-	return tx.Exec(`WITH RECURSIVE ancestors AS (
-		SELECT token_id, previous_token_id FROM refresh_tokens WHERE tenant_id = ? AND token_id = ?
-		UNION SELECT parent.token_id, parent.previous_token_id FROM refresh_tokens parent JOIN ancestors child ON parent.token_id = child.previous_token_id WHERE parent.tenant_id = ?
-	), family AS (
-		SELECT token_id FROM ancestors WHERE previous_token_id = ''
-		UNION SELECT child.token_id FROM refresh_tokens child JOIN family parent ON child.previous_token_id = parent.token_id WHERE child.tenant_id = ?
-	) UPDATE refresh_tokens SET revoked_at_unix = ? WHERE tenant_id = ? AND token_id IN (SELECT token_id FROM family)`, tenantID, tokenID, tenantID, tenantID, nowUnix, tenantID).Error
+// revokeRefreshFamily revokes every token that shares the root of tokenID.
+// Run it as a separate statement after lockRefreshFamily in the same transaction. On PostgreSQL
+// READ COMMITTED, the separate statement sees a rotation that committed while the lock waited.
+func revokeRefreshFamily(tx *gorm.DB, tenantID, tokenID string, nowUnix int64) *gorm.DB {
+	return tx.Model(&refreshTokenRecord{}).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, inSubquery("root_token_id", familyRoot(tx, tenantID, tokenID))).
+		Update("revoked_at_unix", nowUnix)
+}
+
+// familyRoot selects the root token ID of one token.
+func familyRoot(tx *gorm.DB, tenantID, tokenID string) *gorm.DB {
+	return newSubquery(tx).Model(&refreshTokenRecord{}).Select("root_token_id").Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_id", Value: tokenID})
 }
 
 // Revoke marks a refresh token as revoked.
 func (store *DatabaseRefreshTokenStore) Revoke(ctx context.Context, tenantID string, tokenID string) error {
 	now := store.now().UTC()
 	result := store.db.WithContext(ctx).Model(&refreshTokenRecord{}).
-		Where("tenant_id = ? AND token_id = ? AND revoked_at_unix = 0", tenantID, tokenID).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_id", Value: tokenID}, clause.Eq{Column: "revoked_at_unix", Value: 0}).
 		Update("revoked_at_unix", now.Unix())
 	if result.Error != nil {
 		return fmt.Errorf("refresh_store.revoke.%s: %w", store.driverLabel, result.Error)
 	}
 	if result.RowsAffected == 0 {
 		var record refreshTokenRecord
-		findErr := store.db.WithContext(ctx).Where("tenant_id = ? AND token_id = ?", tenantID, tokenID).Take(&record).Error
+		findErr := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_id", Value: tokenID}).Take(&record).Error
 		if errors.Is(findErr, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("refresh_store.revoke.%s: %w", store.driverLabel, ErrRefreshTokenNotFound)
 		}
@@ -202,7 +213,7 @@ func (store *DatabaseRefreshTokenStore) Revoke(ctx context.Context, tenantID str
 func (store *DatabaseRefreshTokenStore) RevokeUser(ctx context.Context, tenantID string, applicationUserID string) error {
 	now := store.now().UTC()
 	result := store.db.WithContext(ctx).Model(&refreshTokenRecord{}).
-		Where("tenant_id = ? AND user_id = ? AND revoked_at_unix = 0", tenantID, applicationUserID).
+		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: applicationUserID}, clause.Eq{Column: "revoked_at_unix", Value: 0}).
 		Update("revoked_at_unix", now.Unix())
 	if result.Error != nil {
 		return fmt.Errorf("refresh_store.revoke_user.%s: %w", store.driverLabel, result.Error)
@@ -212,7 +223,7 @@ func (store *DatabaseRefreshTokenStore) RevokeUser(ctx context.Context, tenantID
 
 // RevokeTenantSessions participates in the tenant suspension transaction.
 func RevokeTenantSessions(ctx context.Context, db *gorm.DB, tenantID string) error {
-	if err := db.WithContext(ctx).Model(&refreshTokenRecord{}).Where("tenant_id = ? AND revoked_at_unix = 0", tenantID).Update("revoked_at_unix", time.Now().UTC().Unix()).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&refreshTokenRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "revoked_at_unix", Value: 0}).Update("revoked_at_unix", time.Now().UTC().Unix()).Error; err != nil {
 		return fmt.Errorf("refresh_store.suspend tenant=%s: %w", tenantID, err)
 	}
 	return nil
@@ -220,7 +231,7 @@ func RevokeTenantSessions(ctx context.Context, db *gorm.DB, tenantID string) err
 
 // PurgeUser removes all application refresh-token rows for one tenant and user.
 func (store *DatabaseRefreshTokenStore) PurgeUser(ctx context.Context, tenantID, userID string) error {
-	if err := store.db.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Delete(&refreshTokenRecord{}).Error; err != nil {
+	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: userID}).Delete(&refreshTokenRecord{}).Error; err != nil {
 		return fmt.Errorf("refresh_store.user_purge: %w", err)
 	}
 	return nil
@@ -245,20 +256,24 @@ func (store *DatabaseRefreshTokenStore) CleanupExpired(ctx context.Context, nowU
 	return nil
 }
 
-const cleanupRefreshFamiliesSQL = `WITH RECURSIVE family AS (
- SELECT tenant_id,token_id,token_id AS root_id,expires_unix FROM refresh_tokens WHERE previous_token_id = '' AND expires_unix <= ?
- UNION ALL SELECT child.tenant_id,child.token_id,parent.root_id,child.expires_unix FROM refresh_tokens child JOIN family parent ON child.tenant_id=parent.tenant_id AND child.previous_token_id=parent.token_id
- ),expired_families AS (
- SELECT tenant_id,root_id FROM family GROUP BY tenant_id,root_id HAVING MAX(expires_unix) <= ?
- ) DELETE FROM refresh_tokens WHERE (tenant_id,token_id) IN (SELECT family.tenant_id,family.token_id FROM family JOIN expired_families ON expired_families.tenant_id=family.tenant_id AND expired_families.root_id=family.root_id)`
-
 func cleanupDatabaseRefresh(tx *gorm.DB, nowUnix int64) error {
 	var expiredRoots []refreshTokenRecord
-	if err := tx.Select("token_id").Where("previous_token_id = '' AND expires_unix <= ?", nowUnix).Limit(1).Find(&expiredRoots).Error; err != nil {
+	if err := tx.Select("token_id").Where(clause.Eq{Column: "previous_token_id", Value: ""}, clause.Lte{Column: "expires_unix", Value: nowUnix}).Limit(1).Find(&expiredRoots).Error; err != nil {
 		return err
 	}
 	if len(expiredRoots) == 0 {
 		return nil
 	}
-	return tx.Exec(cleanupRefreshFamiliesSQL, nowUnix, nowUnix).Error
+	return deleteExpiredRefreshFamilies(tx, nowUnix).Error
+}
+
+// deleteExpiredRefreshFamilies deletes the families in which no token is live. Both sides consider
+// only families whose root expired, so the statement reads those families instead of the whole table.
+// root_token_id is not null, so NOT IN is exact.
+func deleteExpiredRefreshFamilies(tx *gorm.DB, nowUnix int64) *gorm.DB {
+	expiredRootIDs := func() *gorm.DB {
+		return newSubquery(tx).Model(&refreshTokenRecord{}).Select("token_id").Where(clause.Eq{Column: "previous_token_id", Value: ""}, clause.Lte{Column: "expires_unix", Value: nowUnix})
+	}
+	live := newSubquery(tx).Model(&refreshTokenRecord{}).Select("root_token_id").Where(clause.Gt{Column: "expires_unix", Value: nowUnix}, inSubquery("root_token_id", expiredRootIDs()))
+	return tx.Where(clause.Lte{Column: "expires_unix", Value: nowUnix}, inSubquery("root_token_id", expiredRootIDs()), notInSubquery("root_token_id", live)).Delete(&refreshTokenRecord{})
 }

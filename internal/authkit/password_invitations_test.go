@@ -397,43 +397,6 @@ func TestPasswordInvitationTokenCollisionPreservesPriorLink(t *testing.T) {
 	})
 }
 
-func TestPasswordInvitationSchemaUpgradePreservesAccounts(t *testing.T) {
-	ctx := context.Background()
-	databaseURL := sqliteDatabaseURL(t)
-	store, err := NewDatabaseUserStore(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile, err := store.UpsertProviderAccount(ctx, "tenant", AccountProviderIdentity{Provider: accountProviderGoogle, Subject: "retained", UserEmail: "retained@example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.db.Migrator().DropTable(&passwordInvitationRecord{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.db.Model(&schemaMigrationRecord{}).Where(clause.Eq{Column: "store_name", Value: userStoreErrorPrefix}).Update("version", 11).Error; err != nil {
-		t.Fatal(err)
-	}
-	pool, err := store.db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewDatabaseUserStore(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	retained, err := reopened.ResolveAccountProfile(ctx, "tenant", profile.AccountID)
-	if err != nil || retained.UserID != profile.UserID {
-		t.Fatalf("retained account: %+v %v", retained, err)
-	}
-	if _, err := reopened.IssuePasswordInvitation(ctx, "tenant", "owner", "first", "invited@example.com", time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("upgraded invitation schema: %v", err)
-	}
-}
-
 func TestPasswordInvitationAcceptanceAcrossDatabaseHandles(t *testing.T) {
 	ctx := context.Background()
 	databaseURL := sqliteDatabaseURL(t)

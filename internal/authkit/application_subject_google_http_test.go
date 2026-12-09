@@ -12,29 +12,37 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"google.golang.org/api/idtoken"
-	"gorm.io/gorm"
 )
 
 func TestApplicationSubjectGoogleHTTP(t *testing.T) {
 	for _, migrated := range []bool{false, true} {
 		label := "fresh"
 		if migrated {
-			label = "migrated"
+			label = "retained-subject"
 		}
 		t.Run(label, func(t *testing.T) {
 			config := newMobileNativeTestServerConfig()
 			databaseURL := sqliteDatabaseURL(t)
 			if migrated {
-				db, err := OpenControlDatabase(context.Background(), databaseURL, &userProfileRecord{})
+				db, err := OpenControlDatabase(context.Background(), databaseURL, &userProfileRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				old := userProfileRecord{TenantID: config.TenantID, UserID: "google:stable", UserEmail: "original@example.com", UserDisplayName: "Parent", UserRoles: roleList{"parent"}}
-				if err = db.Create(&old).Error; err != nil {
+				accountID, err := newOpaqueAccountID()
+				if err != nil {
 					t.Fatal(err)
 				}
-				if err = db.Transaction(func(tx *gorm.DB) error { return MigrateApplicationSubjects(context.Background(), tx) }); err != nil {
-					t.Fatal(err)
+				// The public subject is retained independently of the internal account ID.
+				old := userProfileRecord{TenantID: config.TenantID, UserID: "google:stable", UserEmail: "original@example.com", UserDisplayName: "Parent", UserRoles: roleList{"parent"}}
+				seeds := []any{
+					&old,
+					&databaseAccountRecord{TenantID: config.TenantID, AccountID: accountID, UserID: old.UserID, UserEmail: old.UserEmail, UserDisplayName: old.UserDisplayName, UserRoles: old.UserRoles, AccountState: accountStateActive},
+					&databaseAccountIdentityRecord{TenantID: config.TenantID, Provider: "google", ProviderID: "stable", AccountID: accountID},
+				}
+				for _, seed := range seeds {
+					if err = db.Create(seed).Error; err != nil {
+						t.Fatal(err)
+					}
 				}
 				raw, _ := db.DB()
 				if err = raw.Close(); err != nil {
@@ -120,7 +128,7 @@ func TestApplicationSubjectGoogleHTTP(t *testing.T) {
 			}
 			original := login("stable", "original@example.com", "android")
 			if migrated && original != "google:stable" {
-				t.Fatalf("changed migrated subject: %s", original)
+				t.Fatalf("changed retained subject: %s", original)
 			}
 			if !migrated {
 				assertOpaqueAccountID(t, original)

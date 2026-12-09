@@ -17,6 +17,7 @@ import (
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/pkg/sessionvalidator"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const consolePrincipalContextKey = "management.console-principal"
@@ -33,14 +34,19 @@ type resourceResult struct {
 	Location, ETag string
 }
 type receiptRecord struct {
-	OwnerAccountID, Path, Key, Digest, Response string
-	Status                                      int
-	Location                                    string
+	OwnerAccountID string `gorm:"primaryKey;not null"`
+	Path           string `gorm:"primaryKey;not null"`
+	Key            string `gorm:"primaryKey;not null"`
+	Digest         string `gorm:"not null"`
+	Response       string `gorm:"not null"`
+	Status         int    `gorm:"not null"`
+	Location       string `gorm:"not null"`
+	Owner          *Owner `json:"-" gorm:"foreignKey:OwnerAccountID;references:ID"`
 }
 
 func (management *Management) checkMutationRate(tx *gorm.DB, ownerID string) error {
 	var recent int64
-	if err := tx.Model(&auditEvent{}).Where("actor_account_id = ? AND created_at > ?", ownerID, management.now().UTC().Add(-time.Minute)).Count(&recent).Error; err != nil {
+	if err := tx.Model(&auditEvent{}).Where(clause.Eq{Column: "actor_account_id", Value: ownerID}, clause.Gt{Column: "created_at", Value: management.now().UTC().Add(-time.Minute)}).Count(&recent).Error; err != nil {
 		return err
 	}
 	if recent >= 60 {
@@ -273,7 +279,7 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 		var suspended string
 		err = management.store.db.WithContext(ctx.Request.Context()).Transaction(func(tx *gorm.DB) error {
 			// The singleton row also serializes writers outside this HTTP process.
-			if err := tx.Model(&consoleBootstrap{}).Where("id = ?", ConsoleTenantID).Update("id", ConsoleTenantID).Error; err != nil {
+			if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
 				return err
 			}
 			store := management.store.local(tx)
@@ -307,7 +313,7 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 				_, _ = mac.Write([]byte(ctx.GetHeader("If-Match")))
 				digest = hex.EncodeToString(mac.Sum(nil))
 				var receipt receiptRecord
-				err := tx.First(&receipt, "owner_account_id = ? AND path = ? AND key = ?", owner.ID, ctx.Request.URL.Path, key).Error
+				err := tx.Where(clause.Eq{Column: "owner_account_id", Value: owner.ID}, clause.Eq{Column: "path", Value: ctx.Request.URL.Path}, clause.Eq{Column: "key", Value: key}).First(&receipt).Error
 				if err == nil {
 					if receipt.Digest != digest {
 						return failure(409, "idempotency_conflict")

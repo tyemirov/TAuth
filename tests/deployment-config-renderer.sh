@@ -24,7 +24,8 @@ trap cleanup EXIT
 
 go build -o "${binary_path}" ./cmd/server
 "${binary_path}" render-deployment-config <"${valid_fixture}" >"${config_path}"
-"${binary_path}" validate-service-config "${config_path}" >"${doctor_path}"
+TAUTH_PINGWIN_ADDRESS=pingwin-grpc:50051 TAUTH_PINGWIN_KEY_SETUP_URL=https://pingwin.example.invalid/ \
+  "${binary_path}" validate-service-config "${config_path}" >"${doctor_path}"
 rg -q '"valid":true' "${doctor_path}"
 if rg -q '^tenants:' "${config_path}"; then
   echo 'renderer emitted obsolete runtime tenant configuration' >&2
@@ -33,6 +34,11 @@ fi
 rg -Fq 'tenant_encryption_key: ${TAUTH_TENANT_ENCRYPTION_KEY}' "${config_path}"
 rg -Fq 'enable_tenant_header_override: true' "${config_path}"
 rg -Fq 'issuer: https://auth.example.invalid' "${config_path}"
+rg -Fq 'server_address: ${TAUTH_PINGWIN_ADDRESS}' "${config_path}"
+if TAUTH_PINGWIN_ADDRESS= "${binary_path}" validate-service-config "${config_path}" >/dev/null 2>&1; then
+  printf '%s\n' 'service config accepted a missing Pingwin address' >&2
+  exit 1
+fi
 
 if "${binary_path}" render-deployment-config <"${unknown_fixture}" >/dev/null 2>"${stderr_path}"; then
   printf '%s\n' 'renderer accepted an unknown request field' >&2

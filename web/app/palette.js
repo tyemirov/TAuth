@@ -68,7 +68,10 @@ export function initializePalette(footer, reportError) {
       const mode = readPalette();
       if (mode !== currentMode) {
         applyPalette(mode);
-        const themeUI = /** @type {Window & {MPRUI: {configureTheme: (config: {initialMode: string}) => void}}} */ (/** @type {unknown} */ (window)).MPRUI;
+        const themeUI =
+          /** @type {Window & {MPRUI: {configureTheme: (config: {initialMode: string}) => void}}} */ (
+            /** @type {unknown} */ (window)
+          ).MPRUI;
         themeUI.configureTheme({ initialMode: mode });
         currentMode = mode;
       }
@@ -100,7 +103,8 @@ export function initializePalette(footer, reportError) {
   }
   /** @param {Event} event */
   function storageFailed(event) {
-    const { message } = /** @type {CustomEvent<{message: string}>} */ (event).detail;
+    const { message } = /** @type {CustomEvent<{message: string}>} */ (event)
+      .detail;
     reportError(new Error(`Color palette could not be stored: ${message}`));
   }
   document.addEventListener(CHANGE_EVENT, paletteChanged);

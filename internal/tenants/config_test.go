@@ -240,7 +240,7 @@ func TestLoadConfigParsesAccountManagement(testingHandle *testing.T) {
 		PasswordSignup: FilePasswordSignup{
 			Enabled: true,
 		},
-		EmailDelivery:        FileEmailDelivery{ServerAddress: "localhost:50051", APIKey: "fixture", EmailVerificationURL: "https://app.example/verify", PasswordResetURL: "https://app.example/reset", PasswordLinkURL: "https://app.example/link", ConnectionTimeoutSeconds: 1, OperationTimeoutSeconds: 1},
+		EmailDelivery:        FileEmailDelivery{APIKey: "fixture", EmailVerificationURL: "https://app.example/verify", PasswordResetURL: "https://app.example/reset", PasswordLinkURL: "https://app.example/link"},
 		EmailVerificationTTL: "45m",
 		PasswordResetTTL:     "20m",
 	}
@@ -269,13 +269,10 @@ func TestLoadConfigParsesEmailVerificationDelivery(testingHandle *testing.T) {
 			Enabled: true,
 		},
 		EmailDelivery: FileEmailDelivery{
-			ServerAddress:            "pinguin:50051",
-			APIKey:                   "tenant-api-key",
-			EmailVerificationURL:     "https://ui.example.com/verify-email",
-			PasswordResetURL:         "https://ui.example.com/reset-password",
-			PasswordLinkURL:          "https://ui.example.com/link-password",
-			ConnectionTimeoutSeconds: 3,
-			OperationTimeoutSeconds:  5,
+			APIKey:               "tenant-api-key",
+			EmailVerificationURL: "https://ui.example.com/verify-email",
+			PasswordResetURL:     "https://ui.example.com/reset-password",
+			PasswordLinkURL:      "https://ui.example.com/link-password",
 		},
 	}
 	config, loadErr := LoadConfigFromDocument(FileDocument{Tenants: []FileTenant{tenant}})
@@ -287,7 +284,7 @@ func TestLoadConfigParsesEmailVerificationDelivery(testingHandle *testing.T) {
 		testingHandle.Fatalf("expected tenant to exist")
 	}
 	emailDelivery := loadedTenant.AccountManagement().EmailDelivery()
-	if emailDelivery.ServerAddress() != "pinguin:50051" || emailDelivery.APIKey() != "tenant-api-key" {
+	if !emailDelivery.Enabled() || emailDelivery.APIKey() != "tenant-api-key" {
 		testingHandle.Fatalf("unexpected email delivery service settings: %#v", emailDelivery)
 	}
 	if emailDelivery.EmailVerificationURL() != "https://ui.example.com/verify-email" {
@@ -295,9 +292,6 @@ func TestLoadConfigParsesEmailVerificationDelivery(testingHandle *testing.T) {
 	}
 	if emailDelivery.PasswordResetURL() != "https://ui.example.com/reset-password" || emailDelivery.PasswordLinkURL() != "https://ui.example.com/link-password" {
 		testingHandle.Fatalf("unexpected password challenge URLs: %#v", emailDelivery)
-	}
-	if emailDelivery.ConnectionTimeoutSeconds() != 3 || emailDelivery.OperationTimeoutSeconds() != 5 {
-		testingHandle.Fatalf("unexpected email delivery timeouts: %#v", emailDelivery)
 	}
 }
 

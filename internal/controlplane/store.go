@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -26,7 +27,7 @@ type Owner struct {
 	ID            string    `json:"id" gorm:"primaryKey"`
 	DisplayName   string    `json:"display_name" gorm:"not null"`
 	ContactEmail  string    `json:"contact_email" gorm:"not null"`
-	State         string    `json:"state" gorm:"not null;check:state = 'active'"`
+	State         string    `json:"state" gorm:"not null"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 
@@ -58,14 +59,19 @@ type Store struct {
 
 // Open validates the service encryption key and initializes the database.
 func Open(ctx context.Context, databaseURL, encodedKey string) (*Store, error) {
-	store, err := connect(ctx, databaseURL, encodedKey, []interface{}{&Owner{}, &ownerBinding{}, &consoleBootstrap{}})
-	if err != nil {
-		return nil, err
-	}
-	if err := initializeTenantSchema(ctx, store.db); err != nil {
-		return nil, err
-	}
-	return store, nil
+	return connect(ctx, databaseURL, encodedKey, controlModels)
+}
+
+// controlModels lists every control-plane table. AutoMigrate creates them in foreign key order.
+// configurationRecord declares the references from its child tables as has-many relations, and
+// GORM registers them only when it parses configurationRecord, so it stays before those children.
+// A tenant's active_revision has no database foreign key: GORM cannot express the circular
+// reference to tenant_configurations, so activation writes the configuration before it sets the revision.
+var controlModels = []interface{}{
+	&Owner{}, &ownerBinding{}, &consoleBootstrap{}, &appRecord{}, &tenantRecord{}, &configurationRecord{},
+	&secretRecord{}, &originRecord{}, &provisioningCredential{}, &receiptRecord{}, &accountAuditEvent{},
+	&originProof{}, &originVerification{}, &activation{}, &provisioningBinding{}, &reauthentication{},
+	&keyExport{}, &setupCheck{},
 }
 
 // OpenExisting connects without schema changes.
@@ -135,10 +141,38 @@ func (store *Store) Bootstrap(ctx context.Context, file tenants.FileTenant) erro
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock the console row before reading it, so a concurrent start reads the committed digest.
+		if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
+			return fmt.Errorf("management.lock_bootstrap: %w", err)
+		}
 		var existing consoleBootstrap
 		err := tx.Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Take(&existing).Error
 		if err == nil {
-			if existing.Digest != digest {
+			// The stored digest covers the encoding of the release that stored the console. Compare
+			// the stored console in the current encoding, so an identical file still matches after
+			// an upgrade, and store that encoding.
+			stored, err := store.decodeConsole(existing)
+			if err != nil {
+				return err
+			}
+			current, err := json.Marshal(stored)
+			if err != nil {
+				return fmt.Errorf("management.encode_console: %w", err)
+			}
+			if !bytes.Equal(current, data) {
+				return errors.New("management.bootstrap_conflict")
+			}
+			if existing.Digest == digest {
+				return nil
+			}
+			updated := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Where(clause.Eq{Column: "digest", Value: existing.Digest}).Updates(map[string]any{
+				"configuration": store.seal(data, ConsoleTenantID),
+				"digest":        digest,
+			})
+			if updated.Error != nil {
+				return fmt.Errorf("management.save_console_configuration: %w", updated.Error)
+			}
+			if updated.RowsAffected != 1 {
 				return errors.New("management.bootstrap_conflict")
 			}
 			return nil
@@ -183,7 +217,7 @@ func newID() string {
 // OwnerForSubject reads the stable console binding.
 func (store *Store) OwnerForSubject(ctx context.Context, issuer, subject string) (Owner, error) {
 	var binding ownerBinding
-	err := store.db.WithContext(ctx).Preload("Owner").First(&binding, "issuer = ? AND console_tenant_id = ? AND subject = ?", issuer, ConsoleTenantID, subject).Error
+	err := store.db.WithContext(ctx).Preload("Owner").Where(clause.Eq{Column: "issuer", Value: issuer}, clause.Eq{Column: "console_tenant_id", Value: ConsoleTenantID}, clause.Eq{Column: "subject", Value: subject}).First(&binding).Error
 	return binding.Owner, err
 }
 
@@ -193,7 +227,7 @@ func (store *Store) Provision(ctx context.Context, issuer, subject, email, displ
 	created := false
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Serialize enrollment and retry decisions through the singleton console row.
-		if err := tx.Model(&consoleBootstrap{}).Where("id = ?", ConsoleTenantID).Update("id", ConsoleTenantID).Error; err != nil {
+		if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
 			return err
 		}
 		local := &Store{db: tx, cipher: store.cipher}

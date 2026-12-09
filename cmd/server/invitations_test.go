@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http/cookiejar"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestManagementInvitationCompletesWithNormalSession(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
-	withManagementService(t, consoleGoogleValidator{}, func(owner consoleHTTP) {
+	withManagementServicePingwin(t, consoleGoogleValidator{}, listener.Addr().String(), func(owner consoleHTTP) {
 		input := owner.tenantInput("Invitation application")
 		tenant, created := owner.request("POST", controlplane.TenantsPath, input, 201, "Idempotency-Key", "invited-application")
 		tenantPath := created.Get("Location")
@@ -52,11 +53,8 @@ func TestManagementInvitationCompletesWithNormalSession(t *testing.T) {
 		origin := input["application_origin"].(string)
 		landing := origin + "/app/?auth=invitation"
 		emailDelivery := map[string]any{
-			"server_address":             listener.Addr().String(),
-			"api_key":                    "fixture-invitation-tenant-key",
-			"password_invitation_url":    "https://other.example.com/app/",
-			"connection_timeout_seconds": 2,
-			"operation_timeout_seconds":  2,
+			"api_key":                 "fixture-invitation-tenant-key",
+			"password_invitation_url": "https://other.example.com/app/",
 		}
 		patch := map[string]any{
 			"password":       map[string]bool{"enabled": true},
@@ -71,7 +69,10 @@ func TestManagementInvitationCompletesWithNormalSession(t *testing.T) {
 		emailDelivery["password_invitation_url"] = landing
 		draft, draftHeaders := owner.request("PATCH", providersPath, patch, 200, "If-Match", providers.Get("ETag"))
 		recipient := map[string]any{"email": " Invitee@Example.Com "}
-		owner.request("POST", invitationsPath, recipient, 409, "Idempotency-Key", "before-activation")
+		pending, _ := owner.request("POST", invitationsPath, recipient, 409, "Idempotency-Key", "before-activation")
+		if !reflect.DeepEqual(pending["details"], map[string]any{"requirements": []any{"configuration_inactive"}}) {
+			t.Fatalf("unexpected pending invitation rejection: %v", pending)
+		}
 		owner.request("POST", tenantPath+"/activations", map[string]any{"revision": draft["revision"]}, 201, "If-Match", draftHeaders.Get("ETag"), "Idempotency-Key", "active-invitations")
 		collection, _ := owner.request("GET", invitationsPath, nil, 200)
 		if collection["enabled"] != true {

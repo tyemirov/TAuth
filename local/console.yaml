@@ -11,10 +11,7 @@ allow_insecure_http: true
 account_management:
   enabled: true
   email_delivery:
-    server_address: "127.0.0.1:8090"
     api_key: "local-console-unused-email"
-    connection_timeout_seconds: 3
-    operation_timeout_seconds: 5
     email_verification_url: "${TAUTH_CONSOLE_ORIGIN}/app/verify"
     password_reset_url: "${TAUTH_CONSOLE_ORIGIN}/app/reset"
     password_link_url: "${TAUTH_CONSOLE_ORIGIN}/app/link"

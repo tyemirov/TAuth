@@ -362,15 +362,14 @@ func TestRunServerQueuesPasswordSignupVerificationEmail(testingHandle *testing.T
 		Enabled:        true,
 		PasswordSignup: tenants.FilePasswordSignup{Enabled: true},
 		EmailDelivery: tenants.FileEmailDelivery{
-			ServerAddress:            listener.Addr().String(),
-			APIKey:                   "test-api-key",
-			EmailVerificationURL:     "http://alpha.localhost/verify-email",
-			PasswordResetURL:         "http://alpha.localhost/reset-password",
-			PasswordLinkURL:          "http://alpha.localhost/link-password",
-			ConnectionTimeoutSeconds: 2,
-			OperationTimeoutSeconds:  2,
+			APIKey:               "test-api-key",
+			EmailVerificationURL: "http://alpha.localhost/verify-email",
+			PasswordResetURL:     "http://alpha.localhost/reset-password",
+			PasswordLinkURL:      "http://alpha.localhost/link-password",
 		},
 	}
+	// The service, not the tenant, names the Pingwin address.
+	config.EmailDelivery = appconfig.EmailDeliverySettings{ServerAddress: listener.Addr().String(), ConnectionTimeoutSeconds: 1, OperationTimeoutSeconds: 1}
 	command := &cobra.Command{}
 	command.SetContext(context.WithValue(context.Background(), appConfigContextKey, testconfig.Prepare(testingHandle, config)))
 	if runErr := runServer(command, nil); runErr != nil {

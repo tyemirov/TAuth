@@ -3,6 +3,7 @@ package appconfig
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -26,7 +27,7 @@ const ErrorCodeInvalidCORSOrigin = "config.cors_invalid_origin"
 const ErrorCodeCORSOriginNotAllowed = "config.cors_origin_not_allowed"
 
 // ConfigSchemaVersion identifies the config.yaml schema version.
-const ConfigSchemaVersion = "tauth.config.v11"
+const ConfigSchemaVersion = "tauth.config.v12"
 
 // DefaultListenAddr is used when listen_addr is omitted.
 const DefaultListenAddr = ":8080"
@@ -36,10 +37,11 @@ const DefaultJWTIssuer = "tauth"
 
 // ApplicationConfig represents the parsed config.yaml payload.
 type ApplicationConfig struct {
-	Admin           AdminSettings        `yaml:"admin"`
-	Server          ServerSettings       `yaml:"server"`
-	OAuth           FileOAuthSettings    `yaml:"oauth"`
-	Tenants         []tenants.FileTenant `yaml:"tenants,omitempty"`
+	Admin           AdminSettings         `yaml:"admin"`
+	Server          ServerSettings        `yaml:"server"`
+	EmailDelivery   EmailDeliverySettings `yaml:"email_delivery"`
+	OAuth           FileOAuthSettings     `yaml:"oauth"`
+	Tenants         []tenants.FileTenant  `yaml:"tenants,omitempty"`
 	oauth           OAuthServerConfig
 	transportPolicy transportsecurity.Policy
 }
@@ -56,6 +58,16 @@ type ServerSettings struct {
 	CORSAllowedOrigins          []string `yaml:"cors_allowed_origins"`
 	CORSAllowedOriginExceptions []string `yaml:"cors_allowed_origin_exceptions"`
 	EnableTenantHeaderOverride  YamlBool `yaml:"enable_tenant_header_override"`
+}
+
+// EmailDeliverySettings name the operator's Pingwin service, which sends email for every tenant.
+// Each tenant supplies only the API key of its own Pingwin tenant, which holds its SMTP relay.
+type EmailDeliverySettings struct {
+	ServerAddress            string `yaml:"server_address"`
+	ConnectionTimeoutSeconds int    `yaml:"connection_timeout_seconds"`
+	OperationTimeoutSeconds  int    `yaml:"operation_timeout_seconds"`
+	// KeySetupURL optionally names the page where tenant owners create a Pingwin API key.
+	KeySetupURL string `yaml:"key_setup_url"`
 }
 
 // YamlBool supports bool or string YAML values.
@@ -122,19 +134,21 @@ func readConfig(path string) ([]byte, error) {
 // ParseConfig decodes and validates one config.yaml payload.
 func ParseConfig(payload []byte) (*ApplicationConfig, error) {
 	var service struct {
-		Admin  AdminSettings     `yaml:"admin"`
-		Server ServerSettings    `yaml:"server"`
-		OAuth  FileOAuthSettings `yaml:"oauth"`
+		Admin         AdminSettings         `yaml:"admin"`
+		Server        ServerSettings        `yaml:"server"`
+		EmailDelivery EmailDeliverySettings `yaml:"email_delivery"`
+		OAuth         FileOAuthSettings     `yaml:"oauth"`
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(string(payload)))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&service); err != nil {
 		return nil, fmt.Errorf("%s: service configuration accepts no tenant YAML: %w", ErrorCodeInvalidConfigFile, err)
 	}
-	return finishConfig(ApplicationConfig{Admin: service.Admin, Server: service.Server, OAuth: service.OAuth})
+	return finishConfig(ApplicationConfig{Admin: service.Admin, Server: service.Server, EmailDelivery: service.EmailDelivery, OAuth: service.OAuth}, true)
 }
 
-// ParseImportSource decodes configuration for the one-off migration command.
+// ParseImportSource decodes configuration for the one-off migration command. The command sends no
+// email, so it validates the email_delivery block only when the source supplies one.
 func ParseImportSource(payload []byte) (*ApplicationConfig, error) {
 	var document ApplicationConfig
 	decoder := yaml.NewDecoder(strings.NewReader(string(payload)))
@@ -142,10 +156,10 @@ func ParseImportSource(payload []byte) (*ApplicationConfig, error) {
 	if err := decoder.Decode(&document); err != nil {
 		return nil, fmt.Errorf("%s: %s", ErrorCodeInvalidConfigFile, err.Error())
 	}
-	return finishConfig(document)
+	return finishConfig(document, document.EmailDelivery != (EmailDeliverySettings{}))
 }
 
-func finishConfig(document ApplicationConfig) (*ApplicationConfig, error) {
+func finishConfig(document ApplicationConfig, requireEmailDelivery bool) (*ApplicationConfig, error) {
 	document = expandApplicationConfigEnv(document)
 	admin, err := normalizeAdmin(document.Admin)
 	if err != nil {
@@ -168,6 +182,13 @@ func finishConfig(document ApplicationConfig) (*ApplicationConfig, error) {
 	document.transportPolicy = policy
 	if strings.TrimSpace(document.Server.ListenAddr) == "" {
 		document.Server.ListenAddr = DefaultListenAddr
+	}
+	if requireEmailDelivery {
+		emailDelivery, err := normalizeEmailDelivery(document.EmailDelivery)
+		if err != nil {
+			return nil, err
+		}
+		document.EmailDelivery = emailDelivery
 	}
 	oauthConfig, oauthErr := parseOAuthServerConfig(document.OAuth)
 	if oauthErr != nil {
@@ -222,6 +243,8 @@ func expandApplicationConfigEnv(config ApplicationConfig) ApplicationConfig {
 	config.Server.TenantEncryptionKey = os.ExpandEnv(config.Server.TenantEncryptionKey)
 	config.Server.CORSAllowedOrigins = expandEnvSlice(config.Server.CORSAllowedOrigins)
 	config.Server.CORSAllowedOriginExceptions = expandEnvSlice(config.Server.CORSAllowedOriginExceptions)
+	config.EmailDelivery.ServerAddress = os.ExpandEnv(config.EmailDelivery.ServerAddress)
+	config.EmailDelivery.KeySetupURL = os.ExpandEnv(config.EmailDelivery.KeySetupURL)
 	config.OAuth = expandOAuthSettingsEnv(config.OAuth)
 	return config
 }
@@ -235,4 +258,25 @@ func expandEnvSlice(values []string) []string {
 		expanded[index] = os.ExpandEnv(value)
 	}
 	return expanded
+}
+
+// normalizeEmailDelivery requires the operator's Pingwin address and both deadlines. The reserved
+// console sends email challenges, so every service needs this block.
+func normalizeEmailDelivery(settings EmailDeliverySettings) (EmailDeliverySettings, error) {
+	settings.ServerAddress = strings.TrimSpace(settings.ServerAddress)
+	settings.KeySetupURL = strings.TrimSpace(settings.KeySetupURL)
+	host, port, err := net.SplitHostPort(settings.ServerAddress)
+	if number, portErr := strconv.Atoi(port); err != nil || host == "" || portErr != nil || number < 1 || number > 65535 {
+		return EmailDeliverySettings{}, fmt.Errorf("%s: email_delivery.server_address must be a host and port", ErrorCodeInvalidConfigFile)
+	}
+	if settings.ConnectionTimeoutSeconds <= 0 || settings.OperationTimeoutSeconds <= 0 {
+		return EmailDeliverySettings{}, fmt.Errorf("%s: email_delivery timeouts must be positive seconds", ErrorCodeInvalidConfigFile)
+	}
+	if settings.KeySetupURL != "" {
+		parsed, err := url.Parse(settings.KeySetupURL)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+			return EmailDeliverySettings{}, fmt.Errorf("%s: email_delivery.key_setup_url must be an https URL", ErrorCodeInvalidConfigFile)
+		}
+	}
+	return settings, nil
 }

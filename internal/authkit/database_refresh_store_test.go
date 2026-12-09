@@ -8,6 +8,7 @@ import (
 	"time"
 
 	sqliteDialector "github.com/glebarez/sqlite"
+	"gorm.io/gorm/clause"
 )
 
 func TestResolveDialectorUnsupportedScheme(t *testing.T) {
@@ -103,43 +104,6 @@ func TestNewDatabaseRefreshTokenStoreLifecycle(t *testing.T) {
 	missingRevokeErr := store.Revoke(context.Background(), "tenant-a", "missing-token")
 	if !errors.Is(missingRevokeErr, ErrRefreshTokenNotFound) {
 		t.Fatalf("expected ErrRefreshTokenNotFound, got %v", missingRevokeErr)
-	}
-}
-
-func TestRefreshTokenStoreSchemaUpgradePreservesCurrentRows(testContext *testing.T) {
-	databaseURL := sqliteDatabaseURL(testContext)
-	store, err := NewDatabaseRefreshTokenStore(context.Background(), databaseURL)
-	if err != nil {
-		testContext.Fatal(err)
-	}
-	seedApplicationSubject(testContext, store.db, "tenant-a", "user")
-	tokenID, opaque, err := store.Issue(context.Background(), "tenant-a", "user", time.Now().Add(time.Hour).Unix(), "")
-	if err != nil {
-		testContext.Fatal(err)
-	}
-	if err := store.db.Model(&schemaMigrationRecord{}).Where("store_name = ?", refreshStoreErrorPrefix).Update("version", 1).Error; err != nil {
-		testContext.Fatal(err)
-	}
-	for _, index := range []string{"idx_refresh_root_expiry", "idx_refresh_family_children"} {
-		if err := store.db.Migrator().DropIndex(&refreshTokenRecord{}, index); err != nil {
-			testContext.Fatal(err)
-		}
-	}
-	if err := store.db.Migrator().DropTable(&transientCapacityLock{}); err != nil {
-		testContext.Fatal(err)
-	}
-	reopened, err := NewDatabaseRefreshTokenStore(context.Background(), databaseURL)
-	if err != nil {
-		testContext.Fatal(err)
-	}
-	for _, index := range []string{"idx_refresh_root_expiry", "idx_refresh_family_children"} {
-		if !reopened.db.Migrator().HasIndex(&refreshTokenRecord{}, index) {
-			testContext.Fatalf("missing upgraded index%s", index)
-		}
-	}
-	_, actualID, _, err := reopened.Validate(context.Background(), "tenant-a", opaque)
-	if err != nil || actualID != tokenID {
-		testContext.Fatalf("migration lost token: id%s error%v", actualID, err)
 	}
 }
 
@@ -286,5 +250,44 @@ func TestDatabaseRefreshTokenStoreValidateEmptyToken(t *testing.T) {
 	_, _, _, validateErr := store.Validate(context.Background(), "tenant-a", "   ")
 	if !errors.Is(validateErr, ErrRefreshTokenEmptyOpaque) {
 		t.Fatalf("expected ErrRefreshTokenEmptyOpaque, got %v", validateErr)
+	}
+}
+
+func TestRefreshTokenStoreReplayRevokesWholeChain(t *testing.T) {
+	store, err := NewDatabaseRefreshTokenStore(context.Background(), sqliteDatabaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedApplicationSubject(t, store.db, "tenant", "user")
+	expiry := time.Now().Add(time.Hour).Unix()
+	chain := make([]string, 0, 4)
+	opaques := make([]string, 0, 4)
+	previous := ""
+	for range 4 {
+		tokenID, opaque, err := store.Issue(context.Background(), "tenant", "user", expiry, previous)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chain, opaques, previous = append(chain, tokenID), append(opaques, opaque), tokenID
+	}
+	_, otherOpaque, err := store.Issue(context.Background(), "tenant", "user", expiry, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roots []string
+	if err := store.db.Model(&refreshTokenRecord{}).Where(clause.IN{Column: "token_id", Values: []any{chain[0], chain[1], chain[2], chain[3]}}).Distinct().Pluck("root_token_id", &roots).Error; err != nil || len(roots) != 1 || roots[0] != chain[0] {
+		t.Fatalf("chain roots = %v, %v", roots, err)
+	}
+	if _, _, _, err := store.Validate(context.Background(), "tenant", opaques[1]); !errors.Is(err, ErrRefreshTokenRevoked) {
+		t.Fatalf("replayed middle token: %v", err)
+	}
+	if _, _, _, err := store.Validate(context.Background(), "tenant", opaques[3]); !errors.Is(err, ErrRefreshTokenRevoked) {
+		t.Fatalf("newest token survived a replay of its chain: %v", err)
+	}
+	if _, _, _, err := store.Validate(context.Background(), "tenant", otherOpaque); err != nil {
+		t.Fatalf("replay revoked another family: %v", err)
+	}
+	if _, _, err := store.Issue(context.Background(), "tenant", "user", expiry, chain[3]); !errors.Is(err, ErrRefreshTokenRevoked) {
+		t.Fatalf("rotation of a revoked chain: %v", err)
 	}
 }

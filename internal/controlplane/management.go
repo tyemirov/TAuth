@@ -15,6 +15,7 @@ import (
 
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const TenantsPath = "/api/management/tenants"
@@ -38,6 +39,13 @@ type Management struct {
 	lookupTXT   func(context.Context, string) ([]string, error)
 	mutation    sync.Mutex
 	now         func() time.Time
+	// emailKeySetupURL names the operator's page where owners create a Pingwin API key.
+	emailKeySetupURL string
+}
+
+// SetEmailKeySetupURL shows owners where to create the Pingwin API key for tenant email.
+func (management *Management) SetEmailKeySetupURL(keySetupURL string) {
+	management.emailKeySetupURL = keySetupURL
 }
 
 func NewManagement(store *Store, build RuntimeBuilder, lookupTXT func(context.Context, string) ([]string, error), integration *Integration, now func() time.Time) *Management {
@@ -47,7 +55,7 @@ func NewManagement(store *Store, build RuntimeBuilder, lookupTXT func(context.Co
 type apiError struct {
 	Status  int
 	Code    string
-	Details map[string]string
+	Details map[string]any
 }
 
 func (e *apiError) Error() string { return e.Code }
@@ -88,7 +96,7 @@ func requireMatch(value, expected string) error {
 }
 func (store *Store) tenant(ctx context.Context, owner, id string) (tenantRecord, error) {
 	var row tenantRecord
-	err := store.db.WithContext(ctx).First(&row, "id = ? AND owner_account_id = ?", id, owner).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "id", Value: id}, clause.Eq{Column: "owner_account_id", Value: owner}).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return row, failure(404, "tenant_not_found")
 	}
@@ -96,11 +104,11 @@ func (store *Store) tenant(ctx context.Context, owner, id string) (tenantRecord,
 }
 func (store *Store) configuration(ctx context.Context, id string, revision int64) (tenants.FileTenant, configurationRecord, error) {
 	var row configurationRecord
-	q := store.db.WithContext(ctx).Where("tenant_id = ?", id)
+	q := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: id})
 	if revision > 0 {
-		q = q.Where("revision = ?", revision)
+		q = q.Where(clause.Eq{Column: "revision", Value: revision})
 	}
-	if err := q.Order("revision DESC").First(&row).Error; err != nil {
+	if err := q.Order(clause.OrderByColumn{Column: clause.Column{Name: "revision"}, Desc: true}).First(&row).Error; err != nil {
 		return tenants.FileTenant{}, row, err
 	}
 	var ref configurationReference
@@ -220,5 +228,6 @@ func (store *Store) local(tx *gorm.DB) *Store {
 	return &Store{db: tx, cipher: store.cipher, keyID: store.keyID, digestKey: store.digestKey}
 }
 func (store *Store) audit(ctx context.Context, owner, id, operation, result string, revision int64) error {
-	return store.db.WithContext(ctx).Exec("INSERT INTO tenant_audit_events (id,actor_account_id,tenant_id,operation,revision,result) VALUES (?,?,?,?,?,?)", newID(), owner, id, operation, revision, result).Error
+	// The event records the service's wall-clock time.
+	return store.db.WithContext(ctx).Create(&auditEvent{ID: newID(), ActorAccountID: owner, TenantID: id, Operation: operation, Revision: revision, Result: result, CreatedAt: time.Now().UTC()}).Error
 }

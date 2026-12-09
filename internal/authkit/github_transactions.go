@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -136,7 +137,7 @@ func (store *databaseGitHubTransactions) create(ctx context.Context, transaction
 				return err
 			}
 		}
-		if err := tx.Where("expires_at_unix <= ?", transaction.CreatedAtUnix).Delete(&githubTransaction{}).Error; err != nil {
+		if err := tx.Where(clause.Lte{Column: "expires_at_unix", Value: transaction.CreatedAtUnix}).Delete(&githubTransaction{}).Error; err != nil {
 			return err
 		}
 		capacityErr = checkTransientCapacity(tx, &githubTransaction{}, transaction.TenantID, transientTenantCapacity, githubTransactionCapacity)
@@ -162,14 +163,14 @@ func (store *databaseGitHubTransactions) claim(ctx context.Context, stateHash, b
 		return githubTransaction{}, err
 	}
 	var transaction githubTransaction
-	query := store.db.WithContext(ctx).Where("state_hash = ? AND browser_hash = ? AND expires_at_unix > ?", stateHash, browserHash, now)
+	query := store.db.WithContext(ctx).Where(clause.Eq{Column: "state_hash", Value: stateHash}, clause.Eq{Column: "browser_hash", Value: browserHash}, clause.Gt{Column: "expires_at_unix", Value: now})
 	if err := query.Take(&transaction).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return githubTransaction{}, ErrGitHubStateInvalid
 		}
 		return githubTransaction{}, fmt.Errorf("github_login_store.read: %w", err)
 	}
-	result := store.db.WithContext(ctx).Where("state_hash = ? AND browser_hash = ? AND expires_at_unix > ?", stateHash, browserHash, now).Delete(&githubTransaction{})
+	result := store.db.WithContext(ctx).Where(clause.Eq{Column: "state_hash", Value: stateHash}, clause.Eq{Column: "browser_hash", Value: browserHash}, clause.Gt{Column: "expires_at_unix", Value: now}).Delete(&githubTransaction{})
 	if result.Error != nil {
 		return githubTransaction{}, fmt.Errorf("github_login_store.claim: %w", result.Error)
 	}
@@ -197,7 +198,7 @@ func (store *databaseGitHubTransactions) CleanupExpired(ctx context.Context, now
 		if err := lockTransientCapacity(tx, githubStoreErrorPrefix); err != nil {
 			return err
 		}
-		return tx.Where("expires_at_unix <= ?", nowUnix).Delete(&githubTransaction{}).Error
+		return tx.Where(clause.Lte{Column: "expires_at_unix", Value: nowUnix}).Delete(&githubTransaction{}).Error
 	})
 	if err != nil {
 		return fmt.Errorf("github_login_store.cleanup: %w", err)
