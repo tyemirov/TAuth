@@ -17,6 +17,18 @@ async function renderLocalPage(page, filename) {
   assert.equal(response.status(), 200);
 }
 
+// Chromium focuses a fragment target on a later rendering update, after the URL changes.
+// Page scripts are disabled, so the wait polls from Node.
+async function waitForFocus(page, id) {
+  const deadline = Date.now() + 5000;
+  let focused = await page.evaluate(() => document.activeElement.id);
+  while (focused !== id && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    focused = await page.evaluate(() => document.activeElement.id);
+  }
+  assert.equal(focused, id);
+}
+
 test("public landing and crawl signals are available without JavaScript", async (t) => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROMIUM_PATH,
@@ -71,7 +83,7 @@ test("public landing and crawl signals are available without JavaScript", async 
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("href")), "#main");
   await page.keyboard.press("Enter");
   assert.equal(new URL(page.url()).hash, "#main");
-  assert.equal(await page.evaluate(() => document.activeElement.id), "main");
+  await waitForFocus(page, "main");
   for (const width of [320, 861, 1440]) {
     await page.setViewport({ width, height: 900 });
     const layout = await page.evaluate(() => ({
