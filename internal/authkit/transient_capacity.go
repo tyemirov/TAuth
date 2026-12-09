@@ -187,7 +187,9 @@ const cleanupAccountBatchSize = 250
 func cleanupDatabaseAccounts(tx *gorm.DB, nowUnix int64) error {
 	eligibleAccounts := func() *gorm.DB {
 		// Negated subqueries select only non-NULL keys, so negated membership matches absence of a matching row.
-		protectedCredentials := newSubquery(tx).Model(&passwordCredentialRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Neq{Column: "account_id", Value: nil}, clause.Or(clause.Eq{Column: "email_verified", Value: true}, clause.Eq{Column: "managed_by_config", Value: true}))
+		// Only pending accounts can be swept, so protection is checked only for them.
+		pendingAccounts := newSubquery(tx).Model(&databaseAccountRecord{}).Select("tenant_id", "account_id").Where(clause.Eq{Column: "account_state", Value: accountStatePendingVerification})
+		protectedCredentials := newSubquery(tx).Model(&passwordCredentialRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Neq{Column: "account_id", Value: nil}, clause.Or(clause.Eq{Column: "email_verified", Value: true}, clause.Eq{Column: "managed_by_config", Value: true}), inSubquery(accountKeyColumns, pendingAccounts))
 		pendingCredentials := newSubquery(tx).Model(&passwordCredentialRecord{}).Select("tenant_id", "account_id").Where(clause.Eq{Column: "email_verified", Value: false}, clause.Eq{Column: "managed_by_config", Value: false})
 		expiredEvidence := newSubquery(tx).Model(&databaseAccountChallengeRecord{}).Select("tenant_id", "account_id").Where(clause.Eq{Column: "challenge_kind", Value: accountChallengeEmailVerification}, clause.Lte{Column: "expires_unix", Value: nowUnix})
 		liveChallenges := newSubquery(tx).Model(&databaseAccountChallengeRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Eq{Column: "challenge_kind", Value: accountChallengeEmailVerification}, clause.Eq{Column: "consumed_at_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: nowUnix})
@@ -210,7 +212,7 @@ func cleanupDatabaseAccounts(tx *gorm.DB, nowUnix int64) error {
 			return err
 		}
 		// A credential belongs to this sweep only after its pending account was removed.
-		retainedAccounts := newSubquery(tx).Model(&databaseAccountRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Neq{Column: "account_id", Value: nil})
+		retainedAccounts := newSubquery(tx).Model(&databaseAccountRecord{}).Select("tenant_id", "account_id").Where(clause.Neq{Column: "tenant_id", Value: nil}, clause.Neq{Column: "account_id", Value: nil}, accountKeyValues(keys))
 		if err := tx.Where(accountKeyValues(keys), clause.Eq{Column: "email_verified", Value: false}, clause.Eq{Column: "managed_by_config", Value: false}, notInSubquery(accountKeyColumns, retainedAccounts)).Delete(&passwordCredentialRecord{}).Error; err != nil {
 			return err
 		}

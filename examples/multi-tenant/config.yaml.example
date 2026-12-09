@@ -12,3 +12,9 @@ server:
   cors_allowed_origin_exceptions:
     - "${TAUTH_CORS_EXCEPTION_1}"
   enable_tenant_header_override: true
+
+# Every tenant sends email through the operator's Pingwin gRPC service.
+email_delivery:
+  server_address: "pingwin-grpc:50051"
+  connection_timeout_seconds: 3
+  operation_timeout_seconds: 5

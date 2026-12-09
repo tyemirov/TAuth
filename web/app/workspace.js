@@ -471,7 +471,18 @@ el("copy-tenant-id").addEventListener("click", async () => {
   if (!signal.aborted) el("tenant-id-status").textContent = message;
 });
 document.addEventListener("tauth-console:activate", () => {
-  if (selected) activateConfiguration();
+  if (!selected) {
+    reportActivation("Select a tenant first.");
+    return;
+  }
+  // The checklist follows the header toggle: no resume over unsaved edits.
+  if (selected.tenant.state === "suspended" && !canResume()) {
+    reportActivation(
+      "Save or fix the configuration changes before you resume the tenant.",
+    );
+    return;
+  }
+  activateConfiguration();
 });
 function render() {
   if (!selected) return;

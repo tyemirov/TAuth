@@ -95,8 +95,10 @@ function read(form) {
  */
 function showAppleDerivedValues(current) {
   const returnURL = current.apple.redirectURI;
+  // A provisioning contribution owns the Return URL of a bound tenant.
+  const bound = selection?.config.provisioned ?? false;
   const origin = selection?.config.api_base_url ?? "";
-  const derived = origin ? `${origin}/auth/apple/callback` : "";
+  const derived = origin && !bound ? `${origin}/auth/apple/callback` : "";
   element("apple-return-url").textContent = returnURL;
   element("copy-apple-return-url").hidden = !returnURL;
   // A Return URL entered before TAuth derived it stays until the next Apple save.
@@ -106,9 +108,10 @@ function showAppleDerivedValues(current) {
       : returnURL
         ? "Register this Return URL for the Services ID at Apple. Your customer API forwards it to TAuth."
         : "Set the customer API origin under Application. The Return URL follows it.";
-  element("api-base-help").textContent = current.apple.configured
-    ? "Apple sign-in returns through this origin. After you change it, register the new Return URL at Apple."
-    : "";
+  element("api-base-help").textContent =
+    current.apple.configured && !bound
+      ? "Apple sign-in returns through this origin. After you change it, register the new Return URL at Apple."
+      : "";
   field("apple-key-id").readOnly = !appleKeyIDTyped;
   element("apple-key-id-help").textContent = appleKeyIDTyped
     ? "This file name has no Key ID. Enter the Key ID that Apple shows for the key."
@@ -275,6 +278,18 @@ function failed(form, error, revision) {
   if (error instanceof DOMException && error.name === "AbortError") return;
   if (error instanceof RequestError && error.status === 401) {
     document.dispatchEvent(new CustomEvent("mpr-ui:auth:unauthenticated"));
+    return;
+  }
+  if (
+    error instanceof RequestError &&
+    error.code === "management.customer_api_configuration_required"
+  ) {
+    showProblem(form, {
+      field: "api-base",
+      message:
+        "Set the customer API origin under Application. Apple returns users through it.",
+      missing: true,
+    });
     return;
   }
   if (error instanceof RequestError && error.status === 409) {

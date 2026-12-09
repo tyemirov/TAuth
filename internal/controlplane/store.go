@@ -141,6 +141,10 @@ func (store *Store) Bootstrap(ctx context.Context, file tenants.FileTenant) erro
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock the console row before reading it, so a concurrent start reads the committed digest.
+		if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
+			return fmt.Errorf("management.lock_bootstrap: %w", err)
+		}
 		var existing consoleBootstrap
 		err := tx.Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Take(&existing).Error
 		if err == nil {
