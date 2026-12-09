@@ -94,6 +94,8 @@ let saveBlock = /** @type {"invalid"|"activation"|null} */ (null),
   synchronizing = false;
 const sections = ["configuration", "integration", "invitations"];
 const configurationMessages = Object.freeze({
+  "management.customer_api_configuration_required":
+    "Apple sign-in returns through the customer API. Keep a customer API origin while Apple is configured.",
   "management.sign_in_provider_not_configured":
     "Configure the provider's credentials before allowing sign-in.",
   "management.sign_in_provider_required":
@@ -193,20 +195,29 @@ function signOut() {
   notice("");
 }
 /** @param {unknown} error */
+function errorMessage(error) {
+  return error instanceof RequestError && error.status === 412
+    ? "This configuration changed in another session. Checking current values…"
+    : error instanceof RequestError && configurationMessages[error.code]
+      ? configurationMessages[error.code]
+      : error instanceof Error
+        ? error.message
+        : "The request failed.";
+}
+/** @param {string} message */
+function reportActivation(message) {
+  document.dispatchEvent(
+    new CustomEvent("tauth-console:activation", { detail: { message } }),
+  );
+}
+/** @param {unknown} error */
 function showError(error) {
   if (error instanceof DOMException && error.name === "AbortError") return;
   if (error instanceof RequestError && error.status === 401) {
     signOut();
     return;
   }
-  const message =
-    error instanceof RequestError && error.status === 412
-      ? "This configuration changed in another session. Checking current values…"
-      : error instanceof RequestError && configurationMessages[error.code]
-        ? configurationMessages[error.code]
-        : error instanceof Error
-          ? error.message
-          : "The request failed.";
+  const message = errorMessage(error);
   notice(message);
   el("field-error").textContent = message;
   el("dialog-error").textContent = message;
@@ -459,12 +470,8 @@ el("copy-tenant-id").addEventListener("click", async () => {
   }
   if (!signal.aborted) el("tenant-id-status").textContent = message;
 });
-el("invitation-setup-action").addEventListener("click", () => {
-  const target = el(el("invitation-setup-action").dataset.setting);
-  if (!el("invitations").contains(target)) showSection("configuration");
-  const disclosure = target.closest("details");
-  if (disclosure) disclosure.open = true;
-  target.focus();
+document.addEventListener("tauth-console:activate", () => {
+  if (selected) activateConfiguration();
 });
 function render() {
   if (!selected) return;
@@ -1263,7 +1270,29 @@ let refreshTimer = startWorkspaceRefresh();
 const providerRevisions = new Map();
 function activateConfiguration() {
   const { tenant: current, config, configETag } = selected;
+  if (busy) {
+    reportActivation("Another change is saving. Try again when it finishes.");
+    return;
+  }
   void action(async (api, signal) => {
+    try {
+      await activateRevision(api, signal);
+    } catch (error) {
+      if (!signal.aborted) reportActivation(errorMessage(error));
+      throw error;
+    }
+    if (signal.aborted) return;
+    reportActivation("");
+    if (current.state !== "suspended" && section !== "invitations")
+      el("tenant-name").focus();
+    notice(
+      current.state === "suspended"
+        ? "Tenant resumed."
+        : "Configuration activated.",
+    );
+  });
+  /** @param {Client} api @param {AbortSignal} signal */
+  async function activateRevision(api, signal) {
     try {
       await serializeWrite(async () => {
         // A provider save from this page can land first. Activate its newer
@@ -1292,14 +1321,7 @@ function activateConfiguration() {
       throw error;
     }
     await refreshSelected(current.id, signal, true);
-    if (signal.aborted) return;
-    if (current.state !== "suspended") el("tenant-name").focus();
-    notice(
-      current.state === "suspended"
-        ? "Tenant resumed."
-        : "Configuration activated.",
-    );
-  });
+  }
 }
 el("activate-configuration").onclick = activateConfiguration;
 document.addEventListener("tauth-console:providers-saved", (event) => {
