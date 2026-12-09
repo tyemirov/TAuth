@@ -5,8 +5,6 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"github.com/tyemirov/tauth/internal/tenants"
-
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tyemirov/tauth/internal/tenants"
 	"github.com/tyemirov/tauth/internal/web"
 	sessionvalidator "github.com/tyemirov/tauth/pkg/sessionvalidator"
 	"go.uber.org/zap"
@@ -338,6 +337,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			return registry.Config(tenantID).NonceTTL
 		})
 	}
+	consoleActions := consoleProviderActions{registry: registry, accounts: accountStore, credentials: passwordCredentials, nonces: nonces, clock: clock}
 
 	router.POST("/auth/nonce", func(contextGin *gin.Context) {
 		tenantID, resolved := resolveTenantIDRequired(contextGin, registry)
@@ -536,7 +536,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config := registry.Config(tenantID)
 		clientIDs := append([]string(nil), config.AppleOAuth.NativeClientIDs...)
-		if !config.AppleOAuth.Enabled || len(clientIDs) == 0 {
+		if !config.AppleOAuth.signInEnabled() || len(clientIDs) == 0 {
 			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorNativeAppleLoginNotConfigured})
 			return
 		}
@@ -559,7 +559,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			return
 		}
 		config := registry.Config(tenantID)
-		if !config.AppleOAuth.Enabled {
+		if !config.AppleOAuth.signInEnabled() {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorAppleLoginNotConfigured})
 			return
@@ -607,7 +607,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	})
 
 	handleAppleCallback := func(contextGin *gin.Context) {
-		code, state, inboundOK := bindAppleCallbackInbound(contextGin)
+		code, state, providerError, inboundOK := bindAppleCallbackInbound(contextGin)
 		if !inboundOK {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleCallbackInvalid})
@@ -620,54 +620,83 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleStateInvalid})
 			return
 		}
+		consoleAuthorization := statePayload.Console
+		if consoleAuthorization.Purpose == "" && code == "" {
+			recordMetric(metricAuthLoginFailure)
+			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleCallbackInvalid})
+			return
+		}
 		browserCookie, browserErr := contextGin.Request.Cookie(appleBrowserCookie(state))
 		if browserErr != nil || subtle.ConstantTimeCompare([]byte(hashOpaque(browserCookie.Value)), []byte(statePayload.BrowserHash)) != 1 {
 			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleStateInvalid})
 			return
 		}
 		http.SetCookie(contextGin.Writer, &http.Cookie{Name: appleBrowserCookie(state), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteNoneMode, MaxAge: -1})
-		if !config.AppleOAuth.Enabled {
+		fail := func(status int, code string) {
+			if consoleAuthorization.Purpose != "" {
+				redirectConsoleApple(contextGin, consoleAuthorization, consoleAppleFailed)
+				return
+			}
+			contextGin.AbortWithStatusJSON(status, gin.H{"error": code})
+		}
+		if !config.AppleOAuth.signInEnabled() {
 			recordMetric(metricAuthLoginFailure)
-			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorAppleLoginNotConfigured})
+			fail(http.StatusNotFound, errorAppleLoginNotConfigured)
 			return
 		}
 		requestContext := contextGin.Request.Context()
+		if consoleAuthorization.Purpose != "" && providerError != "" {
+			if err := nonces.Consume(requestContext, statePayload.TenantID, statePayload.Nonce); err != nil {
+				fail(http.StatusUnauthorized, "invalid_nonce")
+				return
+			}
+			status := consoleAppleFailed
+			if providerError == "user_cancelled_authorize" || providerError == "access_denied" {
+				status = consoleAppleCancelled
+			}
+			redirectConsoleApple(contextGin, consoleAuthorization, status)
+			return
+		}
 		tokenResponse, tokenErr := exchangeAppleAuthorizationCode(requestContext, resolveAppleOAuthHTTPClient(), config.AppleOAuth, clock, code)
 		if tokenErr != nil {
 			recordMetric(metricAuthLoginFailure)
 			logAuthWarning("auth.login.apple.token", tokenErr)
-			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleTokenInvalid})
+			fail(http.StatusUnauthorized, errorAppleTokenInvalid)
 			return
 		}
 		identity, identityErr := validateAppleIDToken(requestContext, resolveAppleOAuthHTTPClient(), config.AppleOAuth, tokenResponse.IDToken)
 		if identityErr != nil {
 			recordMetric(metricAuthLoginFailure)
 			logAuthWarning("auth.login.apple.id_token", identityErr)
-			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleTokenInvalid})
+			fail(http.StatusUnauthorized, errorAppleTokenInvalid)
 			return
 		}
 		if strings.TrimSpace(identity.Nonce) == "" || identity.Nonce != statePayload.Nonce {
 			recordMetric(metricAuthLoginFailure)
 			logAuthWarning("auth.login.apple.nonce_mismatch", nil)
-			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid_nonce"})
+			fail(http.StatusUnauthorized, "invalid_nonce")
 			return
 		}
 		if consumeErr := nonces.Consume(contextGin.Request.Context(), statePayload.TenantID, statePayload.Nonce); consumeErr != nil {
 			recordMetric(metricAuthLoginFailure)
 			logAuthWarning("auth.login.apple.invalid_nonce_token", consumeErr)
-			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid_nonce"})
+			fail(http.StatusUnauthorized, "invalid_nonce")
 			return
 		}
 		if identity.Subject == "" || identity.Email == "" || !identity.EmailVerified {
 			recordMetric(metricAuthLoginFailure)
 			logAuthWarning("auth.login.apple.unverified_identity", nil)
-			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unverified_identity"})
+			fail(http.StatusUnauthorized, "unverified_identity")
 			return
 		}
 		if !isAllowedUser(identity.Email, config.AllowedUsers) {
 			recordMetric(metricAuthLoginFailure)
 			logAuthWarning("auth.login.apple.user_not_allowed", nil)
-			contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": errorUserNotAllowed})
+			fail(http.StatusForbidden, errorUserNotAllowed)
+			return
+		}
+		if consoleAuthorization.Purpose != "" {
+			consoleActions.completeAppleAuthorization(contextGin, config, consoleAuthorization, identity, tokenResponse)
 			return
 		}
 		{
@@ -722,7 +751,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			return
 		}
 		config := registry.Config(tenantID)
-		if !config.AppleOAuth.Enabled || len(config.AppleOAuth.NativeClientIDs) == 0 {
+		if !config.AppleOAuth.signInEnabled() || len(config.AppleOAuth.NativeClientIDs) == 0 {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorNativeAppleLoginNotConfigured})
 			return
@@ -946,7 +975,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		if !ok {
 			return
 		}
-		if !config.PasswordSignupEnabled {
+		if !config.PasswordAuthEnabled || !config.PasswordSignupEnabled {
 			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorPasswordSignupNotConfigured})
 			return
 		}
@@ -1016,7 +1045,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config := registry.Config(tenantID)
 		store, ok := requireAccountManagementStore(contextGin, config, accountStore)
-		if !ok {
+		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
 		inbound, ok := bindChallengeTokenInbound(contextGin)
@@ -1048,7 +1077,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config := registry.Config(tenantID)
 		store, ok := requireAccountManagementStore(contextGin, config, accountStore)
-		if !ok {
+		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
 		inbound, ok := bindPasswordResetStartInbound(contextGin)
@@ -1070,7 +1099,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config := registry.Config(tenantID)
 		store, ok := requireAccountManagementStore(contextGin, config, accountStore)
-		if !ok {
+		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
 		inbound, ok := bindPasswordResetCompleteInbound(contextGin)
@@ -1115,7 +1144,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config := registry.Config(tenantID)
 		invitations, available := accountStore.(PasswordInvitationStore)
-		if !available || config.PasswordInvitationURL == "" {
+		if !available || !config.PasswordAuthEnabled || config.PasswordInvitationURL == "" {
 			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "password_invitation_not_configured"})
 			return
 		}
@@ -1512,6 +1541,11 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		clearCookie(contextGin, config, config.SessionCookieName, "/")
 		clearCookie(contextGin, config, config.RefreshCookieName, "/auth")
+		if tenantID == tenants.ConsoleTenantID {
+			for _, target := range []string{accountProviderGoogle, accountProviderApple, accountProviderPassword} {
+				setConsoleProofCookie(contextGin, config.SameSiteMode, consoleLinkCookiePrefix+target, "", accountProfilePath, -1)
+			}
+		}
 		contextGin.Status(http.StatusNoContent)
 		recordMetric(metricAuthLogoutSuccess)
 	})
@@ -1519,9 +1553,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	accountRoutes := router.Group(accountProfilePath)
 	accountRoutes.Use(RequireSession(registry))
 	mountAccountProfileRoute(accountRoutes, registry, accountStore, users)
+	consoleActions.mount(accountRoutes)
 	accountRoutes.POST("/password/change", func(contextGin *gin.Context) {
 		tenantID, config, accountID, store, ok := currentAccountContext(contextGin, registry, accountStore)
-		if !ok {
+		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
 		inbound, ok := bindPasswordChangeInbound(contextGin)
@@ -1553,8 +1588,8 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	})
 
 	accountRoutes.POST("/password/link/start", func(contextGin *gin.Context) {
-		tenantID, config, accountID, store, ok := currentAccountContext(contextGin, registry, accountStore)
-		if !ok {
+		tenantID, config, account, store, ok := activeAccountContext(contextGin, registry, accountStore)
+		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
 		inbound, ok := bindPasswordSignupInbound(contextGin)
@@ -1565,7 +1600,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		if !requireNewPasswordPolicy(contextGin, config.PasswordPolicy, inbound.Password) {
 			return
 		}
-		challenge, linkErr := store.CreatePasswordLink(contextGin.Request.Context(), tenantID, accountID, AccountPasswordRequest{
+		if !consoleActions.requireLinkAuthorization(contextGin, config, account, accountProviderPassword) {
+			return
+		}
+		challenge, linkErr := store.CreatePasswordLink(contextGin.Request.Context(), tenantID, account.AccountID, AccountPasswordRequest{
 			UserEmail:   inbound.Email,
 			Password:    inbound.Password,
 			DisplayName: inbound.DisplayName,
@@ -1601,8 +1639,12 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	})
 
 	accountRoutes.POST("/password/link/verify", func(contextGin *gin.Context) {
-		tenantID, _, accountID, store, ok := currentAccountContext(contextGin, registry, accountStore)
-		if !ok {
+		tenantID, config, accountID, store, ok := currentAccountContext(contextGin, registry, accountStore)
+		if !ok || !requirePasswordSignIn(contextGin, config) {
+			return
+		}
+		if tenantID == tenants.ConsoleTenantID && !isConsoleOrigin(contextGin.Request, config) {
+			contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": consoleLinkRequired})
 			return
 		}
 		inbound, ok := bindChallengeTokenInbound(contextGin)
@@ -1619,8 +1661,12 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	})
 
 	accountRoutes.POST("/google/link", func(contextGin *gin.Context) {
-		tenantID, config, accountID, store, ok := currentAccountContext(contextGin, registry, accountStore)
+		tenantID, config, account, store, ok := activeAccountContext(contextGin, registry, accountStore)
 		if !ok {
+			return
+		}
+		if strings.TrimSpace(config.GoogleWebClientID) == "" {
+			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorGoogleLoginNotConfigured})
 			return
 		}
 		inbound, ok := bindGoogleLoginInbound(contextGin)
@@ -1630,6 +1676,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		if strings.TrimSpace(inbound.NonceToken) == "" {
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_nonce"})
+			return
+		}
+		if !consoleActions.requireLinkAuthorization(contextGin, config, account, accountProviderGoogle) {
 			return
 		}
 		validator, validatorErr := resolveGoogleValidator(contextGin.Request.Context())
@@ -1651,7 +1700,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unverified_identity"})
 			return
 		}
-		profile, linkErr := store.LinkProviderIdentity(contextGin.Request.Context(), tenantID, accountID, AccountProviderIdentity{
+		profile, linkErr := store.LinkProviderIdentity(contextGin.Request.Context(), tenantID, account.AccountID, AccountProviderIdentity{
 			Provider:    accountProviderGoogle,
 			Subject:     identity.Sub,
 			UserEmail:   identity.Email,
@@ -1732,10 +1781,10 @@ func bindGoogleLoginInbound(contextGin *gin.Context) (googleLoginInbound, bool) 
 	return inbound, true
 }
 
-func bindAppleCallbackInbound(contextGin *gin.Context) (string, string, bool) {
+func bindAppleCallbackInbound(contextGin *gin.Context) (string, string, string, bool) {
 	if contextGin.Request.Method == http.MethodPost {
 		if err := contextGin.Request.ParseForm(); err != nil {
-			return "", "", false
+			return "", "", "", false
 		}
 	}
 	code := strings.TrimSpace(contextGin.Query("code"))
@@ -1746,10 +1795,11 @@ func bindAppleCallbackInbound(contextGin *gin.Context) (string, string, bool) {
 	if state == "" {
 		state = strings.TrimSpace(contextGin.Request.FormValue("state"))
 	}
-	if code == "" || state == "" {
-		return "", "", false
+	providerError := strings.TrimSpace(contextGin.Request.FormValue("error"))
+	if state == "" || code == "" && providerError == "" {
+		return "", "", "", false
 	}
-	return code, state, true
+	return code, state, providerError, true
 }
 
 func bindNativeAppleLoginInbound(contextGin *gin.Context) (nativeAppleLoginInbound, bool) {
@@ -2118,6 +2168,14 @@ func requireAccountManagementStore(contextGin *gin.Context, config ServerConfig,
 	return accountStore, true
 }
 
+func requirePasswordSignIn(contextGin *gin.Context, config ServerConfig) bool {
+	if !config.PasswordAuthEnabled {
+		contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorPasswordAuthNotConfigured})
+		return false
+	}
+	return true
+}
+
 func activeSessionPayloadForClaims(contextGin *gin.Context, config ServerConfig, accountStore AccountManagementStore, tenantID string, claims *JwtCustomClaims) (gin.H, error) {
 	profile, err := activeAccountProfileForSession(contextGin.Request.Context(), config, accountStore, tenantID, claims.GetUserID())
 	if err != nil {
@@ -2185,19 +2243,24 @@ func currentAccountProfile(contextGin *gin.Context, registry TenantRegistry, acc
 }
 
 func currentAccountContext(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, string, AccountManagementStore, bool) {
+	tenantID, config, profile, store, ok := activeAccountContext(contextGin, registry, accountStore)
+	return tenantID, config, profile.AccountID, store, ok
+}
+
+func activeAccountContext(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, AccountProfile, AccountManagementStore, bool) {
 	tenantID, config, profile, store, ok := currentAccountProfile(contextGin, registry, accountStore)
 	if !ok {
-		return "", ServerConfig{}, "", nil, false
+		return "", ServerConfig{}, AccountProfile{}, nil, false
 	}
 	if profile.State == accountStateDisabled {
 		writeAccountError(contextGin, ErrAccountDisabled)
-		return "", ServerConfig{}, "", nil, false
+		return "", ServerConfig{}, AccountProfile{}, nil, false
 	}
 	if profile.State != accountStateActive {
 		writeAccountError(contextGin, ErrAccountNotActive)
-		return "", ServerConfig{}, "", nil, false
+		return "", ServerConfig{}, AccountProfile{}, nil, false
 	}
-	return tenantID, config, profile.AccountID, store, true
+	return tenantID, config, profile, store, true
 }
 
 func currentAccountDisableContext(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, string, AccountManagementStore, bool) {

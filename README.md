@@ -19,11 +19,12 @@ Owners manage Apps and tenants through a web console.
 | Application sessions | Short-lived HttpOnly session cookies, rotating refresh cookies, session restoration, and logout. |
 | Account lifecycle | Password signup, email verification, recovery, password changes, identity links, display-name changes, disablement, and erasure. |
 | Tenant isolation | Separate accounts, provider bindings, origins, keys, cookie names, sessions, and account policies. |
-| Owner console | Account → Apps → tenants, automatic configuration updates, integration examples, protected key export, and setup checks. |
+| Owner console | Account → Apps → tenants, tenant sign-in switches, password invitations, automatic configuration updates, integration examples, and protected key export. |
 | Resource authorization | Authorization code with PKCE `S256`, resource-bound grants, consent, ES256 access tokens, and rotating refresh tokens. |
 | Backend integration | Go packages for [session cookies](pkg/sessionvalidator/README.md) and [OAuth access tokens](pkg/oauthvalidator/README.md). |
 
-The console authenticates owners through Google.
+Owners can sign in to the tenant console with Google. An operator can enable Apple and email/password for the console.
+Existing owners can add a method under **Sign-in methods** in the avatar menu to keep the same workspace. [Console sign-in setup](docs/tenant-console-operations.md#console-owner-sign-in)
 Console tenant creation requires a Google Web client ID.
 The service also accepts Apple, GitHub-only, and password configurations through its provisioning contract.
 Console edits preserve provider settings outside their editable fields. The [provider API](docs/tenant-console-operations.md#native-providers-and-email-delivery) supports native Google, Apple, and email-delivery drafts with write-only keys and separate activation.
@@ -74,7 +75,7 @@ The stack includes a persistent SQLite database and a separate static frontend.
 7. Create a tenant with its name, application origin, and Google Web client ID.
 8. Set the customer API origin in Configuration, on the same cookie site as the application frontend.
 9. Wait for the valid edit to apply automatically.
-10. Open Integration for the browser example and backend settings.
+10. Expand **Browser and backend integration** in Configuration for the browser example and backend settings.
 
 The API is at `http://localhost:8082`.
 Both published ports bind to `127.0.0.1`.

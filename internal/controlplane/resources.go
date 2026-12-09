@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/oauthserver"
+	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -343,10 +344,12 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		if err := json.Unmarshal(data, &fields); err != nil {
 			return result, nil, "", failure(400, "body_invalid")
 		}
-		if policy, ok := fields["password_policy"]; ok {
-			var value any
-			if err := json.Unmarshal(policy, &value); err != nil || hasJSONNull(value) {
-				return result, nil, "", failure(400, "body_invalid")
+		for _, field := range []string{"password_policy", "sign_in_policy"} {
+			if policy, ok := fields[field]; ok {
+				var value any
+				if err := json.Unmarshal(policy, &value); err != nil || hasJSONNull(value) {
+					return result, nil, "", failure(400, "body_invalid")
+				}
 			}
 		}
 		if input.Provisioning != nil {
@@ -364,10 +367,13 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		if err := validateConfiguration(input); err != nil {
 			return result, nil, "", err
 		}
-		policyOnly := isPasswordPolicyOnlyChange(file, record, input)
+		if err := store.requireNoExplicitDraft(ctx.Request.Context(), row, record.Revision); err != nil {
+			return result, nil, "", err
+		}
+		policyOnly := isOwnerPolicyOnlyChange(file, record, input)
 		advanceBinding := false
 		if policyOnly {
-			advanceBinding, err = store.passwordPolicyBindingMayAdvance(ctx.Request.Context(), row, record)
+			advanceBinding, err = store.ownerPolicyBindingMayAdvance(ctx.Request.Context(), row.ID, record.Revision)
 			if err != nil {
 				return result, nil, "", err
 			}
@@ -387,6 +393,14 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		if input.PasswordPolicy != nil {
 			file.PasswordAuth.Policy = *input.PasswordPolicy
 		}
+		if input.SignInPolicy != nil {
+			file.SignInPolicy = *input.SignInPolicy
+		}
+		if row.State == "suspended" {
+			if _, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{file}}); err != nil {
+				return result, nil, "", configurationValidationFailure(err)
+			}
+		}
 		record.Revision++
 		record.APIBaseURL = input.APIBaseURL
 		record.LocalDevelopment = input.LocalDevelopment
@@ -401,7 +415,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			return result, nil, "", err
 		}
 		if advanceBinding {
-			if err := store.advancePasswordPolicyBinding(ctx.Request.Context(), row.ID, record.Revision); err != nil {
+			if err := store.advanceOwnerPolicyBinding(ctx.Request.Context(), row.ID, record.Revision); err != nil {
 				return result, nil, "", err
 			}
 		}

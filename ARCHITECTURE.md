@@ -675,6 +675,8 @@ Existing grants without a recorded disclosure policy require new consent before 
 The control database stores owner bindings, Apps, application tenants, encrypted configuration revisions, origin proofs, and audit events.
 Each owner account owns Apps. Each application tenant belongs to one App with the same owner.
 The reserved console tenant supplies the authentication authority for management resources.
+Google, Apple, and email/password can authenticate an owner. Explicit identity links preserve the console’s stable public subject. The account directory compares the verified email of a linked Google identity with the current administrator allowlist.
+Each session-key export requires a fresh linked method and consumes a challenge bound to the owner, tenant, active revision, and operation.
 Every tenant query includes the current owner account ID.
 Management writes require Origin, CSRF, retry identity, and revision preconditions as defined in `docs/openapi.yaml`.
 

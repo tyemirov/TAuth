@@ -37,6 +37,9 @@ func TestOAuthServerConfigurationContract(t *testing.T) {
 		{name: "issuer uses https", mutate: func(value *FileOAuthSettings) { value.Issuer = "http://auth.example.com" }, code: ErrorCodeOAuthInvalidIssuer},
 		{name: "endpoints are unique", mutate: func(value *FileOAuthSettings) { value.RevocationEndpoint = value.TokenEndpoint }, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "endpoints do not replace TAuth routes", mutate: func(value *FileOAuthSettings) { value.JWKSURI = value.Issuer + "/health" }, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace console link authorization", mutate: func(value *FileOAuthSettings) {
+			value.TokenEndpoint = value.Issuer + "/auth/account/link-authorizations"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "code ttl is bounded", mutate: func(value *FileOAuthSettings) { value.AuthorizationCodeTTL = "10m" }, code: ErrorCodeOAuthInvalidCodeTTL},
 		{name: "active key exists", mutate: func(value *FileOAuthSettings) { value.ActiveSigningKeyID = "missing" }, code: ErrorCodeOAuthInvalidActiveSigningKey},
 		{name: "active key has private material", mutate: func(value *FileOAuthSettings) {

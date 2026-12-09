@@ -2,8 +2,7 @@
 
 F008 defines the tenant console delivery. F009 adds the owner database and console bootstrap.
 The console tenant is `tauth-console`. Application tenants cannot change its configuration.
-The console permits Google login, session restore, refresh, logout, and profile reads.
-Account linking and password routes are unavailable for this tenant.
+F026 adds Apple and email/password sign-in for console owners. Google is available after bootstrap. The service operator selects additional methods for the reserved console independently of application tenant settings.
 
 ## Production command contract
 
@@ -32,8 +31,8 @@ The owner account ID remains the same after an email change.
 
 ## Bootstrap order
 
-Production performs console bootstrap automatically within `make deploy`.
-This section describes the standalone CLI for development and diagnostics.
+Production retains the existing console configuration in the database.
+This procedure initializes a new standalone installation.
 
 1. Create a Google Web client for the console.
 2. Add the exact console origin to the Google client's authorized JavaScript origins.
@@ -68,7 +67,7 @@ account_management:
     password_link_url: https://tauth.mprlab.com/app/link
 ```
 
-The current account configuration requires Pingwin settings. The console does not expose password or linking operations.
+This bootstrap example enables Google. The account management block includes Pingwin settings for email challenges. Enable console email sign-in to use them.
 The bootstrap command resolves environment inputs before it stores the console configuration.
 Do not include the console tenant in the application tenant YAML.
 Keep the console cookie domain empty. This value creates host-only cookies on the API hostname.
@@ -80,8 +79,45 @@ tauth --config service.yaml
 
 An identical bootstrap retry succeeds. A changed configuration fails with `management.bootstrap_conflict`.
 A missing bootstrap record or an incorrect encryption key prevents console startup.
-The bootstrap command does not replace existing console configuration.
-Console administration remains an operator operation.
+The `--tenant-file` option initializes the console or confirms the current configuration. Use a provider profile to update sign-in methods on a retained console.
+
+## Console owner sign-in
+
+The console header shows one icon per enabled sign-in method. The Google and Apple icons start their provider flows. The email icon expands the email and password form below the icons.
+
+Owners who already manage Apps sign in, open **Sign-in methods** in the avatar menu, and select the method to add. Confirm with an enabled method already linked to the same owner, then complete enrollment. Each confirmation authorizes one enrollment attempt for the selected method and expires within five minutes. Open an email enrollment link while signed in to the owner account that requested it. Signing in independently with a new provider identity can create a separate workspace.
+
+Configure Apple with a Services ID for the console and a Sign in with Apple key. Register the HTTPS callback on the API host. [Apple web setup](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web)
+
+Configure Pingwin and the email challenge pages on the exact console origin to enable email sign-in, verification, and recovery. Set `signup_enabled: true` to let new owners enroll with email. With the setting off, existing owners can add email under **Sign-in methods**.
+
+1. Stop the TAuth service that uses the retained database and back up the database and its encryption-key reference.
+2. Prepare a private provider profile with the desired blocks. Keep its provider credentials in the private input location. The profile uses literal values.
+3. Apply the profile with `tauth --config service.yaml console-bootstrap --provider-file console-providers.yaml`.
+4. Restart TAuth and verify `apple_enabled`, `password_enabled`, and `password_signup_enabled` at `/.well-known/tauth-console`.
+5. Open the console with an existing owner account. Link an enabled method, sign back in with it, and verify access to the same Apps. For email, also verify recovery through the delivered link.
+
+```yaml
+apple_oauth:
+  enabled: true
+  client_id: com.example.console
+  team_id: APPLE_TEAM_ID
+  key_id: APPLE_KEY_ID
+  private_key_base64: BASE64_OF_APPLE_P8_FILE
+  redirect_uri: https://api.example.com/auth/apple/callback
+email_password:
+  signup_enabled: true
+  email_delivery:
+    server_address: pingwin.example.com:443
+    api_key: PINGWIN_API_KEY
+    connection_timeout_seconds: 3
+    operation_timeout_seconds: 5
+    email_verification_url: https://console.example.com/app/verify/
+    password_reset_url: https://console.example.com/app/reset/
+    password_link_url: https://console.example.com/app/link/
+```
+
+The command applies the supplied blocks together and preserves the rest of the encrypted console configuration. It reuses existing owner records, signing keys, and sessions. Identical retries succeed. If an installation repeats `--tenant-file` during startup, update that private bootstrap input to match the applied settings before its next run.
 
 ## Console Google client replacement
 
@@ -139,8 +175,9 @@ The stable console subject binding controls access. Email matches do not merge a
 No owner account has special tenant functionality.
 
 Configure `admin.emails` in service YAML to grant access to `GET /api/management/accounts`.
-Use the verified account email. Configuration can list approved email spellings explicitly.
-The service does not infer aliases. An empty list grants no administrator access.
+Use the most recently verified email from a linked Google identity. Owners can use any linked sign-in method and retain directory access while that Google email is approved. An Apple or email/password credential with an approved address does not grant directory access on its own.
+Successful Google confirmation for session-key export or adding a sign-in method also refreshes the verified email for the linked identity.
+Configuration can list approved email spellings explicitly. An empty list grants no administrator access.
 The account directory shows registered owners and supports `limit` and `cursor`.
 Ordinary users and provisioning credentials cannot read the directory.
 Administrators retain the same tenant ownership checks as all other users.
@@ -256,6 +293,17 @@ An empty policy accepts any nonempty password exactly as entered. Omit `password
 The console owns this setting. TAuth preserves it when a provisioning contribution changes other configuration. A contribution containing a policy is invalid.
 The policy applies to password signup, invitation acceptance, recovery, changes, and linking. Existing passwords continue to authenticate after a policy change.
 
+### Sign-in availability
+
+In Configuration, use **Allow sign-in** under **Google sign-in**, **Email and password**, or **Apple sign-in**. Google and Apple require configured provider credentials. Email and password can be enabled before an invitation or signup creates the first account. Configure Apple credentials and email delivery through the provider resource or the tenant's deployment contribution.
+
+The switches control new sign-ins and credential actions. The tenant retains its client IDs, signing keys, password credentials, and invitation history. Existing sessions follow their normal refresh, expiry, and logout behavior. Apple provider events and revocation continue using the configured Apple credentials.
+The Google and Apple switches apply to both browser and native sign-in.
+
+Keep at least one sign-in method available. A tenant that issues OAuth resource tokens requires Google web, email and password, or GitHub for the hosted authorization page. Use **Pause authentication** to suspend the tenant.
+
+Configuration reads include a sparse `sign_in_policy` object and the effective `providers` list for that revision. Configuration PUT preserves the policy when the object is omitted and replaces its explicit overrides when the object is supplied. The optional `google`, `apple`, and `password` booleans override the configured provider defaults. An empty object returns all three methods to their configured defaults. Owner policy persists through deployment contributions. Select **Activate configuration** to apply a saved provider or deployment draft. Changes made during suspension become effective when the tenant resumes.
+
 ### Native providers and email delivery
 
 Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read the latest provider revision and configuration ETag. The resource returns effective native Google audiences and public Apple, password, and email-delivery settings. Apple and email keys appear only as `key_configured` booleans.
@@ -263,7 +311,7 @@ Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read th
 Send `PATCH` to the same resource with `If-Match` and the fields to change. Console sessions require the exact console Origin and `X-TAuth-CSRF: 1`. Provisioning bearer credentials require the current owner, App, tenant grant, and `configure` operation; reads require `read`. Bearer requests carry their authorization header without browser Origin or cookies. Credentials are checked again inside the shared mutation transaction.
 
 - `google_native_clients` replaces the complete native Google audience list, including a standalone desktop audience previously configured through `google_native_client_id`. Omitting the list preserves it. Each entry accepts optional `acquisition_flow`, which defaults to `authorization_code` on every platform and retains configured code-flow redirects. Explicit `google_credential_manager` requires Android, a server/Web audience, and no redirects. All audiences for one normalized platform must use the same flow. Responses include the effective flow even when the input omitted it.
-- `apple` accepts partial `enabled`, `client_id` (Services ID), `native_client_ids` (App IDs), `team_id`, `key_id`, `redirect_uri`, and write-only `private_key` fields. Omitted fields preserve stored values. The current tenant schema rejects `enabled: false` while Apple settings remain, returning `422` without erasing credentials. Apple network endpoints, scopes, and server-event settings remain service-owned and unchanged.
+- `apple` accepts partial `enabled`, `client_id` (Services ID), `native_client_ids` (App IDs), `team_id`, `key_id`, `redirect_uri`, and write-only `private_key` fields. Omitted fields preserve stored values. Use the [owner sign-in switch](#sign-in-availability) to disable sign-in while keeping a configured Apple provider. TAuth owns the Apple network endpoints, scopes, and server-event settings.
 - `password` accepts explicit `enabled` and `account_management_enabled` booleans. Existing signup policy and configured user records are retained.
 - `email_delivery` accepts partial `server_address`, write-only `api_key`, public challenge URLs including `password_invitation_url`, and positive `connection_timeout_seconds` and `operation_timeout_seconds`. Supply an explicit API key in the same request when changing the server address. Omit the key to retain it at the configured address.
 
@@ -275,9 +323,10 @@ A valid no-op returns the existing revision. Missing preconditions return `428`;
 
 ### Account invitations
 
-Activate a tenant configuration with password sign-in, the invitation setup URL, and a Pingwin profile for account email. Set the setup URL to the tenant's configured frontend and use the shared invitation form. For an invitation-only tenant, disable public account management and signup.
+In **Configuration**, allow **Email and password** sign-in and expand **Invitation delivery** to review the setup URL and Pingwin status. Set `password_invitation_url` to the recipient page on an exact configured frontend origin. Configure the Pingwin server address, API key, and connection and operation timeouts through the [provider resource](#native-providers-and-email-delivery) or the tenant's deployment contribution. Activate that provider revision. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.
 
 Open the active tenant's **Invitations** section, enter the recipient email, and select **Send invitation**. TAuth records the invitation before requesting delivery and creates the credential at acceptance. The owner view shows the latest invitations and the recorded Pingwin outcome. A queued or sent result is evidence of transport handoff. Check the destination inbox for receipt.
+If an invitation prerequisite is missing, the console identifies it and links to its Configuration setting. Existing invitation records remain visible.
 
 The setup link expires after 48 hours and can be used once. The recipient selects a password and receives the normal application session after acceptance. For an expired invitation or a confirmed failure without a Pingwin notification ID, select **Send invitation** again to issue a fresh link. A request with the same idempotency key reads the existing invitation. A dispatch left in progress for more than one minute appears as uncertain. Use the Pingwin event log to reconcile it.
 
@@ -405,14 +454,14 @@ Retry the management request with its persisted contribution binding and activat
 The Pages artifact serves the tenant workspace at `/app/`.
 It preserves the documentation homepage and `/tauth.js`.
 `/app/runtime.json` selects the separate HTTPS API origin.
-The browser reads `/.well-known/tauth-console` from that service for the reserved tenant and Google client ID.
+The browser reads `/.well-known/tauth-console` for the reserved tenant, Google client ID, and enabled owner sign-in methods.
 The returned console origin must match the page origin exactly.
 Change the public runtime file before artifact publication when the API hostname changes.
 Never put a session key or provisioning credential in this file.
 
 The workspace uses the pinned MPR-UI account controls, footer, and theme controls.
 The footer offers Light, Sunrise, Dark, and Forest palettes. The selected palette applies to the workspace, header, and footer and remains active through header updates. The browser remembers the selection and synchronizes open console pages. If saving fails, the workspace keeps the previous palette and shows an error.
-The destination owner sees imported tenants after Google sign-in.
+The destination owner sees imported tenants after signing in with a linked method.
 Another owner starts with an empty collection and can create a tenant from the three required fields.
 
 Tenant navigation shows one label per tenant.
@@ -420,19 +469,20 @@ The label is the display name when present, or the tenant ID when the display na
 The mobile selector and detail heading use the same label.
 The detail view also shows the tenant ID.
 
-The workspace does not show a notification after tenant data loads.
+The workspace shows loading status and request errors. Anonymous visitors see the product introduction and a link to the public homepage.
 The workspace shows authentication status as text.
 A tenant with no active configuration cannot accept sign-ins, even when all required inputs are present.
 A suspended tenant requires Resume tenant before authentication can continue.
 
-Tenant and section selection use the URL fragment, which works on GitHub Pages without a route rewrite.
+Tenant and section selection use the URL fragment, which works on GitHub Pages without a route rewrite. The `section=integration` destination selects Configuration and expands **Browser and backend integration**.
 Anonymous bootstrap preserves bookmarked App, tenant, and section destinations through login.
 Sign-out clears the destination from an established session.
 The service authorizes each selected tenant before its details appear.
 
-Configuration combines application addresses, Google sign-in, and tenant settings.
-Session settings stay collapsed until selected or until a validation error requires attention.
-Integration contains code examples, session-key export, and setup checks.
+Configuration groups **Application** and **Google sign-in** in separate rows. The Application row contains frontend origins, the customer API origin, and local development settings.
+The **Email and password** and **Apple sign-in** rows include sign-in switches. Apple setup details show credential identifiers and private key presence.
+Session settings and browser and backend integration stay collapsed until selected. A session validation error expands its settings.
+Browser and backend integration contains code examples, session-key export, and setup checks.
 Valid Configuration edits apply automatically unless the tenant is suspended.
 App and tenant names persist automatically. The name is the only inline metadata input.
 The workspace shows validation errors and request failures. Automatic saves do not produce success announcements.
@@ -440,20 +490,20 @@ Transient failures retry without discarding edits.
 The workspace updates on a timer, on reconnect, and when the page becomes visible.
 It has no manual save, refresh, or reload buttons.
 
-The avatar menu contains Admin for configured administrators.
-That menu item opens the separate account-directory modal.
+The avatar menu includes **Sign-in methods** when Apple or email sign-in is enabled. The console saves pending workspace edits before sending the owner to Apple for enrollment or confirmation. If a save fails, the edits remain in the workspace and the redirect waits for a retry.
+**Admin** opens the account-directory modal for authorized administrators.
 The modal loads its account list automatically. Escape or Close returns focus to the avatar.
 Administrator access does not change tenant ownership or grant access to another workspace.
 
 The Google form lists the exact Authorized JavaScript origins.
 Other imported provider settings remain in the stored configuration.
-Creation requires a name, application origin, and Google OAuth client ID.
+Creation requires a name, application origin, and Google OAuth client ID. The optional environment describes the tenant's intended use, such as Web production or Mobile test.
 The Create button stays disabled until all three fields are valid.
 A successful creation makes the tenant active without another action.
-The heading shows the App and tenant names. Each pencil icon edits its name inline.
+The heading shows the App and tenant names beside their respective icons. The tenant's environment appears when set. Each pencil icon edits its name inline.
 Enter, Escape, or focus departure finishes a valid edit. Failed edits remain available for correction.
 The authentication status control pauses or resumes authentication. Pause requires confirmation.
-Configuration contains bounded session lifetimes. Integration shows the tenant ID.
+Configuration contains bounded session lifetimes. Select **Copy** beside the immutable **Tenant ID** to copy it to the clipboard.
 The footer contains the Documentation link.
 
 Background updates preserve pending edits.
@@ -474,7 +524,7 @@ Live Google qualification and Pages publication remain separate operations.
 
 ## Application integration and key export
 
-Integration reads the active revision. Accepted configuration edits update the public snippets automatically.
+**Browser and backend integration** reads the active revision. Accepted configuration edits update the public snippets automatically.
 The generated browser page uses `https://tauth.mprlab.com/tauth.js`, an explicit tenant ID, and the customer API origin.
 The [customer application example](../examples/tenant-app/README.md) supplies the complete proxy and validator instructions.
 The browser and customer API must share a cookie site and scheme.
@@ -484,24 +534,25 @@ Google uses the browser frontend origin as its authorized JavaScript origin.
 This first integration uses the Google credential callback and nonce exchange. It does not require a Google redirect callback URL.
 See the [Google JavaScript reference](https://developers.google.com/identity/gsi/web/reference/js-reference) for the nonce and callback fields.
 
-The Integration tab shows session key export for each active tenant.
-A customer API origin and tenant Google client ID are not necessary for key export.
-Those settings are necessary for browser examples and setup checks.
+The disclosure shows session-key export for each active tenant. Backend settings require a customer API origin. Setup checks require a public HTTPS customer API origin and local development turned off in the active revision. The Google browser example also requires enabled Google web sign-in with a client ID.
 Key export uses the active revision, including when a newer configuration is not active.
 Draft and suspended tenants cannot export a key.
 
-Public settings contain the Google client ID, tenant ID, API origin, cookie name, session lifetime, and complete browser example.
+Public settings contain the tenant ID, API origin, cookie name, and session lifetime. With Google web sign-in enabled, they include the Google client ID and browser example.
 They contain no session key, provisioning credential, or provider secret.
 The backend receives the session key as base64. Decode it before validator construction.
 Base64 is transport encoding and does not encrypt the key.
 A session key permits token signing. Keep it in the backend secret store.
 
 `POST /tenants/{id}/reauthentications` creates a five-minute transaction for `session-key-export`.
-The transaction binds the owner account, tenant, active revision, operation, and Google nonce.
-`POST /tenants/{id}/key-exports` verifies a new Google ID token for the console client and that transaction.
-The token issue time must be within five minutes and cannot precede the transaction.
-The verified Google subject must resolve to the current owner account.
-A tenant change, revision change, expired transaction, different owner, or reused transaction prevents export.
+The transaction binds one owner account, tenant, active revision, and export operation for five minutes.
+The owner confirms with a currently enabled method linked to that account.
+Google supplies a new ID token with the transaction nonce.
+Email/password verifies the linked credential at `/auth/account/password/confirmations`.
+Apple verifies an account-bound authorization started at `/auth/account/apple/authorizations`.
+If pending edits save a new active revision before the Apple redirect, start a new export for that revision.
+For email and Apple, the browser submits the confirmation cookie and transaction ID to `POST /tenants/{id}/key-exports`.
+An expired or consumed transaction, different owner or tenant, or changed active revision prevents export.
 
 Provisioning credentials cannot create or read authentication transactions or key exports.
 
@@ -537,7 +588,7 @@ The checker consumes the returned nonce through the tenant nonce store.
 It records the tenant, revision, time, state, and bounded evidence codes.
 It does not store response bodies, cookies, DNS addresses, or secrets.
 A retry returns the same result without another probe.
-Integration shows the latest result for the active revision.
+The disclosure shows the latest result for the active revision.
 A new active revision requires a new check.
 
 A successful setup check does not prove Google sign-in or protected application authorization.

@@ -283,7 +283,7 @@ func (management *Management) publishConfiguration(ctx *gin.Context, store *Stor
 	}
 	config, err := store.RuntimeTenants(ctx.Request.Context())
 	if err != nil {
-		return nil, failure(422, "runtime_invalid")
+		return nil, configurationValidationFailure(err)
 	}
 	candidate, err := management.build(ctx.Request.Context(), config)
 	if err != nil {

@@ -67,6 +67,14 @@ type setupCheck struct {
 
 func (setupCheck) TableName() string { return "tenant_setup_checks" }
 
+func (config configurationRecord) setupCheckAvailable() bool {
+	if config.LocalDevelopment {
+		return false
+	}
+	_, err := canonicalAddress(config.APIBaseURL, false)
+	return err == nil
+}
+
 var publicIPv6Range = netip.MustParsePrefix("2000::/3")
 
 var deniedPublicRanges = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16")}
@@ -211,7 +219,7 @@ func (management *Management) setupCheck(ctx *gin.Context, owner string, id stri
 		respondError(ctx, failure(412, "revision_conflict"))
 		return
 	}
-	if config.APIBaseURL == "" || config.LocalDevelopment {
+	if !config.setupCheckAvailable() {
 		respondError(ctx, failure(422, "verified_https_destination_required"))
 		return
 	}

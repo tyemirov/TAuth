@@ -25,7 +25,7 @@ type runtimeDependencies struct {
 	serviceContext context.Context
 	config         *appconfig.ApplicationConfig
 	logger         *zap.Logger
-	users          authkit.UserStore
+	users          controlplane.ConsoleOwnerStore
 	refresh        authkit.RefreshTokenStore
 	passwords      authkit.PasswordCredentialStore
 	nonce          *authkit.DatabaseNonceStore
@@ -312,13 +312,9 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 			ctx.AbortWithStatus(http.StatusForbidden)
 			return
 		}
-		if string(tenant.ID()) == controlplane.ConsoleTenantID {
-			switch ctx.Request.URL.Path {
-			case "/auth/nonce", "/auth/google", "/auth/session", "/auth/refresh", "/auth/logout", "/me", "/api/me":
-			default:
-				ctx.AbortWithStatus(http.StatusNotFound)
-				return
-			}
+		if string(tenant.ID()) == controlplane.ConsoleTenantID && !consoleAuthenticationRoute(ctx.Request.Method, ctx.Request.URL.Path) {
+			ctx.AbortWithStatus(http.StatusNotFound)
+			return
 		}
 		ctx.Next()
 	})
@@ -331,4 +327,24 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 	protected.GET("/me", web.HandleWhoAmI(logger))
 
 	return &runtimeSnapshot{handler: router, cleanup: cleanup, done: make(chan struct{})}, nil
+}
+
+func consoleAuthenticationRoute(method, path string) bool {
+	switch method {
+	case http.MethodGet:
+		switch path {
+		case "/auth/session", "/auth/apple/start", authkit.AppleCallbackPath, "/auth/account", "/me", "/api/me":
+			return true
+		}
+	case http.MethodPost:
+		switch path {
+		case "/auth/nonce", "/auth/google", "/auth/refresh", "/auth/logout", authkit.AppleCallbackPath,
+			"/auth/password/login", "/auth/password/signup", "/auth/password/verify-email",
+			"/auth/password/reset/start", "/auth/password/reset/complete",
+			"/auth/account/google/link", "/auth/account/password/link/start", "/auth/account/password/link/verify",
+			authkit.ConsoleLinkAuthorizationsPath, authkit.ConsolePasswordConfirmationsPath, authkit.ConsoleAppleAuthorizationsPath, authkit.ConsoleAppleLinksPath:
+			return true
+		}
+	}
+	return false
 }

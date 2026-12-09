@@ -145,6 +145,7 @@ type databaseAccountIdentityRecord struct {
 	TenantID        string `gorm:"column:tenant_id;primaryKey"`
 	Provider        string `gorm:"column:provider;primaryKey"`
 	ProviderID      string `gorm:"column:provider_id;primaryKey"`
+	VerifiedEmail   string `gorm:"column:verified_email;not null;default:''"`
 	AccountID       string `gorm:"column:account_id;index;not null"`
 	CreatedAtUnix   int64  `gorm:"column:created_at_unix;not null"`
 	LastUpdatedUnix int64  `gorm:"column:last_updated_unix;not null"`
@@ -372,13 +373,16 @@ func (store *DatabaseUserStore) ReconcilePasswordCredentials(ctx context.Context
 	if normalizeErr != nil {
 		return fmt.Errorf("%s.password_credential_reconcile.%s: %w", userStoreErrorPrefix, store.driverLabel, normalizeErr)
 	}
-	configuredEmailList := make([]string, 0, len(configuredEmailSet))
+	configuredEmailList := make([]any, 0, len(configuredEmailSet))
 	for configuredEmail := range configuredEmailSet {
 		configuredEmailList = append(configuredEmailList, configuredEmail)
 	}
-	deleteQuery := store.db.WithContext(ctx).Where("tenant_id = ? AND managed_by_config = ?", tenantID, true)
+	deleteQuery := store.db.WithContext(ctx).Where(
+		clause.Eq{Column: "tenant_id", Value: tenantID},
+		clause.Eq{Column: "managed_by_config", Value: true},
+	)
 	if len(configuredEmailList) > 0 {
-		deleteQuery = deleteQuery.Where("user_email NOT IN ?", configuredEmailList)
+		deleteQuery = deleteQuery.Not(clause.IN{Column: "user_email", Values: configuredEmailList})
 	}
 	if err := deleteQuery.Delete(&passwordCredentialRecord{}).Error; err != nil {
 		return fmt.Errorf("%s.password_credential_reconcile.%s: %w", userStoreErrorPrefix, store.driverLabel, err)
@@ -606,13 +610,9 @@ func (store *DatabaseUserStore) CancelPasswordSignup(ctx context.Context, tenant
 // CancelAccountChallenge removes one unconsumed reset or link challenge.
 func (store *DatabaseUserStore) CancelAccountChallenge(ctx context.Context, tenantID string, accountID string, token string) error {
 	deleteResult := store.db.WithContext(ctx).
-		Where(
-			"tenant_id = ? AND account_id = ? AND token_hash = ? AND challenge_kind IN ? AND consumed_at_unix = 0",
-			tenantID,
-			accountID,
-			hashOpaque(strings.TrimSpace(token)),
-			[]string{accountChallengePasswordReset, accountChallengePasswordLink},
-		).
+		Where(&databaseAccountChallengeRecord{TenantID: tenantID, AccountID: accountID, TokenHash: hashOpaque(strings.TrimSpace(token))}).
+		Where(clause.IN{Column: "challenge_kind", Values: []any{accountChallengePasswordReset, passwordLinkChallengeKind(tenantID)}}).
+		Where(clause.Eq{Column: "consumed_at_unix", Value: 0}).
 		Delete(&databaseAccountChallengeRecord{})
 	if deleteResult.Error != nil {
 		return fmt.Errorf("%s.account_challenge_cancel.%s: %w", userStoreErrorPrefix, store.driverLabel, deleteResult.Error)
@@ -927,7 +927,7 @@ func (store *DatabaseUserStore) CreatePasswordLink(ctx context.Context, tenantID
 			TenantID:        tenantID,
 			TokenHash:       tokenHash,
 			AccountID:       accountID,
-			ChallengeKind:   accountChallengePasswordLink,
+			ChallengeKind:   passwordLinkChallengeKind(tenantID),
 			UserEmail:       credential.userEmail,
 			UserDisplayName: credential.displayName,
 			UserAvatarURL:   credential.avatarURL,
@@ -956,7 +956,7 @@ func (store *DatabaseUserStore) VerifyPasswordLink(ctx context.Context, tenantID
 		if err := lockAccountCapacity(tx); err != nil {
 			return err
 		}
-		challenge, challengeErr := store.consumeDatabaseChallenge(ctx, tx, tenantID, token, accountChallengePasswordLink)
+		challenge, challengeErr := store.consumeDatabaseChallenge(ctx, tx, tenantID, token, passwordLinkChallengeKind(tenantID))
 		if challengeErr != nil {
 			return challengeErr
 		}
@@ -995,8 +995,12 @@ func (store *DatabaseUserStore) VerifyPasswordLink(ctx context.Context, tenantID
 			CreatedAtUnix:   now,
 			LastUpdatedUnix: now,
 		}
-		if createErr := tx.Select("*").Create(&credential).Error; createErr != nil {
+		if createErr := tx.Create(&credential).Error; createErr != nil {
 			return createErr
+		}
+		// Record user ownership explicitly because the insert default applies to a false Go value.
+		if err := tx.Model(&credential).Update("managed_by_config", false).Error; err != nil {
+			return err
 		}
 		profile = accountProfile
 		return nil
@@ -1056,13 +1060,14 @@ func (store *DatabaseUserStore) UpsertProviderAccount(ctx context.Context, tenan
 	}
 	now := store.now().UTC().Unix()
 	accountID := candidateID
+	verifiedEmail := consoleGoogleVerifiedEmail(tenantID, normalized)
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockAccountCapacity(tx); err != nil {
 			return err
 		}
 		// Claim the unique provider tuple before reading. This also obtains the
 		// SQLite write reservation without a deferred read-to-write upgrade.
-		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalized.Provider, ProviderID: normalized.Subject, AccountID: candidateID, CreatedAtUnix: now, LastUpdatedUnix: now}
+		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalized.Provider, ProviderID: normalized.Subject, AccountID: candidateID, VerifiedEmail: verifiedEmail, CreatedAtUnix: now, LastUpdatedUnix: now}
 		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&record)
 		if result.Error != nil {
 			return result.Error
@@ -1095,6 +1100,9 @@ func (store *DatabaseUserStore) UpsertProviderAccount(ctx context.Context, tenan
 		if result.RowsAffected != 1 {
 			return ErrAccountNotActive
 		}
+		if verifiedEmail != "" {
+			return tx.Model(&record).Update("verified_email", verifiedEmail).Error
+		}
 		return nil
 	})
 	if err != nil {
@@ -1114,6 +1122,7 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 	if err != nil {
 		return AccountProfile{}, err
 	}
+	verifiedEmail := consoleGoogleVerifiedEmail(tenantID, normalizedIdentity)
 	now := store.now().UTC().Unix()
 	err = store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND account_id = ? AND account_state = ?", tenantID, accountID, accountStateActive).Update("last_updated_unix", now)
@@ -1123,7 +1132,7 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 		if result.RowsAffected != 1 {
 			return ErrAccountNotActive
 		}
-		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalizedIdentity.Provider, ProviderID: normalizedIdentity.Subject, AccountID: accountID, CreatedAtUnix: now, LastUpdatedUnix: now}
+		record := databaseAccountIdentityRecord{TenantID: tenantID, Provider: normalizedIdentity.Provider, ProviderID: normalizedIdentity.Subject, AccountID: accountID, VerifiedEmail: verifiedEmail, CreatedAtUnix: now, LastUpdatedUnix: now}
 		result = tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&record)
 		if result.Error != nil {
 			return result.Error
@@ -1137,6 +1146,9 @@ func (store *DatabaseUserStore) LinkProviderIdentity(ctx context.Context, tenant
 		}
 		if existing.AccountID != accountID {
 			return ErrAccountExists
+		}
+		if verifiedEmail != "" {
+			return tx.Model(&existing).Update("verified_email", verifiedEmail).Error
 		}
 		return nil
 	})

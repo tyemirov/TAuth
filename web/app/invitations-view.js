@@ -14,22 +14,67 @@ const form = /** @type {HTMLFormElement} */ (element("invitation-form"));
 const email = /** @type {HTMLInputElement} */ (element("invitation-email"));
 const submit = /** @type {HTMLButtonElement} */ (element("send-invitation"));
 let client = /** @type {Client|null} */ (null);
+let tenantState = /** @type {Selection['tenant']['state']} */ ("draft");
+let activationPending = false;
+const inviteSetupActions = {
+  draft: [
+    "Activate the saved configuration to use its sign-in settings.",
+    "Review pending configuration",
+    "activate-configuration",
+  ],
+  suspended: [
+    "Resume authentication to send invitations.",
+    "Go to authentication status",
+    "authentication-toggle",
+  ],
+  password_disabled: [
+    "Allow email and password sign-in to invite users.",
+    "Set up email sign-in",
+    "password-sign-in",
+  ],
+  invitation_url_required: [
+    "Set an invitation setup URL on one of this tenant's frontend origins.",
+    "Set up invitation delivery",
+    "invitation-delivery",
+  ],
+  email_delivery_required: [
+    "Set up Pingwin email delivery and an invitation URL for this tenant.",
+    "Set up invitation delivery",
+    "invitation-delivery",
+  ],
+};
 /** @param {import('./invitations.js').InvitationState} state */
 function render(state) {
   if (email.value !== state.email) email.value = state.email;
   email.disabled = !state.enabled || state.sending;
   submit.disabled = !state.enabled || state.loading || state.sending;
   form.setAttribute("aria-busy", String(state.sending));
+  form.hidden = !state.enabled;
   element("invitations-status").textContent = state.sending
     ? "Sending invitation…"
     : state.loading
       ? "Loading invitations…"
       : state.message;
   element("invitations-error").textContent = state.error;
-  element("invitations-unavailable").hidden =
-    !state.loaded || state.enabled || state.loading;
+  const pending = element("invitations-unavailable");
+  pending.hidden = !state.unavailable_reason;
+  if (state.unavailable_reason) {
+    const [message, label, target] =
+      inviteSetupActions[
+        tenantState === "suspended"
+          ? "suspended"
+          : activationPending ||
+              state.unavailable_reason === "configuration_inactive"
+            ? "draft"
+            : state.unavailable_reason
+      ];
+    element("invitations-requirement").textContent = message;
+    const action = element("invitation-setup-action");
+    action.textContent = label;
+    action.dataset.setting = target;
+  }
   element("invitations-empty").hidden =
-    !state.loaded || state.items.length > 0 || state.loading;
+    !state.enabled || !state.loaded || state.items.length > 0 || state.loading;
   const list = element("invitation-list");
   list.replaceChildren(
     ...state.items.map((item) => {
@@ -66,6 +111,9 @@ form.addEventListener("submit", (event) => {
 });
 document.addEventListener("tauth-console:selected", (event) => {
   const selected = /** @type {CustomEvent<Selection>} */ (event).detail;
+  tenantState = selected.tenant.state;
+  activationPending =
+    selected.tenant.active_revision !== selected.config.revision;
   client = new Client(selected.apiOrigin);
   void invitations.select(selected.tenant.id, selected.signal);
 });

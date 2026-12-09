@@ -40,8 +40,34 @@ type invitationRequest struct {
 }
 
 type invitationCollection struct {
-	Enabled bool                         `json:"enabled"`
-	Items   []authkit.PasswordInvitation `json:"items"`
+	Enabled           bool                         `json:"enabled"`
+	Items             []authkit.PasswordInvitation `json:"items"`
+	UnavailableReason invitationUnavailableReason  `json:"unavailable_reason,omitempty"`
+}
+
+type invitationUnavailableReason string
+
+const (
+	invitationAvailable       invitationUnavailableReason = ""
+	invitationInactive        invitationUnavailableReason = "configuration_inactive"
+	invitationPasswordOff     invitationUnavailableReason = "password_disabled"
+	invitationDeliveryMissing invitationUnavailableReason = "email_delivery_required"
+	invitationURLMissing      invitationUnavailableReason = "invitation_url_required"
+)
+
+func invitationAvailability(file tenants.FileTenant) invitationUnavailableReason {
+	delivery := file.AccountManagement.EmailDelivery
+	switch {
+	case !file.SignInMethods().Password:
+		return invitationPasswordOff
+	case strings.TrimSpace(delivery.ServerAddress) == "" || strings.TrimSpace(delivery.APIKey) == "" ||
+		delivery.ConnectionTimeoutSeconds <= 0 || delivery.OperationTimeoutSeconds <= 0:
+		return invitationDeliveryMissing
+	case strings.TrimSpace(delivery.PasswordInvitationURL) == "":
+		return invitationURLMissing
+	default:
+		return invitationAvailable
+	}
 }
 
 func (management *Management) handleInvitations(ctx *gin.Context, ownerID string, parts []string) {
@@ -74,12 +100,16 @@ func (management *Management) handleInvitations(ctx *gin.Context, ownerID string
 		return
 	}
 	_, config, _, err := management.store.activeConfiguration(requestContext, ownerID, tenantID)
+	var availability invitationUnavailableReason
 	if err != nil {
 		var expected *apiError
 		if !errors.As(err, &expected) || expected.Code != "management.active_configuration_required" {
 			respondError(ctx, err)
 			return
 		}
+		availability = invitationInactive
+	} else {
+		availability = invitationAvailability(config)
 	}
 	items, err := management.invitations.store.ListPasswordInvitations(requestContext, tenantID, invitationListLimit)
 	if err != nil {
@@ -87,8 +117,9 @@ func (management *Management) handleInvitations(ctx *gin.Context, ownerID string
 		return
 	}
 	respond(ctx, resourceResult{Status: http.StatusOK, Body: invitationCollection{
-		Enabled: strings.TrimSpace(config.AccountManagement.EmailDelivery.PasswordInvitationURL) != "",
-		Items:   append([]authkit.PasswordInvitation{}, items...),
+		Enabled:           availability == invitationAvailable,
+		Items:             append([]authkit.PasswordInvitation{}, items...),
+		UnavailableReason: availability,
 	}})
 }
 
@@ -110,11 +141,14 @@ func (management *Management) createInvitation(ctx *gin.Context, ownerID, tenant
 	if err != nil {
 		return resourceResult{}, err
 	}
+	if reason := invitationAvailability(config); reason != invitationAvailable {
+		return resourceResult{}, &apiError{
+			Status: http.StatusConflict, Code: "management.invitations_not_enabled",
+			Details: map[string]string{"unavailable_reason": string(reason)},
+		}
+	}
 	delivery := config.AccountManagement.EmailDelivery
 	landingURL := strings.TrimSpace(delivery.PasswordInvitationURL)
-	if landingURL == "" {
-		return resourceResult{}, failure(http.StatusConflict, "invitations_not_enabled")
-	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
 	if len(config.AllowedUsers) > 0 && !slices.ContainsFunc(config.AllowedUsers, func(allowed string) bool {
 		return strings.EqualFold(strings.TrimSpace(allowed), email)

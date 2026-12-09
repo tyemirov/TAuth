@@ -1,7 +1,7 @@
 // @ts-check
 /** @typedef {import('./client.js').Invitation} Invitation */
-/** @typedef {{enabled:boolean,loaded:boolean,items:Invitation[],email:string,loading:boolean,sending:boolean,message:string,error:string}} InvitationState */
-/** @typedef {{read:(id:string,signal:AbortSignal)=>Promise<{enabled:boolean,items:Invitation[]}>,create:(id:string,email:string,key:string,signal:AbortSignal)=>Promise<Invitation>,render:(state:InvitationState)=>void,onUnauthorized:()=>void,newKey:()=>string,now:()=>number}} Dependencies */
+/** @typedef {import('./client.js').InvitationList & {loaded:boolean,email:string,loading:boolean,sending:boolean,message:string,error:string}} InvitationState */
+/** @typedef {{read:(id:string,signal:AbortSignal)=>Promise<import('./client.js').InvitationList>,create:(id:string,email:string,key:string,signal:AbortSignal)=>Promise<Invitation>,render:(state:InvitationState)=>void,onUnauthorized:()=>void,newKey:()=>string,now:()=>number}} Dependencies */
 const emptyState = () => ({
   enabled: false,
   loaded: false,
@@ -100,10 +100,19 @@ export class Invitations {
       if (generation !== this.generation) return;
       const now = this.dependencies.now();
       for (const recipient of this.keys.keys()) {
-        const newest = result.items.find(item => item.email.toLowerCase() === recipient);
-        if (newest && Date.parse(newest.expires_at) <= now) this.keys.delete(recipient);
+        const newest = result.items.find(
+          (item) => item.email.toLowerCase() === recipient,
+        );
+        if (newest && Date.parse(newest.expires_at) <= now)
+          this.keys.delete(recipient);
       }
-      this.state = { ...this.state, ...result, loaded: true, error: "" };
+      this.state = {
+        ...this.state,
+        ...result,
+        unavailable_reason: result.unavailable_reason,
+        loaded: true,
+        error: "",
+      };
     } catch (error) {
       if (generation !== this.generation) return;
       this.failure(error);

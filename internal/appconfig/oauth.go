@@ -65,6 +65,7 @@ var reservedOAuthEndpointPaths = map[string]struct{}{
 	"/auth/account/password/change":      {},
 	"/auth/account/password/link/start":  {},
 	"/auth/account/password/link/verify": {},
+	"/auth/account/link-authorizations":  {},
 	"/auth/account/google/link":          {},
 	"/auth/account/unlink":               {},
 	"/auth/account/disable":              {},

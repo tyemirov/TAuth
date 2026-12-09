@@ -101,6 +101,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	}
 	next := projection.Tenant
 	next.PasswordAuth.Policy = currentFile.PasswordAuth.Policy
+	next.SignInPolicy = currentFile.SignInPolicy
 	if tenant.ActiveRevision != nil {
 		active, _, err := store.configuration(ctx.Request.Context(), tenant.ID, *tenant.ActiveRevision)
 		if err != nil {
@@ -112,7 +113,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		}
 		proposed, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{next}})
 		if err != nil {
-			return resourceResult{}, err
+			return resourceResult{}, configurationValidationFailure(err)
 		}
 		currentTenant, nextTenant := effective.Tenants()[0], proposed.Tenants()[0]
 		if !bytes.Equal(currentTenant.SigningKey(), nextTenant.SigningKey()) || currentTenant.SessionCookieName() != nextTenant.SessionCookieName() || currentTenant.RefreshCookieName() != nextTenant.RefreshCookieName() || currentTenant.CookieDomain() != nextTenant.CookieDomain() {
@@ -160,8 +161,8 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	return resourceResult{Status: 200, Body: view, ETag: configETag(revision)}, err
 }
 
-func isPasswordPolicyOnlyChange(file tenants.FileTenant, record configurationRecord, input configurationInput) bool {
-	if input.PasswordPolicy == nil || *input.PasswordPolicy == file.PasswordAuth.Policy {
+func isOwnerPolicyOnlyChange(file tenants.FileTenant, record configurationRecord, input configurationInput) bool {
+	if input.PasswordPolicy == nil && input.SignInPolicy == nil {
 		return false
 	}
 	currentSessionTTL, _ := time.ParseDuration(file.SessionTTL)
@@ -176,37 +177,19 @@ func isPasswordPolicyOnlyChange(file tenants.FileTenant, record configurationRec
 		nextRefreshTTL == currentRefreshTTL
 }
 
-func (store *Store) passwordPolicyBindingMayAdvance(ctx context.Context, tenant tenantRecord, record configurationRecord) (bool, error) {
+func (store *Store) ownerPolicyBindingMayAdvance(ctx context.Context, tenantID string, revision int64) (bool, error) {
 	var binding provisioningBinding
-	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}).Take(&binding).Error
+	err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}).Take(&binding).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	activeRevision := int64(0)
-	if tenant.ActiveRevision != nil {
-		activeRevision = *tenant.ActiveRevision
-	}
-	if activeRevision < record.Revision {
-		var pending int64
-		if err := store.db.WithContext(ctx).Model(&auditEvent{}).
-			Where(clause.Eq{Column: "tenant_id", Value: tenant.ID}).
-			Where(clause.Eq{Column: "operation", Value: provisioningConfigurationOperation}).
-			Where(clause.Gt{Column: "revision", Value: activeRevision}).
-			Where(clause.Lte{Column: "revision", Value: record.Revision}).
-			Count(&pending).Error; err != nil {
-			return false, err
-		}
-		if pending > 0 {
-			return false, failure(409, "configuration_provisioning_pending")
-		}
-	}
-	return binding.Revision == record.Revision, nil
+	return binding.Revision == revision, nil
 }
 
-func (store *Store) advancePasswordPolicyBinding(ctx context.Context, tenantID string, revision int64) error {
+func (store *Store) advanceOwnerPolicyBinding(ctx context.Context, tenantID string, revision int64) error {
 	update := store.db.WithContext(ctx).Model(&provisioningBinding{}).
 		Where(clause.Eq{Column: "tenant_id", Value: tenantID}).
 		Where(clause.Eq{Column: "revision", Value: revision - 1}).

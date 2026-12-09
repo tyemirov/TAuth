@@ -1,14 +1,29 @@
 // @ts-check
 /** @typedef {{id:string,app_id:string,name:string,environment:string,version:number,state:"draft"|"active"|"suspended",active_revision:number|null}} Tenant */
 /** @typedef {{minimum_length:number,require_character_mix:boolean}} PasswordPolicy */
-/** @typedef {{google_web_client_id:string,frontend_origins:string[],api_base_url:string,local_development:boolean,session_ttl:string,refresh_ttl:string,password_policy:PasswordPolicy}} ConfigurationInput */
-/** @typedef {ConfigurationInput & {revision:number,providers:string[],session_cookie_name:string,refresh_cookie_name:string}} Configuration */
+/** @typedef {"google"|"apple"|"password"} SignInMethod */
+/** @typedef {Partial<Record<SignInMethod, boolean>>} SignInPolicy */
+/** @typedef {{google_web_client_id:string,frontend_origins:string[],api_base_url:string,local_development:boolean,session_ttl:string,refresh_ttl:string,password_policy:PasswordPolicy} & Record<`${SignInMethod}_sign_in`,boolean>} ConfigurationInput */
+/** @typedef {ConfigurationInput & {revision:number,providers:string[],session_cookie_name:string,refresh_cookie_name:string,sign_in_policy:SignInPolicy}} Configuration */
+export const SIGN_IN_METHODS = /** @type {const} */ ([
+  "google",
+  "apple",
+  "password",
+]);
 export const PATHS = Object.freeze({
   owner: "/api/management/owner-account",
   accounts: "/api/management/accounts",
   tenants: "/api/management/tenants",
   apps: "/api/management/apps",
   bootstrap: "/.well-known/tauth-console",
+});
+export const OWNER_AUTH_PATHS = Object.freeze({
+  appleStart: "/auth/apple/start",
+  appleAuthorizations: "/auth/account/apple/authorizations",
+  linkAuthorizations: "/auth/account/link-authorizations",
+  appleLinks: "/auth/account/apple/links",
+  passwordConfirmations: "/auth/account/password/confirmations",
+  account: "/auth/account",
 });
 export class RequestError extends Error {
   /** @param {number} status @param {string} code @param {string} message */
@@ -39,6 +54,27 @@ function integer(value) {
 function texts(value) {
   if (!Array.isArray(value)) throw new Error("Invalid service list");
   return value.map(text);
+}
+/** @typedef {{tenantId:"tauth-console",clientId:string,appleEnabled:boolean,passwordEnabled:boolean,passwordSignupEnabled:boolean}} ConsoleBootstrap */
+/** @param {unknown} value @param {string} origin @returns {ConsoleBootstrap} */
+export function consoleBootstrap(value, origin) {
+  const config = object(value);
+  if (config.tenant_id !== "tauth-console" || config.console_origin !== origin)
+    throw new Error("Console origin does not match bootstrap");
+  if (
+    typeof config.apple_enabled !== "boolean" ||
+    typeof config.password_enabled !== "boolean" ||
+    typeof config.password_signup_enabled !== "boolean" ||
+    (config.password_signup_enabled && !config.password_enabled)
+  )
+    throw new Error("Invalid console sign-in capabilities");
+  return {
+    tenantId: "tauth-console",
+    clientId: text(config.google_web_client_id),
+    appleEnabled: config.apple_enabled,
+    passwordEnabled: config.password_enabled,
+    passwordSignupEnabled: config.password_signup_enabled,
+  };
 }
 /** @param {unknown} value */
 export function ownerAccount(value) {
@@ -75,6 +111,15 @@ export function configuration(value) {
   const v = object(value);
   if (typeof v.local_development !== "boolean")
     throw new Error("Invalid local development setting");
+  const providers = texts(v.providers);
+  const rawPolicy = object(v.sign_in_policy);
+  const policy = /** @type {SignInPolicy} */ ({});
+  for (const [name, setting] of Object.entries(rawPolicy)) {
+    const method = /** @type {SignInMethod} */ (name);
+    if (!SIGN_IN_METHODS.includes(method) || typeof setting !== "boolean")
+      throw new Error("Invalid sign-in policy");
+    policy[method] = setting;
+  }
   return {
     google_web_client_id: text(v.google_web_client_id),
     frontend_origins: texts(v.frontend_origins),
@@ -84,7 +129,11 @@ export function configuration(value) {
     refresh_ttl: text(v.refresh_ttl),
     password_policy: passwordPolicy(v.password_policy),
     revision: integer(v.revision),
-    providers: texts(v.providers),
+    providers,
+    sign_in_policy: policy,
+    google_sign_in: providers.includes("google"),
+    apple_sign_in: providers.includes("apple"),
+    password_sign_in: providers.includes("password"),
     session_cookie_name: text(v.session_cookie_name),
     refresh_cookie_name: text(v.refresh_cookie_name),
   };
@@ -115,6 +164,41 @@ export function editable(value) {
     session_ttl: value.session_ttl,
     refresh_ttl: value.refresh_ttl,
     password_policy: { ...value.password_policy },
+    google_sign_in: value.google_sign_in,
+    apple_sign_in: value.apple_sign_in,
+    password_sign_in: value.password_sign_in,
+  };
+}
+/** @param {unknown} value */
+export function providerSettings(value) {
+  const view = object(value);
+  const apple = object(view.apple);
+  const delivery = object(view.email_delivery);
+  if (
+    typeof apple.enabled !== "boolean" ||
+    typeof apple.key_configured !== "boolean" ||
+    typeof delivery.key_configured !== "boolean" ||
+    !Array.isArray(view.google_native_clients)
+  )
+    throw new Error("Invalid provider settings");
+  return {
+    revision: integer(view.revision),
+    nativeGoogleConfigured: view.google_native_clients.length > 0,
+    apple: {
+      configured: apple.enabled,
+      clientID: text(apple.client_id),
+      nativeClientIDs: texts(apple.native_client_ids),
+      teamID: text(apple.team_id),
+      keyID: text(apple.key_id),
+      redirectURI: text(apple.redirect_uri),
+      keyConfigured: apple.key_configured,
+    },
+    invitationURL:
+      delivery.password_invitation_url === undefined
+        ? ""
+        : text(delivery.password_invitation_url),
+    emailDeliveryConfigured:
+      text(delivery.server_address) !== "" && delivery.key_configured,
   };
 }
 /** @param {string} id */
@@ -135,7 +219,7 @@ export class Client {
     this.origin = origin;
   }
   /** @param {string} method @param {string} path @param {AbortSignal} signal @param {unknown} [body] @param {string} [etag] @param {string} [key] */
-  async request(method, path, signal, body, etag, key) {
+  async send(method, path, signal, body, etag, key) {
     /** @type {Record<string,string>} */ const headers = {};
     if (method !== "GET") {
       headers["X-TAuth-CSRF"] = "1";
@@ -143,7 +227,7 @@ export class Client {
     }
     if (etag) headers["If-Match"] = etag;
     if (key) headers["Idempotency-Key"] = key;
-    const response = await fetch(this.origin + path, {
+    return fetch(this.origin + path, {
       method,
       headers,
       credentials: "include",
@@ -151,6 +235,10 @@ export class Client {
       signal,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+  }
+  /** @param {string} method @param {string} path @param {AbortSignal} signal @param {unknown} [body] @param {string} [etag] @param {string} [key] */
+  async request(method, path, signal, body, etag, key) {
+    const response = await this.send(method, path, signal, body, etag, key);
     const value = object(await response.json());
     if (!response.ok)
       throw new RequestError(
@@ -200,19 +288,100 @@ export class Client {
   /** @param {AbortSignal} signal */
   async bootstrap(signal) {
     const { value } = await this.request("GET", PATHS.bootstrap, signal);
+    return consoleBootstrap(value, location.origin);
+  }
+  /** @param {AbortSignal} signal @returns {Promise<SignInMethod[]>} */
+  async ownerSignInMethods(signal) {
+    const value = await this.authRequest(
+      "GET",
+      OWNER_AUTH_PATHS.account,
+      signal,
+      "Your sign-in methods could not load.",
+    );
+    const methods = texts(value.sign_in_methods);
     if (
-      value.tenant_id !== "tauth-console" ||
-      value.console_origin !== location.origin
+      !methods.every((method) =>
+        SIGN_IN_METHODS.some((item) => item === method),
+      )
     )
-      throw new Error("Console origin does not match bootstrap");
-    return {
-      tenantId: "tauth-console",
-      clientId: text(value.google_web_client_id),
-    };
+      throw new Error("Invalid owner sign-in methods");
+    return /** @type {SignInMethod[]} */ (methods);
+  }
+  /** @param {SignInMethod} provider @param {{method:"google", google_id_token:string, nonce_token:string}|{method:"password", email:string, password:string}} proof @param {AbortSignal} signal */
+  async authorizeOwnerLink(provider, proof, signal) {
+    await this.authRequest(
+      "POST",
+      OWNER_AUTH_PATHS.linkAuthorizations,
+      signal,
+      "Confirmation failed. Use a sign-in method already linked to this owner account.",
+      { provider, ...proof },
+    );
+  }
+  /** @param {"link"|"confirmation"|"link-confirmation"} purpose @param {string} returnTo @param {AbortSignal} signal @param {{reauthentication_id?:string, provider?:SignInMethod}} [options] */
+  async authorizeApple(purpose, returnTo, signal, options = {}) {
+    const value = await this.authRequest(
+      "POST",
+      OWNER_AUTH_PATHS.appleAuthorizations,
+      signal,
+      "Apple sign-in could not start.",
+      {
+        purpose,
+        return_to: returnTo,
+        ...options,
+      },
+    );
+    const url = new URL(text(value.authorization_url));
+    if (
+      url.origin !== "https://appleid.apple.com" ||
+      url.pathname !== "/auth/authorize" ||
+      url.username ||
+      url.password ||
+      url.hash
+    )
+      throw new Error("Invalid Apple sign-in destination");
+    return url.href;
+  }
+  /** @param {string} id @param {AbortSignal} signal */
+  async linkApple(id, signal) {
+    await this.authRequest(
+      "POST",
+      OWNER_AUTH_PATHS.appleLinks,
+      signal,
+      "Apple sign-in could not be linked. If it belongs to another owner account, use a different Apple account.",
+      { link_id: id },
+    );
+  }
+  /** @param {string} id @param {string} email @param {string} password @param {AbortSignal} signal */
+  async confirmPassword(id, email, password, signal) {
+    await this.authRequest(
+      "POST",
+      OWNER_AUTH_PATHS.passwordConfirmations,
+      signal,
+      "Confirmation failed. Check the email and password linked to your owner account.",
+      { reauthentication_id: id, email, password },
+    );
+  }
+  /** @param {string} method @param {string} path @param {AbortSignal} signal @param {string} message @param {unknown} [body] */
+  async authRequest(method, path, signal, message, body) {
+    const response = await this.send(method, path, signal, body);
+    if (!response.ok)
+      throw new RequestError(
+        response.status,
+        "console.owner_authentication_failed",
+        response.status === 429
+          ? "Too many attempts. Wait and try again."
+          : message,
+      );
+    return response.status === 204 ? null : object(await response.json());
   }
   /** @param {AbortSignal} signal */
   async enroll(signal) {
     const { value } = await this.request("PUT", PATHS.owner, signal);
+    return ownerAccount(value);
+  }
+  /** @param {AbortSignal} signal */
+  async readOwnerAccount(signal) {
+    const { value } = await this.request("GET", PATHS.owner, signal);
     return ownerAccount(value);
   }
   /** @param {string} id @param {AbortSignal} signal */
@@ -237,17 +406,21 @@ export function configurationETag(revision) {
 }
 /** @returns {Promise<Client>} */
 export async function loadClient() {
-  const response = await fetch("./runtime.json", { cache: "no-store" });
+  const response = await fetch(new URL("./runtime.json", import.meta.url), {
+    cache: "no-store",
+  });
   if (!response.ok) throw new Error("Runtime configuration is unavailable");
   const v = object(await response.json());
   return new Client(text(v.api_origin));
 }
 
-/** @typedef {{tenant_id:string,revision:number,api_base_url:string,frontend_origins:string[],google_web_client_id:string,script_url:string,session_cookie_name:string,session_ttl:string,browser_html:string,backend_configuration:Record<string,string>,auth_routes:string[]}} IntegrationView */
+/** @typedef {{tenant_id:string,revision:number,api_base_url:string,frontend_origins:string[],google_web_client_id:string,script_url:string,session_cookie_name:string,session_ttl:string,browser_html:string,backend_configuration:Record<string,string>,auth_routes:string[],setup_check_available:boolean}} IntegrationView */
 /** @param {unknown} value @returns {IntegrationView} */
 export function integrationView(value) {
   const v = object(value);
   const backend = object(v.backend_configuration);
+  if (typeof v.setup_check_available !== "boolean")
+    throw new Error("Setup check availability is missing");
   return {
     tenant_id: text(v.tenant_id),
     revision: integer(v.revision),
@@ -262,6 +435,7 @@ export function integrationView(value) {
       Object.entries(backend).map(([key, value]) => [key, text(value)]),
     ),
     auth_routes: texts(v.auth_routes),
+    setup_check_available: v.setup_check_available,
   };
 }
 /** @param {unknown} value */
@@ -364,12 +538,27 @@ export function invitation(value) {
     result.notification_id = text(item.notification_id);
   return result;
 }
-/** @param {unknown} value @returns {{enabled:boolean,items:Invitation[]}} */
+const INVITATION_REQUIREMENTS = /** @type {const} */ ([
+  "configuration_inactive",
+  "password_disabled",
+  "invitation_url_required",
+  "email_delivery_required",
+]);
+/** @typedef {typeof INVITATION_REQUIREMENTS[number]} InvitationRequirement */
+/** @typedef {{enabled:boolean,items:Invitation[],unavailable_reason?:InvitationRequirement}} InvitationList */
+/** @param {unknown} value @returns {InvitationList} */
 export function invitationList(value) {
   const result = object(value);
   if (typeof result.enabled !== "boolean" || !Array.isArray(result.items))
     throw new Error("Invalid invitation list");
-  return { enabled: result.enabled, items: result.items.map(invitation) };
+  const items = result.items.map(invitation);
+  if (result.enabled) return { enabled: true, items };
+  const reason = /** @type {InvitationRequirement} */ (
+    result.unavailable_reason
+  );
+  if (!INVITATION_REQUIREMENTS.includes(reason))
+    throw new Error("Invalid invitation setup requirement");
+  return { enabled: false, items, unavailable_reason: reason };
 }
 /** @param {Invitation} item @param {number} now @returns {keyof typeof INVITATION_STATUSES} */
 export function invitationStatus(item, now) {

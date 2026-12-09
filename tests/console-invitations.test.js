@@ -114,12 +114,13 @@ test('late send completion cannot populate another tenant or erase its draft', a
 });
 
 test('disabled tenants cannot send and authentication failure clears protected invitation state', async () => {
-  const { view, calls } = await harness({ read: async () => ({ enabled: false, items: [] }) });
+  const { view, calls } = await harness({ read: async () => ({ enabled: false, unavailable_reason: 'password_disabled', items: [] }) });
   await view.select('tenant-a', new AbortController().signal);
   await view.setVisible(true);
   view.setEmail('reader@example.test');
   await view.send();
   assert.equal(calls.length, 0);
+  assert.equal(view.state.unavailable_reason, 'password_disabled');
   const failed = await harness({ read: async () => { throw { status: 401, message: 'Sign in again' }; } });
   await failed.view.select('tenant-a', new AbortController().signal);
   await failed.view.setVisible(true);
@@ -131,6 +132,10 @@ test('invitation resource validation keeps safe fields and derives accepted and 
   const { invitation, invitationList, invitationStatus } = await moduleFrom('client.js');
   assert.deepEqual(invitation({ ...resource(), token: 'secret', password: 'secret' }), resource());
   assert.deepEqual(invitationList({ enabled: true, items: [resource()] }), { enabled: true, items: [resource()] });
+  assert.deepEqual(invitationList({ enabled: false, unavailable_reason: 'email_delivery_required', items: [resource()] }), {
+    enabled: false, unavailable_reason: 'email_delivery_required', items: [resource()],
+  });
+  assert.throws(() => invitationList({ enabled: false, unavailable_reason: 'unsupported_reason', items: [] }));
   assert.throws(() => invitationList({ enabled: 'yes', items: [] }));
   assert.throws(() => invitation(resource({ delivery_status: 'made-up' })));
   assert.throws(() => invitation(resource({ expires_at: 'invalid' })));

@@ -16,7 +16,7 @@ const puppeteer = require('puppeteer');
       } else void request.continue();
     });
     await page.goto(`http://localhost:${process.env.TAUTH_LOCAL_WEB_PORT || 8081}/app/`);
-    await page.waitForFunction(() => document.querySelector('#notice')?.textContent === 'Sign in to manage your tenants.');
+    await page.waitForFunction(() => document.querySelector('#signed-out')?.hidden === false && document.querySelector('#notice')?.hidden === true);
     assert.equal(await page.title(), 'TAuth · Tenant workspace');
     const origins = await page.evaluate(async () => {
       const {Client} = await import('/app/client.js');

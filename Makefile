@@ -130,7 +130,7 @@ test-gateway-provisioning:
 
 .PHONY: test-console-browser
 test-console-browser:
-	TAUTH_CONSOLE_BROWSER=1 $(GO) test ./cmd/server -run '^TestConsoleBrowserWorkspace$$' -count=1 -v
+	TAUTH_CONSOLE_BROWSER=1 $(GO) test ./cmd/server -run '^TestConsole(BrowserWorkspace|OwnerSignInBrowser)$$' -count=1 -v
 
 .PHONY: format-console test-console-pages
 format-console:

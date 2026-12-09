@@ -185,6 +185,9 @@ func runServer(command *cobra.Command, arguments []string) error {
 	if userStoreErr != nil {
 		return userStoreErr
 	}
+	if err := persistentUserStore.BackfillConsoleGoogleAttestations(shutdownContext, appconfig.DefaultJWTIssuer); err != nil {
+		return err
+	}
 	userStore = persistentUserStore
 	passwordCredentialStore = persistentUserStore
 	logger.Info("using persistent user store", zap.String("driver", persistentUserStore.Driver()))
@@ -274,7 +277,7 @@ func runServer(command *cobra.Command, arguments []string) error {
 	defer authkit.ProvideMetrics(nil)
 
 	publisher := &runtimePublisher{}
-	deps := &runtimeDependencies{serviceContext: shutdownContext, config: appConfig, logger: logger, users: userStore, refresh: refreshStore, passwords: passwordCredentialStore, nonce: persistentNonceStore, oauth: persistentOAuthStore, github: githubTransactions, provider: appleRevoker, store: managementStore, console: consoleTenant}
+	deps := &runtimeDependencies{serviceContext: shutdownContext, config: appConfig, logger: logger, users: persistentUserStore, refresh: refreshStore, passwords: passwordCredentialStore, nonce: persistentNonceStore, oauth: persistentOAuthStore, github: githubTransactions, provider: appleRevoker, store: managementStore, console: consoleTenant}
 	builder := func(ctx context.Context, config tenants.Config) (controlplane.PreparedRuntime, error) {
 		snapshot, err := deps.build(ctx, config)
 		if err != nil {
@@ -282,7 +285,7 @@ func runServer(command *cobra.Command, arguments []string) error {
 		}
 		return &preparedSnapshot{publisher: publisher, snapshot: snapshot}, nil
 	}
-	deps.management = controlplane.NewManagement(managementStore, builder, lookupManagementTXT, controlplane.NewIntegration(validator, persistentUserStore, consoleTenant.GoogleWebClientID, appconfig.DefaultJWTIssuer, controlplane.NewSetupChecker(persistentNonceStore, managementSetupNetwork())), managementNow)
+	deps.management = controlplane.NewManagement(managementStore, builder, lookupManagementTXT, controlplane.NewIntegration(validator, persistentUserStore, controlplane.NewSetupChecker(persistentNonceStore, managementSetupNetwork())), managementNow)
 	if invitations, ok := passwordCredentialStore.(authkit.PasswordInvitationStore); ok {
 		mailLogger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		deps.management.SetInvitations(invitations, func(ctx context.Context, delivery tenants.FileEmailDelivery, request authkit.EmailChallengeRequest, tenantName string) (authkit.PasswordInvitationDeliveryStatus, string) {
@@ -380,12 +383,10 @@ func seedPasswordUsers(ctx context.Context, tenantConfig tenants.Config, userSto
 		return nil
 	}
 	for _, tenant := range tenantConfig.Tenants() {
-		if !tenant.PasswordAuthEnabled() {
-			continue
-		}
 		tenantID := string(tenant.ID())
-		configuredEmails := make([]string, 0, len(tenant.PasswordUsers()))
-		for _, passwordUser := range tenant.PasswordUsers() {
+		configuredUsers := tenant.PasswordUsers()
+		configuredEmails := make([]string, 0, len(configuredUsers))
+		for _, passwordUser := range configuredUsers {
 			configuredEmails = append(configuredEmails, passwordUser.Email())
 			credentialErr := passwordCredentialStore.UpsertPasswordCredential(ctx, tenantID, authkit.PasswordCredentialSeed{
 				UserEmail:    passwordUser.Email(),

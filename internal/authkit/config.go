@@ -82,6 +82,7 @@ type NativeGoogleClientConfig struct {
 type AppleOAuthConfig struct {
 	NotificationAudience  string
 	Enabled               bool
+	SignInDisabled        bool
 	ClientID              string
 	NativeClientIDs       []string
 	TeamID                string
@@ -92,4 +93,8 @@ type AppleOAuthConfig struct {
 	AuthorizationEndpoint string
 	TokenEndpoint         string
 	JWKSURL               string
+}
+
+func (configuration AppleOAuthConfig) signInEnabled() bool {
+	return configuration.Enabled && !configuration.SignInDisabled
 }

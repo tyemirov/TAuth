@@ -8,6 +8,7 @@
       name="description"
       content="Manage application sign-in, domains, and tenant integration."
     />
+    <meta name="robots" content="noindex, follow" />
     <link rel="stylesheet" href="./vendor/mpr-ui.css" />
     <link rel="stylesheet" href="./workspace.css" />
     <script src="/tauth.js"></script>
@@ -16,8 +17,8 @@
   </head>
   <body>
     <mpr-header id="console-header">
-      <a slot="brand" href="/app/">TAuth</a
-      ><mpr-user
+      <a slot="brand" href="/">TAuth</a>
+      <mpr-user
         id="console-user"
         slot="aux"
         display-mode="avatar"
@@ -26,15 +27,31 @@
       ></mpr-user>
     </mpr-header>
     <main>
-      <div id="notice" role="status" aria-live="polite">Loading workspace…</div>
-      <section id="signed-out">
-        <p class="eyebrow">Application authentication</p>
-        <h1>Your applications. Your sign-in settings.</h1>
-        <p>
-          Sign in with Google through the account control to manage your
-          tenants.
-        </p>
-        <a href="/">Read the documentation</a>
+      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <section id="signed-out" aria-labelledby="product-heading">
+        <div>
+          <h1 id="product-heading">Authentication for web and native apps</h1>
+          <p>
+            Give your users sign-in with email and password, Google, Apple, or
+            GitHub. Run TAuth on your own infrastructure with separate accounts,
+            sessions, and sign-in settings for each tenant.
+          </p>
+          <div class="product-links">
+            <a class="product-link-primary" href="/">Explore TAuth</a>
+            <a href="/usage.html">Read the integration guide</a>
+          </div>
+        </div>
+        <aside
+          class="console-overview"
+          aria-labelledby="console-overview-title"
+        >
+          <h2 id="console-overview-title">Tenant console</h2>
+          <ul>
+            <li>Group development and production tenants under each App.</li>
+            <li>Control sign-in methods and session expiry per tenant.</li>
+            <li>Connect your frontend and API using integration examples.</li>
+          </ul>
+        </aside>
       </section>
       <section id="workspace" hidden aria-label="Tenant workspace">
         <aside class="app-rail" aria-label="Apps and tenants">
@@ -47,6 +64,7 @@
         </aside>
         <section id="empty" hidden>
           <div id="empty-app-heading" class="identity-name" hidden>
+            <span class="app-icon" aria-hidden="true"></span>
             <h2 id="empty-app-name"></h2>
             <button
               type="button"
@@ -68,35 +86,56 @@
         </section>
         <article id="tenant-detail" hidden>
           <header class="tenant-heading">
-            <div class="identity-heading">
-              <div class="identity-name">
-                <span id="selected-app-name"></span>
-                <button
-                  type="button"
-                  id="rename-app"
-                  class="icon-button"
-                  aria-label="Rename App"
-                  title="Rename App"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m16 3 5 5-12 12-6 1 1-6Z M13 6l5 5" />
-                  </svg>
-                </button>
+            <div>
+              <div class="identity-heading">
+                <div class="identity-name">
+                  <span class="app-icon" aria-hidden="true"></span>
+                  <span id="selected-app-name"></span>
+                  <button
+                    type="button"
+                    id="rename-app"
+                    class="icon-button"
+                    aria-label="Rename App"
+                    title="Rename App"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m16 3 5 5-12 12-6 1 1-6Z M13 6l5 5" />
+                    </svg>
+                  </button>
+                </div>
+                <span class="identity-separator" aria-hidden="true">/</span>
+                <div class="identity-name">
+                  <span class="tenant-icon" aria-hidden="true"></span>
+                  <h2 id="tenant-name" tabindex="-1"></h2>
+                  <button
+                    type="button"
+                    id="rename"
+                    class="icon-button"
+                    aria-label="Rename tenant"
+                    title="Rename tenant"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m16 3 5 5-12 12-6 1 1-6Z M13 6l5 5" />
+                    </svg>
+                  </button>
+                </div>
+                <span
+                  id="tenant-environment"
+                  class="tenant-environment"
+                  hidden
+                ></span>
               </div>
-              <span class="identity-separator" aria-hidden="true">/</span>
-              <div class="identity-name">
-                <h2 id="tenant-name" tabindex="-1"></h2>
+              <div class="tenant-identifier">
+                <span>Tenant ID</span>
+                <code id="tenant-id"></code>
                 <button
                   type="button"
-                  id="rename"
-                  class="icon-button"
-                  aria-label="Rename tenant"
-                  title="Rename tenant"
+                  id="copy-tenant-id"
+                  aria-label="Copy tenant ID"
                 >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m16 3 5 5-12 12-6 1 1-6Z M13 6l5 5" />
-                  </svg>
+                  Copy
                 </button>
+                <span id="tenant-id-status" role="status"></span>
               </div>
             </div>
             <button
@@ -112,148 +151,292 @@
           </header>
           <nav id="sections" aria-label="Tenant sections">
             <button data-section="configuration">Configuration</button>
-            <button data-section="integration">Integration</button>
             <button data-section="invitations">Invitations</button>
           </nav>
           <form id="configuration" aria-busy="false">
             <section data-panel="configuration">
-              <p id="next-step"></p>
-              <div class="configuration-fields">
-                <section aria-label="Application addresses">
-                  <h3>Application addresses</h3>
-                  <label for="frontend-origins"
-                    >Frontend origins, one per line</label
-                  ><textarea
-                    id="frontend-origins"
-                    rows="3"
-                    aria-describedby="origins-help"
-                  ></textarea>
-                  <p id="origins-help">
-                    Use exact origins, such as https://app.example.com. Include
-                    the port for local development.
-                  </p>
-                  <label for="api-base">Customer API origin</label
-                  ><input id="api-base" type="url" /><label class="check"
-                    ><input id="local-development" type="checkbox" />Local
-                    development with an explicit tenant header</label
-                  >
-                </section>
-                <section aria-label="Google sign-in">
-                  <h3>Google sign-in</h3>
-                  <label for="google-client">Google web client ID</label
-                  ><input id="google-client" autocomplete="off" />
-                  <p>
-                    In the Google Cloud client, add these Authorized JavaScript
-                    origins:
-                  </p>
-                  <pre id="google-origins"></pre>
-                  <p id="provider-summary"></p>
-                </section>
-              </div>
-              <details id="password-policy-settings">
-                <summary>Password policy</summary>
-                <label for="password-minimum-length">Minimum characters</label>
-                <input
-                  id="password-minimum-length"
-                  type="number"
-                  min="0"
-                  max="1024"
-                  step="1"
-                  aria-describedby="password-policy-help"
-                />
-                <label class="check"
-                  ><input id="password-character-mix" type="checkbox" />Require
-                  uppercase, lowercase, a number, and a symbol</label
-                >
-                <p id="password-policy-help">
-                  Leave the minimum blank and character requirements unchecked
-                  to accept any nonempty password. Changes apply when a password
-                  is created or changed.
-                </p>
-              </details>
-              <details id="session-settings">
-                <summary>Session settings</summary>
-                <div class="lifetime-fields">
-                  <div>
-                    <label for="session-ttl">Session lifetime</label
-                    ><input
-                      id="session-ttl"
-                      required
-                      aria-describedby="session-help"
-                    />
-                    <p id="session-help">Use 1m through 1h.</p>
-                  </div>
-                  <div>
-                    <label for="refresh-ttl">Refresh lifetime</label
-                    ><input
-                      id="refresh-ttl"
-                      required
-                      aria-describedby="refresh-help"
-                    />
-                    <p id="refresh-help">
-                      Use a duration no longer than 2160h (90 days).
-                    </p>
-                  </div>
-                </div>
-              </details>
-            </section>
-            <section data-panel="integration" hidden>
-              <h3>Browser and backend</h3>
-              <p class="metadata">Tenant ID: <code id="tenant-id"></code></p>
-              <p>
-                The browser credential callback sends its nonce and ID token to
-                your customer API at <code>/auth/google</code>.
-              </p>
-
-              <div id="key-export-ready" hidden>
-                <h4>Backend session key</h4>
-                <p>
-                  Export the active tenant's session key for your backend secret
-                  store. Use your Google account to confirm this operation.
-                </p>
-                <button type="button" id="export-session-key">
-                  Export session key
+              <div id="configuration-status" hidden>
+                <p id="next-step"></p>
+                <button id="activate-configuration" type="button" hidden>
+                  Activate configuration
                 </button>
               </div>
-              <div id="integration-content">
-                <p id="integration-status">
-                  Set the customer API origin for browser examples and setup
-                  checks.
-                </p>
-                <div id="integration-ready" hidden>
-                  <h4>Browser</h4>
-                  <p>
-                    Save this complete page as your browser example. It contains
-                    public settings only.
+              <fieldset id="editable-configuration">
+                <section
+                  class="configuration-group"
+                  aria-labelledby="application-title"
+                >
+                  <h3 id="application-title">Application</h3>
+                  <div class="setting-fields application-fields">
+                    <div>
+                      <label for="frontend-origins">Frontend origins</label>
+                      <textarea
+                        id="frontend-origins"
+                        rows="2"
+                        aria-describedby="origins-help"
+                      ></textarea>
+                      <p id="origins-help" class="field-hint">
+                        One exact origin per line. Include the port for local
+                        development.
+                      </p>
+                    </div>
+                    <div>
+                      <label for="api-base">Customer API origin</label>
+                      <input id="api-base" type="url" />
+                    </div>
+                    <div>
+                      <label class="check">
+                        <input id="local-development" type="checkbox" />
+                        Local development with an explicit tenant header
+                      </label>
+                    </div>
+                  </div>
+                </section>
+                <section
+                  class="configuration-group"
+                  aria-labelledby="google-title"
+                >
+                  <div class="provider-heading">
+                    <h3 id="google-title">Google sign-in</h3>
+                    <label class="check provider-switch">
+                      <input
+                        id="google-sign-in"
+                        type="checkbox"
+                        role="switch"
+                        aria-labelledby="google-title"
+                        disabled
+                      />
+                      Allow sign-in
+                    </label>
+                  </div>
+                  <div class="setting-fields">
+                    <div>
+                      <label for="google-client">Google web client ID</label>
+                      <input id="google-client" autocomplete="off" />
+                    </div>
+                    <div>
+                      <p id="google-origins-label" class="field-label">
+                        Authorized JavaScript origins
+                      </p>
+                      <pre
+                        id="google-origins"
+                        aria-labelledby="google-origins-label"
+                      ></pre>
+                    </div>
+                  </div>
+                </section>
+                <section
+                  class="configuration-group"
+                  aria-labelledby="password-title"
+                >
+                  <div class="provider-heading">
+                    <h3 id="password-title">Email and password</h3>
+                    <label class="check provider-switch">
+                      <input
+                        id="password-sign-in"
+                        type="checkbox"
+                        role="switch"
+                        aria-labelledby="password-title"
+                      />
+                      Allow sign-in
+                    </label>
+                  </div>
+                  <details id="invitation-delivery">
+                    <summary>Invitation delivery</summary>
+                    <dl class="provider-settings" id="delivery-settings" hidden>
+                      <div>
+                        <dt>Invitation setup URL</dt>
+                        <dd id="invitation-url"></dd>
+                      </div>
+                      <div>
+                        <dt>Pingwin email delivery</dt>
+                        <dd id="invitation-email-delivery"></dd>
+                      </div>
+                    </dl>
+                    <p>
+                      <a
+                        href="https://github.com/tyemirov/TAuth/blob/master/docs/tenant-console-operations.md#account-invitations"
+                        >Set up invitation delivery</a
+                      >
+                    </p>
+                  </details>
+                </section>
+                <section
+                  class="configuration-group"
+                  aria-labelledby="apple-title"
+                >
+                  <div class="provider-heading">
+                    <h3 id="apple-title">Apple sign-in</h3>
+                    <label class="check provider-switch">
+                      <input
+                        id="apple-sign-in"
+                        type="checkbox"
+                        role="switch"
+                        aria-labelledby="apple-title"
+                        aria-describedby="apple-settings-status"
+                        disabled
+                      />
+                      Allow sign-in
+                    </label>
+                  </div>
+                  <p
+                    id="apple-settings-status"
+                    class="field-hint"
+                    role="status"
+                  ></p>
+                  <details id="apple-settings">
+                    <summary>Apple setup</summary>
+                    <dl
+                      class="provider-settings"
+                      id="apple-identity-settings"
+                      hidden
+                    >
+                      <div>
+                        <dt>Services ID</dt>
+                        <dd id="apple-client-id"></dd>
+                      </div>
+                      <div>
+                        <dt>Native app IDs</dt>
+                        <dd id="apple-native-clients"></dd>
+                      </div>
+                      <div>
+                        <dt>Team ID</dt>
+                        <dd id="apple-team-id"></dd>
+                      </div>
+                      <div>
+                        <dt>Key ID</dt>
+                        <dd id="apple-key-id"></dd>
+                      </div>
+                      <div>
+                        <dt>Redirect URI</dt>
+                        <dd id="apple-redirect-uri"></dd>
+                      </div>
+                      <div>
+                        <dt>Private key</dt>
+                        <dd id="apple-private-key"></dd>
+                      </div>
+                    </dl>
+                    <p>
+                      <a
+                        href="https://github.com/tyemirov/TAuth/blob/master/docs/tenant-console-operations.md#native-providers-and-email-delivery"
+                        >Configure Apple credentials</a
+                      >
+                    </p>
+                  </details>
+                </section>
+                <details
+                  id="password-policy-settings"
+                  class="configuration-group"
+                >
+                  <summary>Password policy</summary>
+                  <label for="password-minimum-length"
+                    >Minimum characters</label
+                  >
+                  <input
+                    id="password-minimum-length"
+                    type="number"
+                    min="0"
+                    max="1024"
+                    step="1"
+                    aria-describedby="password-policy-help"
+                  />
+                  <label class="check"
+                    ><input
+                      id="password-character-mix"
+                      type="checkbox"
+                    />Require uppercase, lowercase, a number, and a
+                    symbol</label
+                  >
+                  <p id="password-policy-help">
+                    Leave the minimum blank and character requirements unchecked
+                    to accept any nonempty password. Changes apply when a
+                    password is created or changed.
                   </p>
-                  <pre id="browser-example"></pre>
-                  <h4>Backend</h4>
+                </details>
+                <details id="session-settings" class="configuration-group">
+                  <summary>Session settings</summary>
+                  <div class="lifetime-fields">
+                    <div>
+                      <label for="session-ttl">Session lifetime</label
+                      ><input
+                        id="session-ttl"
+                        required
+                        aria-describedby="session-help"
+                      />
+                      <p id="session-help">Use 1m through 1h.</p>
+                    </div>
+                    <div>
+                      <label for="refresh-ttl">Refresh lifetime</label
+                      ><input
+                        id="refresh-ttl"
+                        required
+                        aria-describedby="refresh-help"
+                      />
+                      <p id="refresh-help">
+                        Use a duration no longer than 2160h (90 days).
+                      </p>
+                    </div>
+                  </div>
+                </details>
+              </fieldset>
+              <details id="integration-settings" class="configuration-group">
+                <summary>Browser and backend integration</summary>
+
+                <div id="key-export-ready" hidden>
+                  <h4>Backend session key</h4>
                   <p>
-                    Use the
-                    <a
-                      href="https://github.com/tyemirov/TAuth/tree/master/examples/tenant-app"
-                      >runnable Go customer API example</a
-                    >. Set the public values below and install the exported key
-                    in its secret store.
+                    Export the active tenant's session key for your backend
+                    secret store. Confirm with a sign-in method linked to your
+                    owner account.
                   </p>
-                  <pre id="backend-example"></pre>
-                  <p>
-                    Proxy these exact auth routes and /me to TAuth. The customer
-                    API binds the tenant and uses host-only cookies.
-                  </p>
-                  <pre id="proxy-routes"></pre>
-                  <h4>Setup check</h4>
-                  <p>
-                    Check the verified API destination, tenant binding, CORS,
-                    and signed-out routes. Complete a browser sign-in
-                    separately.
-                  </p>
-                  <button type="button" id="run-setup-check">
-                    Run setup check
+                  <button type="button" id="export-session-key">
+                    Export session key
                   </button>
-                  <pre id="setup-result" role="status"></pre>
                 </div>
-              </div>
+                <div id="integration-content">
+                  <p id="integration-status">
+                    Set the customer API origin for backend settings and setup
+                    checks.
+                  </p>
+                  <div id="integration-ready" hidden>
+                    <section id="integration-browser-example" hidden>
+                      <h4>Google browser example</h4>
+                      <p>
+                        Save this example as an HTML page. It sends the Google
+                        credential to your customer API at
+                        <code>/auth/google</code>.
+                      </p>
+                      <pre id="browser-example"></pre>
+                    </section>
+                    <h4>Backend</h4>
+                    <p>
+                      Set these values and install the exported key in your
+                      backend's secret store. See the
+                      <a
+                        href="https://github.com/tyemirov/TAuth/tree/master/examples/tenant-app#start-the-customer-api"
+                        >Go example for session validation</a
+                      >.
+                    </p>
+                    <pre id="backend-example"></pre>
+                    <p>
+                      Proxy these routes to TAuth. The customer API binds the
+                      tenant and uses host-only cookies.
+                    </p>
+                    <pre id="proxy-routes"></pre>
+                    <h4>Setup check</h4>
+                    <p id="setup-check-guidance"></p>
+                    <button
+                      type="button"
+                      id="run-setup-check"
+                      aria-describedby="setup-check-guidance"
+                      disabled
+                    >
+                      Run setup check
+                    </button>
+                    <pre id="setup-result" role="status"></pre>
+                  </div>
+                </div>
+              </details>
             </section>
             <div id="save-actions">
               <p id="field-error" role="alert"></p>
@@ -266,10 +449,10 @@
             aria-labelledby="invitations-title"
           >
             <h3 id="invitations-title">Invitations</h3>
-            <p id="invitations-unavailable">
-              Invitations are unavailable for this tenant. Activate its password
-              sign-in, invitation URL, and email delivery settings.
-            </p>
+            <div id="invitations-unavailable" hidden>
+              <p id="invitations-requirement" role="status"></p>
+              <button type="button" id="invitation-setup-action"></button>
+            </div>
             <form id="invitation-form" aria-busy="false">
               <label for="invitation-email">Recipient email</label>
               <div class="invitation-action">
@@ -338,11 +521,19 @@
         </div>
       </form>
     </dialog>
-    <dialog id="tenant-dialog">
+    <dialog id="tenant-dialog" aria-labelledby="dialog-title">
       <form id="tenant-form">
         <h2 id="dialog-title">Create tenant</h2>
         <label for="new-name">Name</label
         ><input id="new-name" required maxlength="120" />
+        <label for="new-environment"
+          >Environment <span class="field-hint">(optional)</span></label
+        >
+        <input
+          id="new-environment"
+          maxlength="40"
+          placeholder="Web production"
+        />
         <fieldset id="new-authentication">
           <label for="new-origin">Application origin</label>
           <input
@@ -364,7 +555,7 @@
           <button
             type="button"
             data-close
-            aria-label="Dismiss name editor"
+            aria-label="Dismiss tenant creation"
             class="dismiss"
           >
             ×</button
@@ -372,8 +563,8 @@
         </div>
       </form>
     </dialog>
-    <dialog id="suspend-dialog">
-      <h2>Suspend this tenant?</h2>
+    <dialog id="suspend-dialog" aria-labelledby="suspend-title">
+      <h2 id="suspend-title">Suspend this tenant?</h2>
       <p>
         Suspension stops new sign-ins and revokes refresh sessions. Issued
         access tokens can remain valid until expiry.
@@ -384,18 +575,61 @@
         ><button id="confirm-suspend" class="danger">Suspend tenant</button>
       </div>
     </dialog>
+    <dialog id="owner-methods-dialog" aria-labelledby="owner-methods-title">
+      <h2 id="owner-methods-title">Sign-in methods</h2>
+      <ul id="owner-methods-list" aria-label="Linked sign-in methods"></ul>
+      <p id="owner-methods-status" role="status"></p>
+      <div class="owner-method-actions">
+        <button type="button" id="link-google" hidden>Add Google</button>
+        <button type="button" id="link-apple" hidden>Add Apple</button>
+        <button type="button" id="link-password" hidden>
+          Add email sign-in
+        </button>
+      </div>
+      <div id="owner-method-form"></div>
+      <form method="dialog"><button>Done</button></form>
+    </dialog>
     <dialog id="export-dialog" aria-labelledby="export-title">
       <h2 id="export-title">Export backend session key</h2>
       <p id="export-message" role="status"></p>
+      <div
+        id="export-methods"
+        class="owner-method-actions"
+        aria-label="Confirmation method"
+        hidden
+      >
+        <button type="button" id="choose-google" hidden>Google</button>
+        <button type="button" id="choose-apple" hidden>Apple</button>
+        <button type="button" id="choose-password" hidden>
+          Email and password
+        </button>
+      </div>
       <div id="reauth-google"></div>
+      <form id="reauth-password" class="owner-password-form" hidden>
+        <label for="reauth-email">Email linked to this account</label>
+        <input
+          type="email"
+          id="reauth-email"
+          autocomplete="username"
+          required
+        />
+        <label for="reauth-password-input">Password</label>
+        <input
+          type="password"
+          id="reauth-password-input"
+          autocomplete="current-password"
+          required
+        />
+        <button id="confirm-password">Confirm and export</button>
+      </form>
       <div id="export-key-panel" hidden>
         <label for="export-key">Base64 session key</label>
         <pre id="export-key" tabindex="0"></pre>
       </div>
-      <button id="dismiss-export">Clear key</button>
+      <button id="dismiss-export">Cancel</button>
     </dialog>
     <mpr-footer
-      horizontal-links='{"links":[{"label":"Documentation","href":"/"}]}'
+      horizontal-links='{"links":[{"label":"Documentation","href":"/usage.html"}]}'
       sticky="false"
       prefix-text="TAuth by Marco Polo Research Lab"
       theme-control='{"kind":"quadrant","choices":{"topLeft":"default-light","topRight":"sunrise-light","bottomLeft":"default-dark","bottomRight":"forest-dark"}}'

@@ -14,7 +14,7 @@ git ls-files --cached --others --exclude-standard --deduplicate -z -- docker/pag
 tar -xf "${scratch}/source.tar" -C "${scratch}/source"
 artifact="${scratch}/artifact"
 docker build --file "${scratch}/source/docker/pages/Dockerfile" --target pages --output "type=local,dest=${artifact}" "${scratch}/source"
-for asset in index.html tauth.js app/index.html app/workspace.js app/integration.js app/client.js app/runtime.json app/vendor/mpr-ui.js app/vendor/mpr-ui.css; do
+for asset in index.html landing.css usage.html robots.txt sitemap.xml tauth.js app/index.html app/workspace.js app/integration.js app/client.js app/provider-settings.js app/owner-auth.js app/owner-methods.js app/owner-challenge.js app/verify/index.html app/reset/index.html app/link/index.html app/runtime.json app/vendor/mpr-ui.js app/vendor/mpr-ui.css; do
   test -s "${artifact}/${asset}"
 done
 cmp web/tauth.js "${artifact}/tauth.js"
