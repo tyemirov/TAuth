@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0f1114" />
+    <title>TAuth | Integration guide</title>
+    <meta
+      name="description"
+      content="Integrate TAuth with a web app, native client, or protected API. Find provider setup, cookie session handling, and OAuth authorization examples."
+    />
+    <link rel="canonical" href="https://tauth.mprlab.com/usage.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="TAuth | Integration guide" />
+    <meta
+      property="og:description"
+      content="Integrate TAuth with a web app, native client, or protected API. Find provider setup, cookie session handling, and OAuth authorization examples."
+    />
+    <meta property="og:url" content="https://tauth.mprlab.com/usage.html" />
+    <meta name="twitter:card" content="summary" />
+    <link rel="stylesheet" href="./landing.css" />
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-ZDJN6BBQ8Y"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag("js", new Date());
+      gtag("config", "G-ZDJN6BBQ8Y");
+    </script>
+    <script defer src="https://loopaware.mprlab.com/pixel.js?site_id=fe20ae87-c3fc-4347-a76f-dcceb4143e92"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="layout header-inner">
+        <a class="wordmark" href="/">TAuth</a>
+        <nav class="nav" aria-label="Primary">
+          <a href="#quickstart">Quickstart</a>
+          <a href="#integration-guides">Integration topics</a>
+          <a href="#reference">Reference</a>
+        </nav>
+        <a class="action" href="/app/">Tenant console</a>
+      </div>
+    </header>
+
+    <main id="main" class="layout" tabindex="-1">
+      <div class="guide-intro">
+        <h1>TAuth integration guide</h1>
+        <p class="lead">Set up application sign-in, validate first-party sessions, and authorize clients to call protected APIs.</p>
+      </div>
+
+      <section id="quickstart" class="section" aria-labelledby="quickstart-title">
+        <h2 id="quickstart-title">Set up your first tenant</h2>
+        <div class="quickstart guide-setup">
+          <div class="quickstart-command">
+            <h3>Start TAuth locally</h3>
+            <p>Run this command from a TAuth checkout with Docker Compose.</p>
+            <pre><code>make up</code></pre>
+            <a href="https://github.com/tyemirov/TAuth/blob/master/docs/deployment.md#local-development">Read the local setup requirements</a>
+          </div>
+          <div>
+            <ol class="steps">
+              <li><strong>Sign in to the local tenant console.</strong> Visit <a href="http://localhost:8081/app/">localhost:8081/app/</a> and use Google to enroll as an owner.</li>
+              <li><strong>Create an App and tenant.</strong> Enter your application’s frontend origin and Google web client ID.</li>
+              <li><strong>Connect the browser and API.</strong> Set the customer API origin on the same cookie site as your frontend, then use the tenant settings to integrate and validate sessions.</li>
+            </ol>
+            <a href="https://github.com/tyemirov/TAuth/tree/master/examples/tenant-app">Follow the browser and Go API example</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="integration-guides" class="section" aria-labelledby="integration-title">
+        <h2 id="integration-title">Integration topics</h2>
+        <div class="capabilities guide-topics">
+          <article>
+            <h3>Web applications</h3>
+            <p>Configure your API origin and restore browser sessions with <code>tauth.js</code>.</p>
+            <ul>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#4-recommended-integration-tauthjs">Browser helper setup</a></li>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#github-login-setup">GitHub sign-in</a></li>
+            </ul>
+          </article>
+          <article>
+            <h3>Native clients</h3>
+            <p>Use your platform’s provider flow and retain TAuth cookies in the native cookie jar.</p>
+            <ul>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#53-native-installed-app-google-acquisition">Native Google sign-in</a></li>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#54-sign-in-with-apple">Sign in with Apple for web and iOS</a></li>
+            </ul>
+          </article>
+          <article>
+            <h3>Application accounts</h3>
+            <p>Configure email and password sign-in, signup, verification, and recovery for a tenant.</p>
+            <ul>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#55-emailpassword-accounts">Email and password setup</a></li>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/account-lifecycle.md">Account lifecycle</a></li>
+            </ul>
+          </article>
+          <article>
+            <h3>Protected APIs</h3>
+            <p>Validate tenant sessions at your backend or issue scoped OAuth tokens for declared resources.</p>
+            <ul>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#68-validating-sessions-from-other-go-services">Go session validation</a></li>
+              <li><a href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md#56-oauth-resource-authorization">OAuth resource authorization</a></li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <section id="reference" class="section" aria-labelledby="reference-title">
+        <h2 id="reference-title">Complete reference</h2>
+        <p class="reference-links">
+          <a id="reference-source" href="https://github.com/tyemirov/TAuth/blob/master/docs/usage.md">Read the full guide on GitHub</a>
+          <a href="/usage.md">Markdown source</a>
+        </p>
+        <p data-reference-status role="status"></p>
+        <article class="markdown" data-markdown hidden></article>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="layout footer-inner">
+        <p>TAuth by <a href="https://mprlab.com/">Marco Polo Research Lab</a></p>
+        <nav class="nav" aria-label="Project links">
+          <a href="/">Product home</a>
+          <a href="https://github.com/tyemirov/TAuth">GitHub</a>
+          <a href="https://github.com/tyemirov/TAuth/discussions">Discussions</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script type="module">
+      const markdownSource = "/usage.md";
+      const canonicalSource = document.getElementById("reference-source").href;
+      const article = document.querySelector("[data-markdown]");
+      const status = document.querySelector("[data-reference-status]");
+
+      try {
+        const [{ marked }, { default: DOMPurify }, response] = await Promise.all([
+          import("https://cdn.jsdelivr.net/npm/marked@12.0.2/lib/marked.esm.js"),
+          import("https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.es.mjs"),
+          fetch(markdownSource),
+        ]);
+        if (!response.ok) {
+          throw new Error(`Read ${markdownSource} returned HTTP ${response.status}`);
+        }
+        const content = DOMPurify.sanitize(marked.parse(await response.text()), {
+          USE_PROFILES: { html: true },
+          RETURN_DOM_FRAGMENT: true,
+        });
+        content.querySelector("h1").remove();
+        for (const link of content.querySelectorAll("a[href]")) {
+          link.href = new URL(link.getAttribute("href"), canonicalSource);
+        }
+        article.replaceChildren(content);
+        article.hidden = false;
+      } catch (error) {
+        status.textContent = "The inline reference could not load. Use the guide links above.";
+        console.error("Load the TAuth integration reference", error);
+      }
+    </script>
+  </body>
+</html>
