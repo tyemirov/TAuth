@@ -5,7 +5,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B164] Use the service clock for fixture session timestamps
+  I233 validation stopped in `make test-test-fixture-runtime` when the disabled test account received 401 before the account-state check. The fixture signed session claims with the host clock and validated them on the Docker clock.
+  The fixture now takes its token timestamps from the healthy service's HTTP `Date` header. With the test client's clock three seconds ahead, the unchanged fixture failed with 401. The corrected fixture returned the expected responses for active, disabled, and unknown accounts before and after container restart.
+  Final `make ci` passed. Changed file: `tests/test-fixture-runtime.sh`.
+
 - [x] [B163] (P0) {B162} Bootstrap the console in the B162 production database reset
+  I233 supersedes the database reset for the retained v2.2.37 production database.
   The first v2.2.38 deployment on December 9, 2026 stopped with `app_deploy.capability_unhealthy` because `tauth-api` exited at startup. On a database created by v2.2.37, v2.2.38 exits with `control_store.migrate.sqlite: SQL logic error: table apps__temp has no column named UNIQUE (1)`; `docs/deployment.md` requires an empty database for this release. With the database removed as documented, startup still exits with `management.read_console: record not found`, because service startup reads the console tenant and the procedure omits the console bootstrap. `docs/tenant-console-operations.md` also states that production retains its console, and that a missing bootstrap record prevents only console startup.
   Requirements: The production reset procedure moves the earlier database out of the retained volume, bootstraps the console tenant in the empty database with the release image and the service's own configuration and environment, and then runs `make deploy`. It records the console inputs that the reset removes. The console operations guide states that a missing bootstrap record prevents service startup.
   Validation: Rehearse the documented commands with the release image on a database created by v2.2.37: the service fails before the reset and returns HTTP 200 from `/health` after it.
@@ -114,6 +120,12 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files: `internal/authkit` stores, `structured_subquery.go`, and their tests; the `internal/controlplane` models, `store.go`, `schema_order_test.go`, and deleted `schema.go`, `email_transport_bridge.go`, and `retention_audit.go`; `cmd/server/main.go`, `console.go`, and `management_test.go`; deleted `cmd/retentionaudit`; `deployment/migrations`; `Makefile`; `.mprlab/deploy/resources.yml`; `.mprlab/TENANT-CONSOLE.md`; `.mprlab/TERMINOLOGY.md`; `ARCHITECTURE.md`; and `docs/deployment.md`, `docs/application-subjects.md`, `docs/account-lifecycle.md`, and `docs/tenant-console-operations.md`.
 
 ## Improvements
+
+- [x] [I233] (P0) {B162} Migrate the retained v2.2.37 production SQLite database
+  The operator selected a one-time conversion of the retained database to the v2.2.38 schema. This supersedes the empty-database procedure in B163 for this cutover. Preserve tenant and user IDs, owner and provider bindings, password credentials, tenant keys, OAuth grants, and application refresh-token families. Verify the conversion on a consistent snapshot before replacing the live database.
+  On December 9, 2026, the operator-hosted conversion rebuilt the control and refresh tables on a copy with the v2.2.38 ORM models. It authenticated the stored configurations and derived each refresh token's family root. The released image opened the converted production database with the existing server key.
+  Verification covered SQLite integrity and foreign keys, every stored revision reference, encrypted configuration, and a row comparison before production traffic resumed. An interrupted restore retained the entire original database. The live service preserved 21 application tenant IDs, 73 account IDs and their public user IDs, 73 provider links, and both password hashes. Two new refresh tokens had pre-cutover parents and retained the same tenant, user, and family root. Public health and console discovery returned HTTP 200.
+  The private recovery record holds the pre-cutover file set, sealed snapshots, converter source, and results. The service uses its ordinary v2.2.38 startup path. Independent review and final `make ci` passed. Changed documents include `docs/deployment.md` and `docs/tenant-console-operations.md`.
 
 - [x] [I225] Use the standard MPR Lab header and footer on the public site
   The homepage and integration guide use `mpr-header` with the console owner's sign-in methods in place of the "Tenant console" link, and `mpr-footer` with the four-way theme control and the MPR Lab projects menu. An interactive sign-in opens `/app/`. A signed-in visitor reaches the console from the avatar menu. Theme choice is shared with the console. The homepage no longer shows the sign-in flow diagram.
@@ -525,6 +537,7 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Decision (December 9, 2026): TAuth sends through the operator's Pingwin service. Each owner brings any SMTP relay, such as Gmail, SES, or Postmark, through their own Pingwin tenant and enters only that tenant's Pingwin API key and the invitation URL in the console. The operator configures the Pingwin endpoint and deadlines once in the service configuration and can publish a Pingwin key setup page. A direct SMTP sender in TAuth was declined because it would store relay passwords and duplicate Pingwin. Implementation scope: F029.
 
 - [x] [P004] Decide the replacements for SQL that GORM cannot express
+  The operator revised the production database decision on December 9, 2026. I233 retains the v2.2.37 data and derives family roots for the existing refresh tokens.
   Goal: B162 converted every statement that GORM structured APIs can express. The statements below need a schema change, a changed check, or a policy decision. Each item needs a decision before implementation.
   Deliverables:
   1. Refresh-token families in `internal/authkit/database_refresh_store.go`: two `WITH RECURSIVE` updates that lock and revoke a family, and the family cleanup delete. Proposal: add an indexed `root_token_id` column, backfill it once in the refresh schema migration, and raise the refresh schema version. Lock a family with an update of its root token by primary key as the first statement of the transaction, revoke by `root_token_id`, and delete families whose `root_token_id` is not in a subquery of unexpired tokens. The backfill is a bounded data migration and needs an independent architect review and a rehearsal on a copy of the production database.
