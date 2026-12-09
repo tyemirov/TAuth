@@ -426,13 +426,10 @@ tenants:
         enabled: true
       email_verification_ttl: "30m"
       email_delivery:
-        server_address: "pinguin-grpc:50051"
         api_key: "${PINGUIN_TENANT_API_KEY}"
         email_verification_url: "https://app.example.com/verify-email"
         password_reset_url: "https://app.example.com/reset-password"
         password_link_url: "https://app.example.com/link-password"
-        connection_timeout_seconds: 3
-        operation_timeout_seconds: 5
       password_reset_ttl: "15m"
     jwt_signing_key: "demo-signing-key"
     cookie_domain: "demo.example.com"
@@ -459,7 +456,7 @@ Validation rules baked into the loader:
 - `password_auth.enabled` gates `/auth/password/login`. Each configured user requires a normalized email and a supported password hash. The optional `password_auth.policy` governs new password choices.
 - `account_management.enabled` gates account operations. Persistent identity does not depend on this setting.
   Public signup also requires `password_signup.enabled`.
-- Production account management requires complete `email_delivery` settings. The Pingwin API key selects one notification tenant.
+- Production account management requires complete `email_delivery` settings. The service configuration owns the Pingwin address and deadlines. The tenant's Pingwin API key selects one notification tenant and its SMTP relay.
 - Account management requires email delivery. Pingwin messages carry single-use challenge URLs whose tokens are in URL fragments. HTTP responses contain no challenge tokens. Tests use an injected email sender.
 - Each tenant requires a `jwt_signing_key`. The server rejects a missing key.
 - Cookie names are mandatory. Use a different name for each tenant that shares a cookie domain.
@@ -489,7 +486,7 @@ GORM manages the persisted models and applies the current schema at startup.
 Account state and identity links use persistent tables in either account-management state.
 `accounts.account_id` is an internal opaque 128-bit base64url value.
 `accounts.user_id` is the immutable public subject, unique within its tenant.
-New accounts receive opaque public subjects. The completed one-time conversion preserved existing public subjects. See [stable application user IDs](docs/application-subjects.md).
+New accounts receive opaque public subjects. See [stable application user IDs](docs/application-subjects.md).
 
 `account_challenges` stores token digests. Consumption checks tenant, challenge kind, expiry, and unused state in the conditional update that sets `consumed_at_unix`.
 
@@ -511,8 +508,6 @@ A successful completion consumes the request once. A repeated submission cannot 
 `DatabaseRefreshTokenStore` and `DatabaseUserStore` select the GORM dialector from the database URL.
 They use `postgres` or the CGO-free `github.com/glebarez/sqlite` and include operation context in errors.
 The user store creates the current schema for a fresh database.
-An existing unmigrated or inconsistent application-subject relation prevents startup.
-The timestamped deployment migration owns the conversion of existing identity data.
 SQLite accepts absolute paths such as `sqlite:///data/tauth.db` and memory URLs such as `sqlite://file::memory:?cache=shared`.
 It rejects host-prefixed forms such as `sqlite://file:/data/tauth.db`.
 Shared helpers keep token ID and hash derivation consistent across stores.
@@ -577,7 +572,7 @@ Health and public discovery remain available. Explicit local HTTP uses the confi
 ## 9. CLI and Server Lifecycle
 
 - Cobra command `tauth` reads service YAML and active database revisions.
-- `console-bootstrap` installs encrypted console configuration. Normal startup applies current schema migrations to the retained database. See [the deployment lifecycle](docs/deployment.md#production-lifecycle).
+- `console-bootstrap` installs encrypted console configuration. Normal startup creates and updates the schema from the ORM models in the retained database. See [the deployment lifecycle](docs/deployment.md#production-lifecycle).
 - `tauth preflight --config=...` validates configuration and emits a versioned, redacted effective-config report (with dependency readiness) for external validators before launch, built on the shared `github.com/tyemirov/utils/preflight` builder.
 - `tauth doctor <config-paths...>` validates one or more TAuth configurations and reports issues:
   - `--cross-validate`: Check for conflicts across multiple configs (shared origins, signing keys, cookie names).
