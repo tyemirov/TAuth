@@ -555,6 +555,42 @@ input[role="switch"] {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+.console-footer-prefix {
+  display: none;
+}
+.policy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+}
+.policy-row label {
+  margin: 0;
+}
+#password-minimum-length {
+  width: 5.5rem;
+}
+#key-export-ready {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+#key-export-ready > div {
+  flex: 1 1 20rem;
+}
+#key-export-ready h4,
+#key-export-ready p {
+  margin: 0;
+}
+#key-export-ready p {
+  margin-top: 0.15rem;
+  color: var(--muted);
+}
+#integration-status:empty {
+  display: none;
+}
 #apple-settings-status {
   margin: 0 0 0.35rem;
 }

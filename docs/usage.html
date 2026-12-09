@@ -18,7 +18,11 @@
     />
     <meta property="og:url" content="https://tauth.mprlab.com/usage.html" />
     <meta name="twitter:card" content="summary" />
+    <link rel="stylesheet" href="/app/vendor/mpr-ui.css" />
     <link rel="stylesheet" href="./landing.css" />
+    <script src="/tauth.js"></script>
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script type="module" src="./site.js"></script>
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-ZDJN6BBQ8Y"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
@@ -32,17 +36,22 @@
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <header class="site-header">
-      <div class="layout header-inner">
-        <a class="wordmark" href="/">TAuth</a>
-        <nav class="nav" aria-label="Primary">
-          <a href="#quickstart">Quickstart</a>
-          <a href="#integration-guides">Integration topics</a>
-          <a href="#reference">Reference</a>
-        </nav>
-        <a class="action" href="/app/">Tenant console</a>
-      </div>
-    </header>
+    <mpr-header
+      id="site-header"
+      logout-url="/"
+      sign-in-redirect-url="/app/"
+      horizontal-links='{"alignment":"right","links":[{"label":"Quickstart","href":"#quickstart"},{"label":"Integration topics","href":"#integration-guides"},{"label":"Reference","href":"#reference"}]}'
+    >
+      <a slot="brand" href="/">TAuth</a>
+      <mpr-user
+        slot="aux"
+        display-mode="avatar"
+        logout-url="/"
+        logout-label="Sign out"
+        menu-items='[{"label":"Tenant console","href":"/app/"}]'
+      ></mpr-user>
+    </mpr-header>
+    <p id="site-notice" class="site-notice" role="status" aria-live="polite" hidden></p>
 
     <main id="main" class="layout" tabindex="-1">
       <div class="guide-intro">
@@ -119,16 +128,39 @@
       </section>
     </main>
 
-    <footer class="site-footer">
-      <div class="layout footer-inner">
-        <p>TAuth by <a href="https://mprlab.com/">Marco Polo Research Lab</a></p>
-        <nav class="nav" aria-label="Project links">
-          <a href="/">Product home</a>
-          <a href="https://github.com/tyemirov/TAuth">GitHub</a>
-          <a href="https://github.com/tyemirov/TAuth/discussions">Discussions</a>
-        </nav>
-      </div>
-    </footer>
+    <mpr-footer
+      id="site-footer"
+      sticky="false"
+      prefix-class="site-footer-prefix"
+      horizontal-links='{"links":[{"label":"Product home","href":"/"},{"label":"GitHub","href":"https://github.com/tyemirov/TAuth"},{"label":"Discussions","href":"https://github.com/tyemirov/TAuth/discussions"}]}'
+      theme-control='{"kind":"quadrant","choices":{"topLeft":"default-light","topRight":"sunrise-light","bottomLeft":"default-dark","bottomRight":"forest-dark"}}'
+      menu='{"label":"TAuth by Marco Polo Research Lab","placement":"top","sections":[{"id":"mpr-projects","label":"Projects","mode":"static","links":[{"label":"Marco Polo Research Lab","href":"https://mprlab.com"},{"label":"Gravity Notes","href":"https://gravity.mprlab.com"},{"label":"LoopAware","href":"https://loopaware.mprlab.com"},{"label":"Allergy Wheel","href":"https://allergy.mprlab.com"},{"label":"Social Threader","href":"https://threader.mprlab.com"},{"label":"RSVP","href":"https://rsvp.mprlab.com"},{"label":"Countdown Calendar","href":"https://countdown.mprlab.com"},{"label":"LLM Crossword","href":"https://llm-crossword.mprlab.com"},{"label":"Prompt Bubbles","href":"https://prompts.mprlab.com"},{"label":"Wallpapers","href":"https://wallpapers.mprlab.com"}]}]}'
+    >
+      <footer class="site-footer">
+        <div class="layout footer-inner">
+          <details class="site-projects">
+            <summary>TAuth by Marco Polo Research Lab</summary>
+            <ul>
+              <li><a href="https://mprlab.com">Marco Polo Research Lab</a></li>
+              <li><a href="https://gravity.mprlab.com">Gravity Notes</a></li>
+              <li><a href="https://loopaware.mprlab.com">LoopAware</a></li>
+              <li><a href="https://allergy.mprlab.com">Allergy Wheel</a></li>
+              <li><a href="https://threader.mprlab.com">Social Threader</a></li>
+              <li><a href="https://rsvp.mprlab.com">RSVP</a></li>
+              <li><a href="https://countdown.mprlab.com">Countdown Calendar</a></li>
+              <li><a href="https://llm-crossword.mprlab.com">LLM Crossword</a></li>
+              <li><a href="https://prompts.mprlab.com">Prompt Bubbles</a></li>
+              <li><a href="https://wallpapers.mprlab.com">Wallpapers</a></li>
+            </ul>
+          </details>
+          <nav class="nav" aria-label="Project links">
+            <a href="/">Product home</a>
+            <a href="https://github.com/tyemirov/TAuth">GitHub</a>
+            <a href="https://github.com/tyemirov/TAuth/discussions">Discussions</a>
+          </nav>
+        </div>
+      </footer>
+    </mpr-footer>
 
     <script type="module">
       const markdownSource = "/usage.md";

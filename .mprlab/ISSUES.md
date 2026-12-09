@@ -5,6 +5,10 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [ ] [B160] Rerun `make up` against existing local data
+  `make up` stopped with `management.bootstrap_conflict` from `console-bootstrap` when `.cache/tauth-local` already held a bootstrapped console. The services then started only after running the compose step without bootstrap.
+  Validation: A second `make up` on an existing local runtime must start the stack and keep its data.
+
 - [x] [B159] (P0) Declare polling for the post-CI repository read
   `make deploy` stopped after CI with `app_release.source_drift: resolve repository default branch: polling execution policy required: operation=app_lifecycle.repository_read`. Gateway reads the remote default branch under the `ci` phase policy, and the manifest declared polling for that read only through the lifecycle phase entries.
   Resolution: Declare `app_lifecycle.repository_read` polling at the application level in the selected manifest, so the `ci` phase resolves it as the release, publish, and deploy phases do.
@@ -76,6 +80,17 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files include `internal/authkit/request_limits.go`, `internal/authkit/routes.go`, `internal/authkit/password_invitation_preview.go`, `internal/controlplane/provisioning.go`, `internal/controlplane/resources.go`, `internal/deploymentconfig/render.go`, and their tests and documentation.
 
 ## Improvements
+
+- [x] [I225] Use the standard MPR Lab header and footer on the public site
+  The homepage and integration guide use `mpr-header` with the console owner's sign-in methods in place of the "Tenant console" link, and `mpr-footer` with the four-way theme control and the MPR Lab projects menu. An interactive sign-in opens `/app/`. A signed-in visitor reaches the console from the avatar menu. Theme choice is shared with the console. The homepage no longer shows the sign-in flow diagram.
+  Resolution: `docs/site.js` loads the console bootstrap and the shared account controls. `docs/landing.css` defines the four palettes. The console footer uses the same projects menu.
+  Validation: `make test-js` covered the no-JavaScript page contract, the header redirect, the console menu item, the theme choices, and the fallback project links. Chromium on the local stack showed the Google sign-in control, the projects menu, all four palettes, and no console errors.
+  Changed files include `docs/index.html`, `docs/usage.html`, `docs/landing.css`, `docs/site.js`, `web/app/owner-auth.js`, `web/app/index.html`, `web/app/workspace.css`, and `tests/docs-landing.browser.test.js`.
+
+- [x] [I226] Compact the tenant console password policy and session key rows
+  Minimum characters is a narrow numeric field on one row with the character-mix requirement. The backend session key description and its export action share one row. The integration panel no longer asks for a customer API origin when none is set.
+  Validation: `make test-console-browser` passed, including the key export without a customer API origin.
+  Changed files include `web/app/index.html`, `web/app/workspace.css`, `web/app/integration.js`, and `tests/console-workspace.browser.cjs`.
 
 - [x] [I001] Redesign the public TAuth landing page.
   The indexable homepage explains supported sign-in methods, tenant isolation, sessions, account recovery, and OAuth. The signed-out console has a compact product introduction without a duplicate sign-in notice. The integration guide starts with a static quickstart, and canonical metadata, structured data, the sitemap, and robots rules agree on the public entry points.
@@ -274,6 +289,12 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Provide a CLI command that reads `config.yaml` and prints a focused, actionable report (and stable error codes) for common “can’t authenticate” issues: origin not configured/unknown, ambiguous origins requiring tenant override, CORS allowlist missing the frontend origin, cookie scope collisions, cookie_domain/localhost pitfalls, missing/incorrect `enable_tenant_header_override` for shared-origin clients, and JWT validation parameters to sync with downstream services (issuer, session cookie name, tenant signing key fingerprints). Include a dedicated check/hint for issuer mismatch with common downstream validators (e.g. expecting `mprlab-auth` vs TAuth issuer `tauth`).
 
 ## Features
+
+- [ ] [F027] Set up invitations in one place
+  Move invitation delivery setup from Configuration into the Invitations section. Replace the documentation link with a form for the invitation setup URL, the Pingwin server address, the write-only API key, and both timeouts. Save complete values automatically through the providers resource.
+
+- [ ] [F028] Configure Apple credentials in the tenant console
+  Replace the Apple setup documentation link with a form for the Services ID, Team ID, Key ID, redirect URI, native App IDs, and the write-only private key. Save complete values automatically through the providers resource.
 
 - [x] [F025] Manage tenant sign-in availability and invitation setup.
   Owners can allow Apple, Google, and email/password sign-in per tenant. Availability changes keep credentials and accounts in place. The console exposes Apple setup details, explains invitation prerequisites, and directs owners to email sign-in, delivery setup, or explicit draft activation. Owner policy persists through provisioning.

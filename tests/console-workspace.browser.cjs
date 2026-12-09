@@ -868,10 +868,13 @@ test(
         document.getElementById("tenant-id").textContent === "imported-browser",
     );
     await page.click("#integration-settings > summary");
-    await page.waitForFunction(() =>
-      document
-        .getElementById("integration-status")
-        .textContent.includes("Set the customer API origin for backend settings"),
+    // Without a customer API origin, only the key export stays visible.
+    await page.waitForFunction(
+      () => document.getElementById("integration-status").textContent === "",
+    );
+    assert.equal(
+      await page.$eval("#integration-status", (node) => node.checkVisibility()),
+      false,
     );
     assert.equal(
       await page.$eval("#integration-ready", (node) => node.hidden),

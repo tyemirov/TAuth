@@ -40,7 +40,12 @@ test("public landing and crawl signals are available without JavaScript", async 
     description: document.querySelector('meta[name="description"]')?.getAttribute("content"),
     socialURL: document.querySelector('meta[property="og:url"]')?.getAttribute("content"),
     application: JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent),
-    providers: Array.from(document.querySelectorAll(".flow-methods li"), (method) => method.textContent.trim()),
+    heroFigures: document.querySelectorAll(".hero figure").length,
+    signInRedirect: document.querySelector("mpr-header#site-header")?.getAttribute("sign-in-redirect-url"),
+    consoleMenu: JSON.parse(document.querySelector("#site-header mpr-user").getAttribute("menu-items")),
+    themes: JSON.parse(document.querySelector("mpr-footer#site-footer").getAttribute("theme-control")),
+    projects: JSON.parse(document.querySelector("mpr-footer#site-footer").getAttribute("menu")).sections[0].links.length,
+    fallbackProjects: document.querySelectorAll("#site-footer .site-projects a[href]").length,
     links: Array.from(document.querySelectorAll("main a[href]"), (link) => link.getAttribute("href")),
     code: document.querySelector("main pre code").textContent.trim(),
   }));
@@ -51,7 +56,13 @@ test("public landing and crawl signals are available without JavaScript", async 
   assert.equal(landing.socialURL, landing.canonical);
   assert.equal(landing.application.url, landing.canonical);
   assert.equal(landing.application.name, "TAuth");
-  assert.deepEqual(landing.providers, ["Email and password", "Google", "Apple", "GitHub"]);
+  assert.equal(landing.heroFigures, 0);
+  assert.equal(landing.signInRedirect, "/app/");
+  assert.deepEqual(landing.consoleMenu, [{ label: "Tenant console", href: "/app/" }]);
+  assert.equal(landing.themes.kind, "quadrant");
+  assert.deepEqual(Object.values(landing.themes.choices).sort(), ["default-dark", "default-light", "forest-dark", "sunrise-light"]);
+  assert.ok(landing.projects > 0);
+  assert.equal(landing.fallbackProjects, landing.projects);
   assert.ok(landing.links.includes("/app/"));
   assert.ok(landing.links.includes("/usage.html"));
   assert.equal(landing.code, "make up");
@@ -66,10 +77,8 @@ test("public landing and crawl signals are available without JavaScript", async 
     const layout = await page.evaluate(() => ({
       viewport: innerWidth,
       content: document.documentElement.scrollWidth,
-      columns: getComputedStyle(document.querySelector(".hero")).gridTemplateColumns.split(" ").length,
     }));
     assert.equal(layout.content, layout.viewport, `horizontal overflow at ${width}px`);
-    assert.equal(layout.columns, width < 720 ? 1 : 2);
   }
 
   const [robots, sitemap] = await Promise.all([
@@ -85,7 +94,7 @@ test("public landing and crawl signals are available without JavaScript", async 
 
   await renderLocalPage(page, "usage.html");
   assert.equal(await page.$eval('link[rel="canonical"]', (node) => node.getAttribute("href")), urls[1]);
-  assert.ok(await page.$('header a[href="/"]'), "the guide links back to the canonical home");
+  assert.ok(await page.$('#site-header a[href="/"]'), "the guide links back to the canonical home");
   const guide = await page.evaluate(() => ({
     headings: Array.from(document.querySelectorAll("main h1"), (heading) => heading.textContent.trim()),
     command: document.querySelector("#quickstart pre code")?.textContent.trim(),

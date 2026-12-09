@@ -329,24 +329,27 @@
                   class="configuration-group"
                 >
                   <summary>Password policy</summary>
-                  <label for="password-minimum-length"
-                    >Minimum characters</label
-                  >
-                  <input
-                    id="password-minimum-length"
-                    type="number"
-                    min="0"
-                    max="1024"
-                    step="1"
-                    aria-describedby="password-policy-help"
-                  />
-                  <label class="check"
-                    ><input
-                      id="password-character-mix"
-                      type="checkbox"
-                    />Require uppercase, lowercase, a number, and a
-                    symbol</label
-                  >
+                  <div class="policy-row">
+                    <label for="password-minimum-length"
+                      >Minimum characters</label
+                    >
+                    <input
+                      id="password-minimum-length"
+                      type="number"
+                      inputmode="numeric"
+                      min="0"
+                      max="1024"
+                      step="1"
+                      aria-describedby="password-policy-help"
+                    />
+                    <label class="check"
+                      ><input
+                        id="password-character-mix"
+                        type="checkbox"
+                      />Require uppercase, lowercase, a number, and a
+                      symbol</label
+                    >
+                  </div>
                   <p id="password-policy-help">
                     Leave the minimum blank and character requirements unchecked
                     to accept any nonempty password. Changes apply when a
@@ -383,21 +386,20 @@
                 <summary>Browser and backend integration</summary>
 
                 <div id="key-export-ready" hidden>
-                  <h4>Backend session key</h4>
-                  <p>
-                    Export the active tenant's session key for your backend
-                    secret store. Confirm with a sign-in method linked to your
-                    owner account.
-                  </p>
+                  <div>
+                    <h4>Backend session key</h4>
+                    <p>
+                      Export the active tenant's session key for your backend
+                      secret store. Confirm with a sign-in method linked to your
+                      owner account.
+                    </p>
+                  </div>
                   <button type="button" id="export-session-key">
                     Export session key
                   </button>
                 </div>
                 <div id="integration-content">
-                  <p id="integration-status">
-                    Set the customer API origin for backend settings and setup
-                    checks.
-                  </p>
+                  <p id="integration-status"></p>
                   <div id="integration-ready" hidden>
                     <section id="integration-browser-example" hidden>
                       <h4>Google browser example</h4>
@@ -631,8 +633,9 @@
     <mpr-footer
       horizontal-links='{"links":[{"label":"Documentation","href":"/usage.html"}]}'
       sticky="false"
-      prefix-text="TAuth by Marco Polo Research Lab"
+      prefix-class="console-footer-prefix"
       theme-control='{"kind":"quadrant","choices":{"topLeft":"default-light","topRight":"sunrise-light","bottomLeft":"default-dark","bottomRight":"forest-dark"}}'
+      menu='{"label":"TAuth by Marco Polo Research Lab","placement":"top","sections":[{"id":"mpr-projects","label":"Projects","mode":"static","links":[{"label":"Marco Polo Research Lab","href":"https://mprlab.com"},{"label":"Gravity Notes","href":"https://gravity.mprlab.com"},{"label":"LoopAware","href":"https://loopaware.mprlab.com"},{"label":"Allergy Wheel","href":"https://allergy.mprlab.com"},{"label":"Social Threader","href":"https://threader.mprlab.com"},{"label":"RSVP","href":"https://rsvp.mprlab.com"},{"label":"Countdown Calendar","href":"https://countdown.mprlab.com"},{"label":"LLM Crossword","href":"https://llm-crossword.mprlab.com"},{"label":"Prompt Bubbles","href":"https://prompts.mprlab.com"},{"label":"Wallpapers","href":"https://wallpapers.mprlab.com"}]}]}'
     ></mpr-footer>
   </body>
 </html>

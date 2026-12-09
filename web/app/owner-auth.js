@@ -67,17 +67,26 @@ export function ownerAuthOptions(origin, bootstrap, challengePage = false) {
   };
 }
 
-/** @param {HTMLElement} surface @param {string} config */
-export function mountOwnerAuth(surface, config) {
-  surface.setAttribute("auth-config", config);
-  return new Promise((resolve, reject) => {
+/** @type {Promise<void>|null} */
+let accountControls = null;
+
+/** Loads the shared header, footer, and account controls once per page. */
+export function loadAccountControls() {
+  accountControls ??= new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = new URL("./vendor/mpr-ui.js", import.meta.url).href;
-    script.onload = resolve;
+    script.onload = () => resolve();
     script.onerror = () =>
       reject(new Error("Account controls could not load."));
     document.head.append(script);
   });
+  return accountControls;
+}
+
+/** @param {HTMLElement} surface @param {string} config */
+export function mountOwnerAuth(surface, config) {
+  surface.setAttribute("auth-config", config);
+  return loadAccountControls();
 }
 
 /** @param {string} hash */
