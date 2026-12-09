@@ -35,36 +35,6 @@ Production deployment does not run a separate tenant-import or App-assignment ex
 
 The service creates and updates its database schema from its ORM models at startup.
 
-The B162 release does not read databases from earlier releases.
-On a database from an earlier release, startup exits with `control_store.migrate.sqlite`.
-Startup also reads the console tenant, so an empty database without a console bootstrap exits with `management.read_console: record not found`.
-Before the first deployment of this release, replace the database and bootstrap the console:
-
-1. Prepare a private console tenant file with the fields in the [bootstrap order](tenant-console-operations.md#bootstrap-order).
-   The earlier console configuration is encrypted in the database that this procedure removes. Reuse its Google web client ID and Pingwin API key in the new file.
-2. On the gateway host, stop the `tauth-api` container.
-3. Move the SQLite database file and its `-wal` and `-shm` files out of the retained `/data` volume. A remaining WAL file can be replayed into the new database.
-4. Run `console-bootstrap` in the same image with the stopped container's volumes and environment. The command creates the schema and stores the console tenant.
-5. Run `make deploy`.
-
-```sh
-container=$(docker ps -aq --filter label=com.docker.compose.service=tauth-api)
-image=$(docker inspect -f '{{.Config.Image}}' "$container")
-docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" > tauth.env
-docker stop "$container"
-docker run --rm --volumes-from "$container" --entrypoint sh "$image" \
-  -c 'mkdir /data/pre-b162 && mv /data/tauth.db* /data/pre-b162/'
-docker run --rm --volumes-from "$container" --env-file tauth.env \
-  -v "$PWD/console.yaml:/console.yml:ro" "$image" \
-  --config=/config/config.yml console-bootstrap --tenant-file /console.yml
-rm tauth.env console.yaml
-```
-
-The `tauth.env` file holds the server encryption key. Create it in a private directory and remove it after the bootstrap.
-`mkdir` fails when `/data/pre-b162` exists, so a repeated run does not replace the moved database.
-This removes every owner, App, tenant, account, session, and OAuth grant from service.
-Owners enroll again in the console, and applications receive new user IDs.
-
 TAuth reads service settings from YAML and tenant configuration from its persistent owner database.
 The operator owns service secrets, routing, and deployment orchestration. This repository ships the generic service, configuration schema,
 neutral examples, and validation commands. For the MPR Lab deployment, the
@@ -91,6 +61,20 @@ The production target requires an installed Gateway with the `deploy` coordinato
 The CLI contract was checked against Gateway v9.2.1, lifecycle contract 4.
 `MPRLAB_GATEWAY_EXECUTABLE` can select an explicit installed command.
 A release, publication, deployment, and live-provider qualification each require their own evidence.
+
+### Retaining a v2.2.37 SQLite database
+
+TAuth v2.2.38 requires control schema 2 and refresh schema 3. Its startup migrator stops at the old `apps` table with `control_store.migrate.sqlite`. I233 supplies the data-preserving cutover for the retained production database.
+
+1. Keep the existing server encryption key. Take a SQLite online backup so the snapshot includes committed WAL transactions.
+2. On a copy, create the current control and refresh tables with the released ORM models. Preserve the console, tenant and account IDs, credential hashes, provider links, and provisioning credentials. Derive each refresh token's family root from its predecessor chain within the same tenant and user. Keep the tenant's Pingwin API key and challenge URLs when removing the retired transport settings.
+3. Compare the rows and schema, check foreign keys and revision references, and decrypt the retained configuration with the existing key. Boot the release on a disposable copy with outbound traffic isolated. Verify `/health` and compare the identities and credentials after startup.
+4. Stop the sole database writer. Preserve the original files and a final SQLite backup together with the private recovery record. Repeat the conversion and verification against this final snapshot. Restore the sealed candidate into the existing database with the SQLite backup API. Compare a fresh snapshot of the installed database with the candidate before starting the service.
+5. Start the installed release and verify the public health endpoint. Preserve the pre-cutover snapshot and its matching release for recovery. Once the service accepts writes, account for those writes before restoring an earlier snapshot.
+
+The converted database already contains the reserved console tenant. A fresh installation uses the [console bootstrap procedure](tenant-console-operations.md#bootstrap-order).
+
+The production cutover completed on December 9, 2026. The private I233 recovery archive contains the conversion source, the original and converted snapshots, and the time production resumed accepting writes. The original snapshot also retains the two retired tenant timestamp columns. Both snapshots require the existing server encryption key.
 
 ## Deployment renderer contract
 
@@ -216,7 +200,7 @@ Run `make down` to stop the containers. This command keeps the database volume a
 
 The first start creates random keys in `.cache/tauth-local/runtime.env` and initializes the reserved console tenant.
 Later starts, including starts after a source update, use the same keys and database. Keep the key file with the database.
-The B162 release does not support a local database from earlier releases. Remove it with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
+To retain a local v2.2.37 database, use the [SQLite cutover procedure](#retaining-a-v2237-sqlite-database) before starting v2.2.38.
 
 The local stack uses the same public Google client ID as the Ledger demo.
 For another Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first `make up`.

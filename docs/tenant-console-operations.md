@@ -15,7 +15,7 @@ make deploy
 Gateway completes missing preparation, publication, deployment, and verification through this one command.
 The selected manifest retains the database and existing server encryption key.
 The service creates its database schema from its ORM models at startup.
-The first deployment of the B162 release requires an empty database with a bootstrapped console. See the [production lifecycle](deployment.md#production-lifecycle).
+The [v2.2.37 SQLite cutover](deployment.md#retaining-a-v2237-sqlite-database) preserves the existing console, owner bindings, and application tenants.
 
 ## Service inputs
 
@@ -32,7 +32,7 @@ The owner account ID remains the same after an email change.
 ## Bootstrap order
 
 Production retains the console configuration in the database across releases.
-This procedure initializes a new standalone installation. The first deployment of the B162 release also uses it, because that deployment starts with an empty database.
+Use this procedure to initialize the reserved console in a new installation.
 
 1. Create a Google Web client for the console.
 2. Add the exact console origin to the Google client's authorized JavaScript origins.
