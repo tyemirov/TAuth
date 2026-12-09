@@ -388,9 +388,16 @@ func TestPublicFixtureCLI(t *testing.T) {
 				Server struct {
 					Key string `yaml:"tenant_encryption_key"`
 				} `yaml:"server"`
+				EmailDelivery struct {
+					ServerAddress string `yaml:"server_address"`
+				} `yaml:"email_delivery"`
 			}
 			if err := yaml.Unmarshal(serviceBytes, &service); err != nil {
 				t.Fatal(err)
+			}
+			// The service, not the tenant, names the Pingwin address.
+			if service.EmailDelivery.ServerAddress != scenario.address {
+				t.Fatalf("recovery fixture Pingwin address = %q", service.EmailDelivery.ServerAddress)
 			}
 			store, err := controlplane.Open(t.Context(), "sqlite://"+filepath.Join(destination, "tauth.db"), service.Server.Key)
 			if err != nil {
@@ -414,7 +421,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 			if len(application.PasswordAuth.Users) != 0 {
 				t.Fatal("recovery fixture must not retain startup password seeds")
 			}
-			if delivery.PasswordResetURL != "http://localhost:32123/app/?auth=reset" || delivery.ServerAddress != scenario.address || delivery.APIKey != "test-only" {
+			if delivery.PasswordResetURL != "http://localhost:32123/app/?auth=reset" || delivery.APIKey != "test-only" {
 				t.Fatal("recovery fixture has unexpected reset or notification settings")
 			}
 			if delivery.EmailVerificationURL != "http://localhost:32123/_tauth-test-fixture/verify-email" || delivery.PasswordLinkURL != "http://localhost:32123/_tauth-test-fixture/link-password" {

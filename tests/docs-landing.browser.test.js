@@ -45,7 +45,7 @@ test("public landing and crawl signals are available without JavaScript", async 
   });
 
   await renderLocalPage(page, "index.html");
-  assert.match(await page.title(), /self-hosted authentication/i);
+  assert.match(await page.title(), /authentication for web and native apps/i);
   const landing = await page.evaluate(() => ({
     headings: Array.from(document.querySelectorAll("h1"), (heading) => heading.textContent.trim()),
     canonical: document.querySelector('link[rel="canonical"]')?.getAttribute("href"),
@@ -53,6 +53,19 @@ test("public landing and crawl signals are available without JavaScript", async 
     socialURL: document.querySelector('meta[property="og:url"]')?.getAttribute("content"),
     application: JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent),
     heroFigures: document.querySelectorAll(".hero figure").length,
+    heroArt: Array.from(document.querySelectorAll(".hero .hero-art"), (art) => ({
+      hidden: art.getAttribute("aria-hidden"),
+      controls: art.querySelectorAll("a, button, input, select, textarea, [tabindex]").length,
+    })),
+    capabilityIcons: Array.from(document.querySelectorAll("#features article"), (card) =>
+      card.querySelector("svg.capability-icon")?.getAttribute("aria-hidden"),
+    ),
+    brand: (() => {
+      const brand = document.querySelector('#site-header [slot="brand"]');
+      return { tag: brand.tagName, text: brand.textContent.trim(), mark: brand.querySelector("svg.brand-mark")?.getAttribute("aria-hidden") };
+    })(),
+    eyebrow: document.querySelector(".hero .eyebrow").textContent.trim(),
+    faq: document.getElementById("faq-title").textContent.trim(),
     signInRedirect: document.querySelector("mpr-header#site-header")?.getAttribute("sign-in-redirect-url"),
     consoleMenu: JSON.parse(document.querySelector("#site-header mpr-user").getAttribute("menu-items")),
     themes: JSON.parse(document.querySelector("mpr-footer#site-footer").getAttribute("theme-control")),
@@ -69,6 +82,11 @@ test("public landing and crawl signals are available without JavaScript", async 
   assert.equal(landing.application.url, landing.canonical);
   assert.equal(landing.application.name, "TAuth");
   assert.equal(landing.heroFigures, 0);
+  assert.deepEqual(landing.heroArt, [{ hidden: "true", controls: 0 }]);
+  assert.deepEqual(landing.capabilityIcons, ["true", "true", "true", "true"]);
+  assert.deepEqual(landing.brand, { tag: "SPAN", text: "TAuth", mark: "true" });
+  assert.doesNotMatch(`${await page.title()} ${landing.description} ${landing.eyebrow}`, /self-host/i);
+  assert.equal(landing.faq, "FAQ");
   assert.equal(landing.signInRedirect, "/app/");
   assert.deepEqual(landing.consoleMenu, [{ label: "Tenant console", href: "/app/" }]);
   assert.equal(landing.themes.kind, "quadrant");
@@ -77,7 +95,8 @@ test("public landing and crawl signals are available without JavaScript", async 
   assert.equal(landing.fallbackProjects, landing.projects);
   assert.ok(landing.links.includes("/app/"));
   assert.ok(landing.links.includes("/usage.html"));
-  assert.equal(landing.code, "make up");
+  assert.match(landing.code, /src="https:\/\/tauth\.mprlab\.com\/tauth\.js"/);
+  assert.match(landing.code, /initAuthClient\(/);
 
   await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("href")), "#main");
@@ -115,7 +134,8 @@ test("public landing and crawl signals are available without JavaScript", async 
     text: document.querySelector("main").innerText,
   }));
   assert.deepEqual(guide.headings, ["TAuth integration guide"]);
-  assert.equal(guide.command, "make up");
+  assert.match(guide.command, /initAuthClient\(/);
+  assert.doesNotMatch(guide.text, /localhost/);
   for (const topic of [
     "#4-recommended-integration-tauthjs",
     "#53-native-installed-app-google-acquisition",

@@ -10,32 +10,28 @@ async function moduleFrom(name) {
 }
 
 const origins = ['https://app.example.test'];
-const unconfiguredDelivery = { invitationURL: '', serverAddress: '', keyConfigured: false, connectionTimeout: 0, operationTimeout: 0 };
-const configuredDelivery = { invitationURL: 'https://app.example.test/invite', serverAddress: 'pingwin.example.test:443', keyConfigured: true, connectionTimeout: 3, operationTimeout: 5 };
-const deliveryValues = (overrides = {}) => ({
-  invitationURL: 'https://app.example.test/invite', serverAddress: 'pingwin.example.test:443', apiKey: '',
-  connectionTimeout: '3', operationTimeout: '5', ...overrides,
-});
-const unconfiguredApple = { configured: false, clientID: '', nativeClientIDs: [], teamID: '', keyID: '', redirectURI: '', keyConfigured: false };
-const configuredApple = { configured: true, clientID: 'com.example.web', nativeClientIDs: ['com.example.ios'], teamID: 'TEAM123456', keyID: 'KEY1234567', redirectURI: 'https://auth.example.test/auth/apple/callback', keyConfigured: true };
+const unconfiguredDelivery = { invitationURL: '', keyConfigured: false, keySetupURL: '' };
+const configuredDelivery = { invitationURL: 'https://app.example.test/invite', keyConfigured: true, keySetupURL: 'https://pingwin.example.test/' };
+const deliveryValues = (overrides = {}) => ({ invitationURL: 'https://app.example.test/invite', apiKey: '', ...overrides });
+const returnURL = 'https://api.example.test/auth/apple/callback';
+const unconfiguredApple = { configured: false, clientID: '', nativeClientIDs: [], teamID: '', keyID: '', redirectURI: returnURL, keyConfigured: false };
+const configuredApple = { configured: true, clientID: 'com.example.web', nativeClientIDs: ['com.example.ios'], teamID: 'TEAM123456', keyID: 'KEY1234567', redirectURI: returnURL, keyConfigured: true };
 const key = '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----\n';
 const appleValues = (overrides = {}) => ({
   clientID: 'com.example.web', nativeClientIDs: 'com.example.ios', teamID: 'TEAM123456', keyID: 'KEY1234567',
-  redirectURI: 'https://auth.example.test/auth/apple/callback', privateKey: '', ...overrides,
+  privateKey: '', ...overrides,
 });
 const noNulls = (value) => !JSON.stringify(value).includes('null');
 
-test('first delivery setup needs every value and sends them together', async () => {
+test('first delivery setup needs the setup page and a Pingwin key', async () => {
   const { deliveryPatch } = await moduleFrom('provider-payloads.js');
   assert.deepEqual(deliveryPatch(unconfiguredDelivery, deliveryValues({ invitationURL: '' }), origins, false).problem,
     { field: 'delivery-invitation-url', message: 'Enter the invitation setup URL to save delivery settings.', missing: true });
-  assert.equal(deliveryPatch(unconfiguredDelivery, deliveryValues(), origins, false).problem.field, 'delivery-api-key');
+  assert.deepEqual(deliveryPatch(unconfiguredDelivery, deliveryValues(), origins, false).problem,
+    { field: 'delivery-api-key', message: 'Enter the Pingwin API key to save delivery settings.', missing: true });
   const result = deliveryPatch(unconfiguredDelivery, deliveryValues({ apiKey: ' secret-key ' }), origins, false);
   assert.equal(result.problem, null);
-  assert.deepEqual(result.body, { email_delivery: {
-    password_invitation_url: 'https://app.example.test/invite', server_address: 'pingwin.example.test:443',
-    api_key: 'secret-key', connection_timeout_seconds: 3, operation_timeout_seconds: 5,
-  } });
+  assert.deepEqual(result.body, { email_delivery: { password_invitation_url: 'https://app.example.test/invite', api_key: 'secret-key' } });
   assert.ok(noNulls(result.body));
 });
 
@@ -44,16 +40,13 @@ test('delivery changes send only changed fields and keep the saved key', async (
   assert.deepEqual(deliveryPatch(configuredDelivery, deliveryValues(), origins, false), { body: null, problem: null });
   assert.deepEqual(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'https://app.example.test/join' }), origins, false).body,
     { email_delivery: { password_invitation_url: 'https://app.example.test/join' } });
-  assert.deepEqual(deliveryPatch(configuredDelivery, deliveryValues({ operationTimeout: '9' }), origins, false).body,
-    { email_delivery: { operation_timeout_seconds: 9 } });
-  const moved = deliveryPatch(configuredDelivery, deliveryValues({ serverAddress: 'other.example.test:443' }), origins, false);
-  assert.equal(moved.body, null);
-  assert.deepEqual(moved.problem, { field: 'delivery-api-key', message: 'Enter the Pingwin API key for the new server address.', missing: true });
-  assert.deepEqual(deliveryPatch(configuredDelivery, deliveryValues({ serverAddress: 'other.example.test:443', apiKey: 'next' }), origins, false).body,
-    { email_delivery: { server_address: 'other.example.test:443', api_key: 'next' } });
+  assert.deepEqual(deliveryPatch(configuredDelivery, deliveryValues({ apiKey: 'next' }), origins, false).body,
+    { email_delivery: { api_key: 'next' } });
+  const body = JSON.stringify(deliveryPatch(unconfiguredDelivery, deliveryValues({ apiKey: 'first' }), origins, false).body);
+  for (const field of ['server_address', 'connection_timeout_seconds', 'operation_timeout_seconds']) assert.ok(!body.includes(field), field);
 });
 
-test('delivery rejects pages off the tenant origins and invalid timeouts', async () => {
+test('delivery rejects pages off the tenant origins', async () => {
   const { deliveryPatch } = await moduleFrom('provider-payloads.js');
   for (const invitationURL of ['https://elsewhere.example.test/invite', 'http://app.example.test/invite', 'https://app.example.test/invite#form', 'not a url']) {
     const result = deliveryPatch(configuredDelivery, deliveryValues({ invitationURL }), origins, false);
@@ -63,43 +56,36 @@ test('delivery rejects pages off the tenant origins and invalid timeouts', async
   assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://localhost:3000/invite' }), ['http://localhost:3000'], true).problem, null);
   assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://localhost:3000/invite' }), ['http://localhost:3000'], false).problem.field, 'delivery-invitation-url');
   assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://app.example.test/invite' }), ['http://app.example.test'], true).problem.field, 'delivery-invitation-url');
-  assert.deepEqual(deliveryPatch(configuredDelivery, deliveryValues({ connectionTimeout: '7200' }), origins, false).body,
-    { email_delivery: { connection_timeout_seconds: 7200 } });
-  for (const connectionTimeout of ['0', '-1', '2.5', 'abc', '99999999999999999999']) {
-    const result = deliveryPatch(configuredDelivery, deliveryValues({ connectionTimeout }), origins, false);
-    assert.equal(result.problem.field, 'delivery-connection-timeout', connectionTimeout);
-    assert.equal(result.problem.missing, false);
-  }
-  assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ serverAddress: 'pingwin example' }), origins, false).problem.field, 'delivery-server-address');
 });
 
 test('the first Apple save enables Apple and sends every credential', async () => {
   const { applePatch } = await moduleFrom('provider-payloads.js');
-  assert.deepEqual(applePatch(unconfiguredApple, appleValues(), false).problem,
+  assert.deepEqual(applePatch({ ...unconfiguredApple, redirectURI: '' }, appleValues({ privateKey: key })).problem,
+    { field: 'api-base', message: 'Set the customer API origin under Application. Apple returns users through it.', missing: true });
+  assert.deepEqual(applePatch(unconfiguredApple, appleValues()).problem,
     { field: 'apple-private-key', message: 'Choose the .p8 private key file to save Apple credentials.', missing: true });
-  assert.equal(applePatch(unconfiguredApple, appleValues({ teamID: ' ' , privateKey: key }), false).problem.field, 'apple-team-id');
-  const result = applePatch(unconfiguredApple, appleValues({ nativeClientIDs: 'com.example.ios\n\ncom.example.mac\n', privateKey: key }), false);
+  assert.equal(applePatch(unconfiguredApple, appleValues({ teamID: ' ' , privateKey: key })).problem.field, 'apple-team-id');
+  assert.deepEqual(applePatch(unconfiguredApple, appleValues({ keyID: '', privateKey: key })).problem,
+    { field: 'apple-key-id', message: 'Enter the Key ID that Apple shows for this private key.', missing: true });
+  assert.equal(applePatch(unconfiguredApple, appleValues({ keyID: 'KEY 123', privateKey: key })).problem.field, 'apple-key-id');
+  const result = applePatch(unconfiguredApple, appleValues({ nativeClientIDs: 'com.example.ios\n\ncom.example.mac\n', privateKey: key }));
   assert.equal(result.problem, null);
   assert.deepEqual(result.body, { apple: {
     enabled: true, client_id: 'com.example.web', native_client_ids: ['com.example.ios', 'com.example.mac'],
-    team_id: 'TEAM123456', key_id: 'KEY1234567', redirect_uri: 'https://auth.example.test/auth/apple/callback', private_key: key,
+    team_id: 'TEAM123456', key_id: 'KEY1234567', private_key: key,
   } });
-  assert.deepEqual(applePatch(unconfiguredApple, appleValues({ nativeClientIDs: '', privateKey: key }), false).body.apple.native_client_ids, []);
+  assert.deepEqual(applePatch(unconfiguredApple, appleValues({ nativeClientIDs: '', privateKey: key })).body.apple.native_client_ids, []);
 });
 
 test('Apple changes send only changed fields and a replacement key', async () => {
   const { applePatch } = await moduleFrom('provider-payloads.js');
-  assert.deepEqual(applePatch(configuredApple, appleValues(), false), { body: null, problem: null });
-  assert.deepEqual(applePatch(configuredApple, appleValues({ teamID: 'NEXTTEAM01' }), false).body, { apple: { team_id: 'NEXTTEAM01' } });
-  assert.deepEqual(applePatch(configuredApple, appleValues({ privateKey: key }), false).body, { apple: { private_key: key } });
-  assert.deepEqual(applePatch(configuredApple, appleValues({ nativeClientIDs: '' }), false).body, { apple: { native_client_ids: [] } });
-  assert.equal(applePatch(configuredApple, appleValues({ nativeClientIDs: 'com.example.ios\ncom.example.ios' }), false).problem.field, 'apple-native-clients');
-  assert.equal(applePatch(configuredApple, appleValues({ redirectURI: 'http://auth.example.test/auth/apple/callback' }), false).problem.field, 'apple-redirect-uri');
-  assert.equal(applePatch(configuredApple, appleValues({ redirectURI: '' }), false).problem.missing, true);
-  for (const redirectURI of ['https://localhost/auth/apple/callback', 'https://127.0.0.1/auth/apple/callback', 'https://[::1]/auth/apple/callback'])
-    assert.equal(applePatch(configuredApple, appleValues({ redirectURI }), false).problem.field, 'apple-redirect-uri', redirectURI);
-  for (const redirectURI of ['http://localhost:8080/auth/apple/callback', 'http://auth.example.test/auth/apple/callback'])
-    assert.deepEqual(applePatch(configuredApple, appleValues({ redirectURI }), true).body, { apple: { redirect_uri: redirectURI } }, redirectURI);
+  assert.deepEqual(applePatch(configuredApple, appleValues()), { body: null, problem: null });
+  assert.deepEqual(applePatch(configuredApple, appleValues({ teamID: 'NEXTTEAM01' })).body, { apple: { team_id: 'NEXTTEAM01' } });
+  assert.deepEqual(applePatch(configuredApple, appleValues({ privateKey: key, keyID: 'NEXTKEY123' })).body, { apple: { key_id: 'NEXTKEY123', private_key: key } });
+  assert.deepEqual(applePatch(configuredApple, appleValues({ nativeClientIDs: '' })).body, { apple: { native_client_ids: [] } });
+  assert.equal(applePatch(configuredApple, appleValues({ nativeClientIDs: 'com.example.ios\ncom.example.ios' })).problem.field, 'apple-native-clients');
+  // TAuth derives the Return URL, so no Apple change sends it.
+  assert.ok(!JSON.stringify(applePatch(configuredApple, appleValues({ clientID: 'com.example.next', privateKey: key })).body).includes('redirect_uri'));
 });
 
 test('key files must look like a small private key file', async () => {

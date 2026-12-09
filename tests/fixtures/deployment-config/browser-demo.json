@@ -96,16 +96,13 @@
             },
             "email_verification_ttl": "30m",
             "email_delivery": {
-              "server_address": "pinguin:50051",
               "api_key": {
                 "resource": "private",
                 "output": "email-delivery-api-key"
               },
               "email_verification_url": "https://ui.example.invalid/verify-email",
               "password_reset_url": "https://ui.example.invalid/reset-password",
-              "password_link_url": "https://ui.example.invalid/link-password",
-              "connection_timeout_seconds": 3,
-              "operation_timeout_seconds": 5
+              "password_link_url": "https://ui.example.invalid/link-password"
             },
             "password_reset_ttl": "15m"
           },
