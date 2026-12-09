@@ -40,6 +40,18 @@ func TestOAuthServerConfigurationContract(t *testing.T) {
 		{name: "endpoints do not replace console link authorization", mutate: func(value *FileOAuthSettings) {
 			value.TokenEndpoint = value.Issuer + "/auth/account/link-authorizations"
 		}, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace console Apple links", mutate: func(value *FileOAuthSettings) {
+			value.TokenEndpoint = value.Issuer + "/auth/account/apple/links"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace console Apple authorizations", mutate: func(value *FileOAuthSettings) {
+			value.TokenEndpoint = value.Issuer + "/auth/account/apple/authorizations"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace console password confirmations", mutate: func(value *FileOAuthSettings) {
+			value.TokenEndpoint = value.Issuer + "/auth/account/password/confirmations"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace account profile", mutate: func(value *FileOAuthSettings) {
+			value.AuthorizationEndpoint = value.Issuer + "/auth/account"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "code ttl is bounded", mutate: func(value *FileOAuthSettings) { value.AuthorizationCodeTTL = "10m" }, code: ErrorCodeOAuthInvalidCodeTTL},
 		{name: "active key exists", mutate: func(value *FileOAuthSettings) { value.ActiveSigningKeyID = "missing" }, code: ErrorCodeOAuthInvalidActiveSigningKey},
 		{name: "active key has private material", mutate: func(value *FileOAuthSettings) {

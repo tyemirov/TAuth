@@ -111,11 +111,26 @@ export function saveSignInBookmark() {
     );
 }
 
+/**
+ * Reads and removes one session value; unreadable values read as null.
+ * @param {string} key
+ * @returns {any}
+ */
+export function takeStoredJSON(key) {
+  const raw = sessionStorage.getItem(key);
+  sessionStorage.removeItem(key);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 export function restoreSignInBookmark() {
-  const raw = sessionStorage.getItem(BOOKMARK_KEY);
-  clearSignInBookmark();
-  if (!raw || location.hash) return;
-  const { bookmark, expires } = JSON.parse(raw);
+  const stored = takeStoredJSON(BOOKMARK_KEY);
+  if (!stored || location.hash) return;
+  const { bookmark, expires } = stored;
   if (
     typeof bookmark !== "string" ||
     !Number.isFinite(expires) ||

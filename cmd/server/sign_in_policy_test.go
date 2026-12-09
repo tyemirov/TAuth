@@ -155,6 +155,25 @@ func TestConsoleSignInPolicyPreservesPendingProviderDraft(t *testing.T) {
 	})
 }
 
+func TestConsoleProviderPatchReportsSignInPolicyConflict(t *testing.T) {
+	withManagementService(t, consoleGoogleValidator{}, func(owner consoleHTTP) {
+		_, created := owner.request("POST", controlplane.TenantsPath, owner.tenantInput("Provider policy conflict"), 201, "Idempotency-Key", "provider-policy-conflict")
+		path := created.Get("Location")
+		configurationPath := path + "/configuration"
+		initial, headers := owner.request("GET", configurationPath, nil, 200)
+		draft, headers := owner.request("PATCH", configurationPath+"/providers", map[string]any{"password": map[string]any{"enabled": true}}, 200, "If-Match", headers.Get("ETag"))
+		owner.request("POST", path+"/activations", map[string]any{"revision": draft["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "provider-policy-activation")
+		body := passwordPolicyConfigurationInput(initial)
+		body["sign_in_policy"] = map[string]any{"google": false}
+		saved, headers := owner.request("PUT", configurationPath, body, 200, "If-Match", headers.Get("ETag"))
+		checkConsoleSignInPolicy(t, saved, map[string]any{"google": false}, []any{"password"})
+		rejected, _ := owner.request("PATCH", configurationPath+"/providers", map[string]any{"password": map[string]any{"enabled": false}}, 422, "If-Match", headers.Get("ETag"))
+		if rejected["code"] != "management.sign_in_provider_required" {
+			t.Fatalf("unexpected provider policy rejection: %v", rejected["code"])
+		}
+	})
+}
+
 func TestConsoleSignInPolicySurvivesProvisioning(t *testing.T) {
 	withManagementService(t, consoleGoogleValidator{}, func(owner consoleHTTP) {
 		credential, _ := owner.request("POST", controlplane.CredentialsPath, map[string]any{

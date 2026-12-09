@@ -299,6 +299,7 @@ In Configuration, use **Allow sign-in** under **Google sign-in**, **Email and pa
 
 The switches control new sign-ins and credential actions. The tenant retains its client IDs, signing keys, password credentials, and invitation history. Existing sessions follow their normal refresh, expiry, and logout behavior. Apple provider events and revocation continue using the configured Apple credentials.
 The Google and Apple switches apply to both browser and native sign-in.
+Turning the Google or Apple switch back on removes that method's owner override, so the method follows its provider configuration again.
 
 Keep at least one sign-in method available. A tenant that issues OAuth resource tokens requires Google web, email and password, or GitHub for the hosted authorization page. Use **Pause authentication** to suspend the tenant.
 

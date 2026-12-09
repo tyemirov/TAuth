@@ -13,6 +13,7 @@ import {
   OWNER_GOOGLE_VERIFIED,
   OWNER_READY,
   appleReturnURL,
+  takeStoredJSON,
 } from "./owner-auth.js";
 /** @typedef {{accounts:{id:{initialize:(options:{client_id:string,nonce:string,auto_select:boolean,callback:(response:{credential:string})=>void})=>void,renderButton:(element:HTMLElement,options:{type:string,size:string})=>void}}}} GoogleIdentity */
 /** @typedef {{tenant:import('./client.js').Tenant,config:import('./client.js').Configuration,apiOrigin:string,client:import('./client.js').Client,consoleConfig:import('./client.js').ConsoleBootstrap,ownerID:string,prepareAppleRedirect:()=>Promise<boolean>,signal:AbortSignal}} Selection */
@@ -401,15 +402,15 @@ element("export-session-key").onclick = async () => {
 };
 
 document.addEventListener(OWNER_READY, (event) => {
-  const raw = sessionStorage.getItem(APPLE_CONFIRMATION_KEY);
-  sessionStorage.removeItem(APPLE_CONFIRMATION_KEY);
+  const pending = /** @type {PendingAppleConfirmation|null} */ (
+    takeStoredJSON(APPLE_CONFIRMATION_KEY)
+  );
   const returned =
     /** @type {CustomEvent<import('./owner-auth.js').AppleReturn|null>} */ (
       event
     ).detail;
   const chosen = selection;
-  if (!raw || !chosen || returned?.purpose !== "confirmation") return;
-  const pending = /** @type {PendingAppleConfirmation} */ (JSON.parse(raw));
+  if (!pending || !chosen || returned?.purpose !== "confirmation") return;
   if (
     pending.ownerID !== chosen.ownerID ||
     pending.tenantID !== chosen.tenant.id
@@ -459,7 +460,10 @@ function renderCheck(check) {
       (item) => `${item.path || "Destination"}: ${item.code} (${item.status})`,
     ),
   ];
-  if (view?.setup_check_available && selection?.config.revision !== check.revision)
+  if (
+    view?.setup_check_available &&
+    selection?.config.revision !== check.revision
+  )
     details.push("Configuration changed. Run a new check.");
   result.textContent = details.join("\n");
 }
