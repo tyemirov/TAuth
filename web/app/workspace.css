@@ -498,15 +498,42 @@ pre {
   margin-top: 0.7rem;
   padding-top: 0.65rem;
 }
-#editable-configuration {
+.configuration-edits,
+.provider-form {
   min-width: 0;
   border: 0;
   margin: 0;
-  padding: 0 0 0.6rem;
+  padding: 0;
 }
-#editable-configuration + .configuration-group {
+.configuration-edits + .configuration-group,
+.configuration-group + .configuration-edits > .configuration-group:first-child {
   border-top: 1px solid var(--line);
+  margin-top: 0.7rem;
   padding-top: 0.65rem;
+}
+.span-fields {
+  grid-column: 1 / -1;
+}
+#delivery-status,
+#apple-credentials-status {
+  margin: 0.55rem 0 0;
+}
+.form-error {
+  margin: 0.35rem 0 0;
+  color: var(--danger);
+}
+.form-error:empty,
+#delivery-status:empty,
+#apple-credentials-status:empty {
+  display: none;
+}
+#invitation-delivery {
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--line);
+}
+#invitation-delivery .field-hint:first-child {
+  margin: 0 0 0.5rem;
 }
 #configuration-status {
   display: flex;

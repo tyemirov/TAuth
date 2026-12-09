@@ -4,7 +4,7 @@
 /** @typedef {"google"|"apple"|"password"} SignInMethod */
 /** @typedef {Partial<Record<SignInMethod, boolean>>} SignInPolicy */
 /** @typedef {{google_web_client_id:string,frontend_origins:string[],api_base_url:string,local_development:boolean,session_ttl:string,refresh_ttl:string,password_policy:PasswordPolicy} & Record<`${SignInMethod}_sign_in`,boolean>} ConfigurationInput */
-/** @typedef {ConfigurationInput & {revision:number,providers:string[],session_cookie_name:string,refresh_cookie_name:string,sign_in_policy:SignInPolicy}} Configuration */
+/** @typedef {ConfigurationInput & {revision:number,providers:string[],session_cookie_name:string,refresh_cookie_name:string,sign_in_policy:SignInPolicy,provisioned:boolean}} Configuration */
 export const SIGN_IN_METHODS = /** @type {const} */ ([
   "google",
   "apple",
@@ -136,6 +136,7 @@ export function configuration(value) {
     password_sign_in: providers.includes("password"),
     session_cookie_name: text(v.session_cookie_name),
     refresh_cookie_name: text(v.refresh_cookie_name),
+    provisioned: v.provisioning !== undefined,
   };
 }
 /** @param {unknown} value @returns {PasswordPolicy} */
@@ -169,6 +170,12 @@ export function editable(value) {
     password_sign_in: value.password_sign_in,
   };
 }
+/** @param {unknown} value @returns {number} */
+function seconds(value) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw new Error("Invalid delivery timeout");
+  return value;
+}
 /** @param {unknown} value */
 export function providerSettings(value) {
   const view = object(value);
@@ -193,12 +200,16 @@ export function providerSettings(value) {
       redirectURI: text(apple.redirect_uri),
       keyConfigured: apple.key_configured,
     },
-    invitationURL:
-      delivery.password_invitation_url === undefined
-        ? ""
-        : text(delivery.password_invitation_url),
-    emailDeliveryConfigured:
-      text(delivery.server_address) !== "" && delivery.key_configured,
+    delivery: {
+      invitationURL:
+        delivery.password_invitation_url === undefined
+          ? ""
+          : text(delivery.password_invitation_url),
+      serverAddress: text(delivery.server_address),
+      keyConfigured: delivery.key_configured,
+      connectionTimeout: seconds(delivery.connection_timeout_seconds),
+      operationTimeout: seconds(delivery.operation_timeout_seconds),
+    },
   };
 }
 /** @param {string} id */

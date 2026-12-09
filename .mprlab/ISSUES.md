@@ -102,6 +102,9 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Validation: Chromium verified desktop and narrow layouts, copied IDs, signed-out bookmarks, setup results, fresh key exports, and pointer access below the sticky header.
   Changed files: `web/app/index.html`, `web/app/workspace.css`, `web/app/workspace.js`, `web/app/integration.js`, `README.md`, `docs/usage.md`, `docs/tenant-console-operations.md`, and `tests/console-workspace.browser.cjs`.
 
+- [ ] [I227] Add a Content Security Policy to the tenant console
+  The console page loads the Google Identity Services script and has no Content Security Policy, so every script on the page can read form fields, including the write-only Apple key and Pingwin API key before they are sent. Define a policy that allows the console origin, `accounts.google.com`, the mpr-ui assets, and the runtime API origin from `runtime.json`. The API origin varies by deployment, so the policy needs a delivery mechanism that the static Pages host supports.
+
 ## Maintenance
 
 ### Recurring
@@ -290,11 +293,17 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Features
 
-- [ ] [F027] Set up invitations in one place
+- [x] [F027] Set up invitations in one place
   Move invitation delivery setup from Configuration into the Invitations section. Replace the documentation link with a form for the invitation setup URL, the Pingwin server address, the write-only API key, and both timeouts. Save complete values automatically through the providers resource.
+  Resolution: Invitations starts with **Delivery setup**. The form validates the setup URL against the tenant's frontend origins, requires a key for a new or changed server address, and saves a complete set after a committed edit as a provider draft. The API key field is write-only and clears after the save, on tenant change, on sign-out, and on page close. Invitation prerequisites link to the delivery fields, and a pending draft shows one activation prompt. Configuration saves, provider saves, and activation share one serialized write queue that reads the latest revision before each write. Activation applies a newer revision only when this page's provider save created it. Leaving a tenant saves pending provider edits; an incomplete edit holds the tenant once and is discarded on the second attempt.
+  Validation: `make test-js` covered the delivery payload rules, the write queue, and the Apple payload rules. `make test-console-browser` saved delivery on a new tenant, recovered from a stale-ETag 412 and a 429, activated a revision whose save was still in progress, made invitations available, held and then discarded an incomplete edit on tenant change, and confirmed the key never appeared in the page, provider responses, or console output.
+  Changed files include `web/app/provider-settings.js`, `web/app/provider-payloads.js`, `web/app/write-queue.js`, `web/app/client.js`, `web/app/workspace.js`, `web/app/invitations-view.js`, `web/app/index.html`, `web/app/workspace.css`, `docs/tenant-console-operations.md`, `tests/console-provider-forms.test.js`, and `tests/console-workspace.browser.cjs`.
 
-- [ ] [F028] Configure Apple credentials in the tenant console
+- [x] [F028] Configure Apple credentials in the tenant console
   Replace the Apple setup documentation link with a form for the Services ID, Team ID, Key ID, redirect URI, native App IDs, and the write-only private key. Save complete values automatically through the providers resource.
+  Resolution: **Apple credentials** sits outside the locked Configuration fields, so it stays editable while a provider draft is pending. The private key comes from a `.p8` file read in the browser, checked as a PKCS #8 key under 8 KiB, and held only until TAuth stores it. The first save enables the Apple provider with every credential. The form is read-only for never-activated tenants, unrelated drafts, and deployment-bound tenants.
+  Validation: `make test-console-browser` rejected a non-key file, filled the Key ID from `AuthKey_<KEYID>.p8`, saved the first set with `enabled`, activated it, confirmed Apple sign-in became available, kept the owner's Apple override through later provider activations, kept an unsaved edit through a refresh, and showed both 409 read-only states. `make test-js` covered the local-development URL rules and key file reading.
+  Changed files are listed under F027.
 
 - [x] [F025] Manage tenant sign-in availability and invitation setup.
   Owners can allow Apple, Google, and email/password sign-in per tenant. Availability changes keep credentials and accounts in place. The console exposes Apple setup details, explains invitation prerequisites, and directs owners to email sign-in, delivery setup, or explicit draft activation. Owner policy persists through provisioning.
