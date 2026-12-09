@@ -159,6 +159,14 @@ mprlab_resources:
         initial: 1s
         maximum: 10s
         multiplier: 2
+    # The post-CI source check reads the remote default branch under the ci phase.
+    - name: app_lifecycle.repository_read
+      polling:
+        attempt_limit: 4
+        increment: 1s
+        initial: 2s
+        maximum: 10s
+        multiplier: 2
     - name: ci
       timeouts:
         completion: 350s
