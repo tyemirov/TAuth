@@ -6,6 +6,7 @@ const https = require("node:https");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const os = require("node:os");
 
 const { googleScript } = require("./fixtures/console-google.cjs");
 
@@ -868,10 +869,13 @@ test(
         document.getElementById("tenant-id").textContent === "imported-browser",
     );
     await page.click("#integration-settings > summary");
-    await page.waitForFunction(() =>
-      document
-        .getElementById("integration-status")
-        .textContent.includes("Set the customer API origin for backend settings"),
+    // Without a customer API origin, only the key export stays visible.
+    await page.waitForFunction(
+      () => document.getElementById("integration-status").textContent === "",
+    );
+    assert.equal(
+      await page.$eval("#integration-status", (node) => node.checkVisibility()),
+      false,
     );
     assert.equal(
       await page.$eval("#integration-ready", (node) => node.hidden),
@@ -2107,9 +2111,10 @@ test("tenant sign-in switches and invitation setup follow the active tenant", { 
   await page.waitForFunction(() => document.getElementById("tenant-state").textContent === "Authentication active");
   await page.waitForSelector("#apple-sign-in:not([disabled])", { visible: true });
   await page.click("#apple-settings > summary");
-  assert.equal(await page.$eval("#apple-client-id", (node) => node.textContent), "com.example.browser");
-  assert.equal(await page.$eval("#apple-private-key", (node) => node.textContent), "Configured");
-  assert.doesNotMatch(await page.$eval("#apple-settings", (node) => node.textContent), /BEGIN PRIVATE KEY/);
+  await page.waitForFunction(() => document.getElementById("apple-client-id").value === "com.example.browser");
+  assert.equal(await page.$eval("#apple-native-clients", (node) => node.value), "com.example.native");
+  assert.match(await page.$eval("#apple-key-state", (node) => node.textContent), /private key is saved/);
+  assert.doesNotMatch(await page.$eval("#apple-settings", (node) => node.outerHTML), /BEGIN PRIVATE KEY/);
 
   const firstDraft = await saveProviderDraft({ password: { enabled: true } });
   assert.equal(firstDraft.status, 200);
@@ -2140,6 +2145,8 @@ test("tenant sign-in switches and invitation setup follow the active tenant", { 
   assert.equal(await page.$eval("#invitation-form", (node) => node.hidden), true);
   await page.click("#invitation-setup-action");
   assert.equal(await page.$eval("#invitation-delivery", (node) => node.open), true);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "delivery-server-address");
+  await page.click('[data-section="configuration"]');
   await page.click("#password-sign-in");
   await waitUntilStored();
   await page.click('[data-section="invitations"]');
@@ -2199,6 +2206,263 @@ test("tenant sign-in switches and invitation setup follow the active tenant", { 
   assert.equal(await readSessionLifetime(), "17m");
 });
 
+test("tenant owners save Apple credentials and invitation delivery from console forms", { timeout: 60000 }, async (t) => {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: [
+      "--no-sandbox", "--no-proxy-server", "--ignore-certificate-errors",
+      "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
+    ],
+  });
+  t.after(() => browser.close());
+  const keyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tauth-apple-key-"));
+  t.after(() => fs.rmSync(keyDirectory, { recursive: true, force: true }));
+  const appleKey = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" });
+  const appleKeyLine = appleKey.split("\n")[1];
+  const keyFile = path.join(keyDirectory, "AuthKey_PROVIDER01.p8");
+  const wrongFile = path.join(keyDirectory, "notes.p8");
+  fs.writeFileSync(keyFile, appleKey);
+  fs.writeFileSync(wrongFile, "not a private key");
+  const deliveryKey = `pingwin-${crypto.randomUUID()}`;
+  const page = await browser.newPage();
+  const errors = [];
+  const logs = [];
+  const patches = [];
+  const providerBodies = [];
+  // The next provider PATCH gets this response instead of reaching TAuth.
+  let nextPatchFailure = null;
+  // When set, the next provider PATCH waits until the test releases it.
+  let holdNextPatch = false;
+  let heldPatch = null;
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => logs.push(message.text()));
+  await page.setRequestInterception(true);
+  page.on("request", (request) => {
+    if (request.url().startsWith("https://accounts.google.com/")) {
+      void request.respond({ status: 200, contentType: "text/javascript", body: googleScript });
+      return;
+    }
+    if (request.method() === "PATCH" && request.url().endsWith("/configuration/providers")) {
+      patches.push(JSON.parse(request.postData()));
+      if (nextPatchFailure) {
+        const { status, code } = nextPatchFailure;
+        nextPatchFailure = null;
+        void request.respond({
+          status, contentType: "application/json",
+          headers: { "access-control-allow-origin": new URL(process.env.TAUTH_CONSOLE_URL).origin, "access-control-allow-credentials": "true" },
+          body: JSON.stringify({ code, message: "Provider configuration was not saved" }),
+        });
+        return;
+      }
+      if (holdNextPatch) {
+        holdNextPatch = false;
+        heldPatch = request;
+        return;
+      }
+    }
+    void request.continue();
+  });
+  page.on("response", (response) => {
+    if (response.request().method() !== "OPTIONS" && response.url().endsWith("/configuration/providers"))
+      providerBodies.push(response.text().catch(() => ""));
+  });
+  const commit = (selector, value) => page.$eval(selector, (node, next) => {
+    node.value = next;
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+    node.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+  const edit = (selector, value) => page.$eval(selector, (node, next) => {
+    node.value = next;
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+  const textOf = (id) => page.$eval(`#${id}`, (node) => node.textContent);
+  const waitForText = (id, text) => page.waitForFunction(
+    (node, expected) => document.getElementById(node).textContent.includes(expected), {}, id, text,
+  );
+  const waitUntilStored = () => page.waitForFunction(() =>
+    document.getElementById("configuration").getAttribute("aria-busy") === "false" &&
+    document.getElementById("field-error").textContent === "",
+  );
+
+  // A separate owner keeps this test's writes within its own mutation budget.
+  await page.goto(process.env.TAUTH_CONSOLE_URL);
+  await page.evaluate(() => (window.fixtureSubject = "provider-owner"));
+  await page.waitForSelector("#fixture-google-login", { visible: true });
+  await page.locator("#console-header #fixture-google-login").click();
+  await page.waitForSelector("#workspace:not([hidden])");
+  const create = (path, body) => page.evaluate(async (url, payload) => {
+    const response = await fetch(url, {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json", "X-TAuth-CSRF": "1", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error(`${url} returned ${response.status} ${(await response.json()).code}`);
+    return (await response.json()).id;
+  }, `${process.env.TAUTH_CONSOLE_API}/api/management/${path}`, body);
+  const appID = await create("apps", { name: "Provider App" });
+  const tenantID = await create("tenants", {
+    app_id: appID, name: "Provider setup", environment: "",
+    application_origin: "https://provider.example.com",
+    google_web_client_id: "provider-client.apps.googleusercontent.com",
+  });
+  const otherTenantID = await create("tenants", {
+    app_id: appID, name: "Other provider tenant", environment: "",
+    application_origin: "https://provider-other.example.com",
+    google_web_client_id: "provider-other.apps.googleusercontent.com",
+  });
+  const readTenant = () => page.evaluate(async (api, id) => {
+    const read = async (suffix) => (await fetch(`${api}/api/management/tenants/${id}${suffix}`, { credentials: "include" })).json();
+    const [tenant, configuration] = await Promise.all([read(""), read("/configuration")]);
+    return { activeRevision: tenant.active_revision, revision: configuration.revision, providers: configuration.providers };
+  }, process.env.TAUTH_CONSOLE_API, tenantID);
+  await page.goto(`${process.env.TAUTH_CONSOLE_URL}#${new URLSearchParams({ app: appID, tenant: tenantID, section: "configuration" })}`);
+  await page.reload();
+  await page.waitForFunction((id) => document.getElementById("tenant-id").textContent === id, {}, tenantID);
+
+  await page.waitForFunction(() => document.getElementById("tenant-state").textContent === "Authentication active");
+  await page.click("#apple-settings > summary");
+  await page.waitForFunction(() => !document.getElementById("apple-credentials").disabled);
+  assert.equal(await textOf("apple-settings-status"), "Add Apple credentials to allow sign-in.");
+
+  await commit("#apple-client-id", "com.example.provider");
+  await waitForText("apple-credentials-status", "Enter the Team ID");
+  await commit("#apple-team-id", "PROVIDERTM");
+  await commit("#apple-redirect-uri", `${process.env.TAUTH_CONSOLE_API}/auth/apple/callback`);
+  await waitForText("apple-credentials-status", "Enter the Key ID");
+  await (await page.$("#apple-private-key")).uploadFile(wrongFile);
+  await waitForText("apple-credentials-error", "Choose the .p8 private key file");
+  assert.equal(patches.length, 0);
+  await (await page.$("#apple-private-key")).uploadFile(keyFile);
+  await waitForText("apple-credentials-status", "is saved but not active");
+  assert.equal(patches.length, 1);
+  assert.deepEqual(patches[0], { apple: {
+    enabled: true, client_id: "com.example.provider", native_client_ids: [], team_id: "PROVIDERTM",
+    key_id: "PROVIDER01", redirect_uri: `${process.env.TAUTH_CONSOLE_API}/auth/apple/callback`, private_key: appleKey.trim(),
+  } });
+  assert.equal(await page.$eval("#apple-key-id", (node) => node.value), "PROVIDER01");
+  assert.equal(await page.$eval("#apple-private-key", (node) => node.value), "");
+  await waitForText("apple-key-state", "A private key is saved");
+  await page.waitForSelector("#activate-configuration", { visible: true });
+  await page.click("#activate-configuration");
+  await page.waitForSelector("#configuration-status[hidden]");
+  await page.waitForSelector("#apple-sign-in:not([disabled])");
+  assert.ok((await readTenant()).providers.includes("apple"));
+
+  // An unsaved edit survives the refresh after a Configuration save, and the
+  // owner's override keeps Apple off through later provider activations.
+  await edit("#apple-team-id", "UNSAVEDTM1");
+  await page.click("#apple-sign-in");
+  await waitUntilStored();
+  await page.waitForFunction(() => !document.getElementById("apple-sign-in").checked);
+  assert.equal((await readTenant()).providers.includes("apple"), false);
+  assert.equal(await page.$eval("#apple-team-id", (node) => node.value), "UNSAVEDTM1");
+  await page.click('[data-section="invitations"]');
+  await page.waitForFunction(() => document.getElementById("invitation-delivery").open);
+  await commit("#delivery-invitation-url", "https://elsewhere.example.com/invite");
+  await waitForText("delivery-error", "https://provider.example.com");
+  assert.equal(await page.$eval("#delivery-invitation-url", (node) => node.getAttribute("aria-invalid")), "true");
+  await commit("#delivery-invitation-url", "https://provider.example.com/invite");
+  await waitForText("delivery-status", "Pingwin server address");
+  await commit("#delivery-server-address", "localhost:50051");
+  await waitForText("delivery-status", "Pingwin API key");
+  assert.equal(patches.length, 1);
+  // A stale ETag retries with the same values after reading the latest revision.
+  nextPatchFailure = { status: 412, code: "management.configuration_changed" };
+  await commit("#delivery-api-key", deliveryKey);
+  await waitForText("delivery-status", "is saved but not active");
+  assert.equal(patches.length, 3);
+  assert.deepEqual(patches[2], patches[1]);
+  assert.deepEqual(patches[2], { email_delivery: {
+    password_invitation_url: "https://provider.example.com/invite", server_address: "localhost:50051",
+    api_key: deliveryKey, connection_timeout_seconds: 3, operation_timeout_seconds: 5,
+  } });
+  assert.equal(await page.$eval("#delivery-api-key", (node) => node.value), "");
+  await waitForText("delivery-key-state", "A key is saved");
+  assert.equal(await page.$eval("#apple-team-id", (node) => node.value), "UNSAVEDTM1");
+  await waitForText("invitations-requirement", "Activate");
+  await page.click("#invitation-setup-action");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "activate-configuration");
+  await page.click("#activate-configuration");
+  await page.waitForSelector("#configuration-status[hidden]");
+  assert.equal((await readTenant()).providers.includes("apple"), false);
+  assert.equal(await page.$eval("#apple-sign-in", (node) => node.checked), false);
+  await page.click('[data-section="invitations"]');
+  await waitForText("invitations-requirement", "Allow email and password");
+  await page.click("#invitation-setup-action");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "password-sign-in");
+  await page.click("#password-sign-in");
+  await waitUntilStored();
+  await page.click('[data-section="invitations"]');
+  await page.waitForFunction(() =>
+    !document.getElementById("invitation-form").hidden && document.getElementById("invitations-unavailable").hidden);
+
+  // Rate limiting keeps the edit and retries it.
+  nextPatchFailure = { status: 429, code: "management.rate_limited" };
+  await commit("#delivery-operation-timeout", "6");
+  await waitForText("delivery-error", "are not saved yet. Retrying");
+  await waitForText("delivery-status", "is saved but not active");
+  assert.deepEqual(patches.slice(3), [
+    { email_delivery: { operation_timeout_seconds: 6 } },
+    { email_delivery: { operation_timeout_seconds: 6 } },
+  ]);
+  assert.equal(await textOf("delivery-error"), "");
+
+  // Activation waits for a provider save in progress and applies its revision.
+  holdNextPatch = true;
+  await commit("#delivery-connection-timeout", "4");
+  await page.waitForFunction(() => document.getElementById("delivery-fields").getAttribute("aria-busy") === "true");
+  while (!heldPatch) await new Promise((resolve) => setTimeout(resolve, 20));
+  await page.click('[data-section="configuration"]');
+  await page.click("#activate-configuration");
+  await heldPatch.continue();
+  await page.waitForSelector("#configuration-status[hidden]");
+  assert.equal(await textOf("field-error"), "");
+  const activated = await readTenant();
+  assert.equal(activated.activeRevision, activated.revision);
+  assert.deepEqual(patches[5], { email_delivery: { connection_timeout_seconds: 4 } });
+
+  nextPatchFailure = { status: 409, code: "management.configuration_draft_conflict" };
+  await commit("#apple-team-id", "CONFLICT01");
+  await waitForText("apple-credentials-status", "Activate the pending configuration revision");
+  assert.equal(await page.$eval("#apple-credentials", (node) => node.disabled), true);
+  await page.reload();
+  await page.waitForFunction((id) => document.getElementById("tenant-id").textContent === id, {}, tenantID);
+  await page.click("#apple-settings > summary");
+  await page.waitForFunction(() => !document.getElementById("apple-credentials").disabled);
+  nextPatchFailure = { status: 409, code: "management.configuration_provisioning_bound" };
+  await commit("#apple-team-id", "BOUND00001");
+  await waitForText("apple-credentials-status", "deployment contribution manages its Apple credentials");
+  assert.equal(await page.$eval("#apple-credentials", (node) => node.disabled), true);
+  await waitForText("delivery-status", "deployment contribution manages its delivery settings");
+
+  // Incomplete edits hold the tenant once; leaving again discards them.
+  await page.reload();
+  await page.waitForFunction((id) => document.getElementById("tenant-id").textContent === id, {}, tenantID);
+  await page.click('[data-section="invitations"]');
+  await page.waitForFunction(() => !document.getElementById("delivery-fields").disabled);
+  await edit("#delivery-server-address", "");
+  await edit("#delivery-api-key", "unsaved-key");
+  await clickTenant(page, otherTenantID);
+  await waitForText("delivery-error", "leave again to discard them");
+  assert.equal(await textOf("tenant-id"), tenantID);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "delivery-server-address");
+  await clickTenant(page, otherTenantID);
+  await page.waitForFunction((id) => document.getElementById("tenant-id").textContent === id, {}, otherTenantID);
+  assert.equal(await page.$eval("#delivery-api-key", (node) => node.value), "");
+  assert.equal(await page.$eval("#apple-team-id", (node) => node.value), "");
+  assert.doesNotMatch(await textOf("apple-credentials-status"), /deployment contribution/);
+
+  const bodies = await Promise.all(providerBodies);
+  assert.ok(bodies.length > 0);
+  for (const secret of [appleKeyLine, deliveryKey, "unsaved-key"]) {
+    assert.equal(bodies.some((body) => body.includes(secret)), false);
+    assert.equal(logs.some((line) => line.includes(secret)), false);
+    assert.equal(await page.evaluate((value) => document.documentElement.outerHTML.includes(value), secret), false);
+  }
+  assert.equal(patches.length, 8);
+  assert.deepEqual(errors, []);
+});
+
 test(
   "tenant password policy persists automatically and clears without affecting another tenant",
   { timeout: 30000 },
@@ -2238,7 +2502,7 @@ test(
     await page.waitForSelector("#workspace:not([hidden])");
     await chooseApp(page, "fixture-app");
     await page.waitForSelector('[data-tenant="imported-browser"]', { visible: true });
-    await page.click('[data-tenant="imported-browser"]');
+    await clickTenant(page, "imported-browser");
     await page.waitForFunction(
       () =>
         document.getElementById("tenant-id").textContent === "imported-browser",
@@ -2296,7 +2560,7 @@ test(
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await page.waitForFunction(() => document.getElementById("configuration").getAttribute("aria-busy") === "false");
-    await page.click('[data-tenant="unnamed-browser"]');
+    await clickTenant(page, "unnamed-browser");
     await page.waitForFunction(
       () =>
         document.getElementById("tenant-id").textContent === "unnamed-browser",
@@ -2309,7 +2573,7 @@ test(
       await page.$eval("#password-character-mix", (node) => node.checked),
       false,
     );
-    await page.click('[data-tenant="imported-browser"]');
+    await clickTenant(page, "imported-browser");
     await page.waitForFunction(
       () =>
         document.getElementById("tenant-id").textContent === "imported-browser",
@@ -2393,6 +2657,11 @@ async function rateLimit(request) {
   });
 }
 
+// The fixed header can cover a tenant row that is inside the viewport.
+async function clickTenant(page, id) {
+  await page.$eval(`[data-tenant="${id}"]`, (node) => node.scrollIntoView({ block: "center" }));
+  await page.click(`[data-tenant="${id}"]`);
+}
 async function chooseApp(page, id) {
   const selector = `[data-app="${id}"]`;
   if (

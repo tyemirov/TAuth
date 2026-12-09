@@ -175,7 +175,7 @@ document.addEventListener("tauth-console:selected", (event) => {
       element("integration-status").textContent =
         error instanceof RequestError &&
         error.code === "management.customer_api_configuration_required"
-          ? "Set the customer API origin for backend settings and setup checks."
+          ? ""
           : error.message;
     });
 });

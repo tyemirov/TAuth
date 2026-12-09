@@ -5,6 +5,10 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [ ] [B160] Rerun `make up` against existing local data
+  `make up` stopped with `management.bootstrap_conflict` from `console-bootstrap` when `.cache/tauth-local` already held a bootstrapped console. The services then started only after running the compose step without bootstrap.
+  Validation: A second `make up` on an existing local runtime must start the stack and keep its data.
+
 - [x] [B159] (P0) Declare polling for the post-CI repository read
   `make deploy` stopped after CI with `app_release.source_drift: resolve repository default branch: polling execution policy required: operation=app_lifecycle.repository_read`. Gateway reads the remote default branch under the `ci` phase policy, and the manifest declared polling for that read only through the lifecycle phase entries.
   Resolution: Declare `app_lifecycle.repository_read` polling at the application level in the selected manifest, so the `ci` phase resolves it as the release, publish, and deploy phases do.
@@ -77,6 +81,17 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Improvements
 
+- [x] [I225] Use the standard MPR Lab header and footer on the public site
+  The homepage and integration guide use `mpr-header` with the console owner's sign-in methods in place of the "Tenant console" link, and `mpr-footer` with the four-way theme control and the MPR Lab projects menu. An interactive sign-in opens `/app/`. A signed-in visitor reaches the console from the avatar menu. Theme choice is shared with the console. The homepage no longer shows the sign-in flow diagram.
+  Resolution: `docs/site.js` loads the console bootstrap and the shared account controls. `docs/landing.css` defines the four palettes. The console footer uses the same projects menu.
+  Validation: `make test-js` covered the no-JavaScript page contract, the header redirect, the console menu item, the theme choices, and the fallback project links. Chromium on the local stack showed the Google sign-in control, the projects menu, all four palettes, and no console errors.
+  Changed files include `docs/index.html`, `docs/usage.html`, `docs/landing.css`, `docs/site.js`, `web/app/owner-auth.js`, `web/app/index.html`, `web/app/workspace.css`, and `tests/docs-landing.browser.test.js`.
+
+- [x] [I226] Compact the tenant console password policy and session key rows
+  Minimum characters is a narrow numeric field on one row with the character-mix requirement. The backend session key description and its export action share one row. The integration panel no longer asks for a customer API origin when none is set.
+  Validation: `make test-console-browser` passed, including the key export without a customer API origin.
+  Changed files include `web/app/index.html`, `web/app/workspace.css`, `web/app/integration.js`, and `tests/console-workspace.browser.cjs`.
+
 - [x] [I001] Redesign the public TAuth landing page.
   The indexable homepage explains supported sign-in methods, tenant isolation, sessions, account recovery, and OAuth. The signed-out console has a compact product introduction without a duplicate sign-in notice. The integration guide starts with a static quickstart, and canonical metadata, structured data, the sitemap, and robots rules agree on the public entry points.
   Validation: Independent SEO and Smith styling reviews, Chromium with JavaScript disabled and unavailable CDN modules, narrow console rendering, and the Pages artifact check.
@@ -86,6 +101,9 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Application and Google settings use separate compact rows. Configuration contains a browser and backend disclosure with a bookmark destination. The tenant header shows the immutable ID and a clipboard action. App and tenant icons distinguish the hierarchy, and tenant creation accepts an optional environment.
   Validation: Chromium verified desktop and narrow layouts, copied IDs, signed-out bookmarks, setup results, fresh key exports, and pointer access below the sticky header.
   Changed files: `web/app/index.html`, `web/app/workspace.css`, `web/app/workspace.js`, `web/app/integration.js`, `README.md`, `docs/usage.md`, `docs/tenant-console-operations.md`, and `tests/console-workspace.browser.cjs`.
+
+- [ ] [I227] Add a Content Security Policy to the tenant console
+  The console page loads the Google Identity Services script and has no Content Security Policy, so every script on the page can read form fields, including the write-only Apple key and Pingwin API key before they are sent. Define a policy that allows the console origin, `accounts.google.com`, the mpr-ui assets, and the runtime API origin from `runtime.json`. The API origin varies by deployment, so the policy needs a delivery mechanism that the static Pages host supports.
 
 ## Maintenance
 
@@ -274,6 +292,18 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Provide a CLI command that reads `config.yaml` and prints a focused, actionable report (and stable error codes) for common “can’t authenticate” issues: origin not configured/unknown, ambiguous origins requiring tenant override, CORS allowlist missing the frontend origin, cookie scope collisions, cookie_domain/localhost pitfalls, missing/incorrect `enable_tenant_header_override` for shared-origin clients, and JWT validation parameters to sync with downstream services (issuer, session cookie name, tenant signing key fingerprints). Include a dedicated check/hint for issuer mismatch with common downstream validators (e.g. expecting `mprlab-auth` vs TAuth issuer `tauth`).
 
 ## Features
+
+- [x] [F027] Set up invitations in one place
+  Move invitation delivery setup from Configuration into the Invitations section. Replace the documentation link with a form for the invitation setup URL, the Pingwin server address, the write-only API key, and both timeouts. Save complete values automatically through the providers resource.
+  Resolution: Invitations starts with **Delivery setup**. The form validates the setup URL against the tenant's frontend origins, requires a key for a new or changed server address, and saves a complete set after a committed edit as a provider draft. The API key field is write-only and clears after the save, on tenant change, on sign-out, and on page close. Invitation prerequisites link to the delivery fields, and a pending draft shows one activation prompt. Configuration saves, provider saves, and activation share one serialized write queue that reads the latest revision before each write. Activation applies a newer revision only when this page's provider save created it. Leaving a tenant saves pending provider edits; an incomplete edit holds the tenant once and is discarded on the second attempt.
+  Validation: `make test-js` covered the delivery payload rules, the write queue, and the Apple payload rules. `make test-console-browser` saved delivery on a new tenant, recovered from a stale-ETag 412 and a 429, activated a revision whose save was still in progress, made invitations available, held and then discarded an incomplete edit on tenant change, and confirmed the key never appeared in the page, provider responses, or console output.
+  Changed files include `web/app/provider-settings.js`, `web/app/provider-payloads.js`, `web/app/write-queue.js`, `web/app/client.js`, `web/app/workspace.js`, `web/app/invitations-view.js`, `web/app/index.html`, `web/app/workspace.css`, `docs/tenant-console-operations.md`, `tests/console-provider-forms.test.js`, and `tests/console-workspace.browser.cjs`.
+
+- [x] [F028] Configure Apple credentials in the tenant console
+  Replace the Apple setup documentation link with a form for the Services ID, Team ID, Key ID, redirect URI, native App IDs, and the write-only private key. Save complete values automatically through the providers resource.
+  Resolution: **Apple credentials** sits outside the locked Configuration fields, so it stays editable while a provider draft is pending. The private key comes from a `.p8` file read in the browser, checked as a PKCS #8 key under 8 KiB, and held only until TAuth stores it. The first save enables the Apple provider with every credential. The form is read-only for never-activated tenants, unrelated drafts, and deployment-bound tenants.
+  Validation: `make test-console-browser` rejected a non-key file, filled the Key ID from `AuthKey_<KEYID>.p8`, saved the first set with `enabled`, activated it, confirmed Apple sign-in became available, kept the owner's Apple override through later provider activations, kept an unsaved edit through a refresh, and showed both 409 read-only states. `make test-js` covered the local-development URL rules and key file reading.
+  Changed files are listed under F027.
 
 - [x] [F025] Manage tenant sign-in availability and invitation setup.
   Owners can allow Apple, Google, and email/password sign-in per tenant. Availability changes keep credentials and accounts in place. The console exposes Apple setup details, explains invitation prerequisites, and directs owners to email sign-in, delivery setup, or explicit draft activation. Owner policy persists through provisioning.

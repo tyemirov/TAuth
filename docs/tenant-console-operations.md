@@ -295,7 +295,7 @@ The policy applies to password signup, invitation acceptance, recovery, changes,
 
 ### Sign-in availability
 
-In Configuration, use **Allow sign-in** under **Google sign-in**, **Email and password**, or **Apple sign-in**. Google and Apple require configured provider credentials. Email and password can be enabled before an invitation or signup creates the first account. Configure Apple credentials and email delivery through the provider resource or the tenant's deployment contribution.
+In Configuration, use **Allow sign-in** under **Google sign-in**, **Email and password**, or **Apple sign-in**. Google and Apple require configured provider credentials. Email and password can be enabled before an invitation or signup creates the first account. Enter Apple credentials under **Apple sign-in** and invitation delivery in **Invitations**, or set both through the provider resource or the tenant's deployment contribution.
 
 The switches control new sign-ins and credential actions. The tenant retains its client IDs, signing keys, password credentials, and invitation history. Existing sessions follow their normal refresh, expiry, and logout behavior. Apple provider events and revocation continue using the configured Apple credentials.
 The Google and Apple switches apply to both browser and native sign-in.
@@ -304,6 +304,16 @@ Turning the Google or Apple switch back on removes that method's owner override,
 Keep at least one sign-in method available. A tenant that issues OAuth resource tokens requires Google web, email and password, or GitHub for the hosted authorization page. Use **Pause authentication** to suspend the tenant.
 
 Configuration reads include a sparse `sign_in_policy` object and the effective `providers` list for that revision. Configuration PUT preserves the policy when the object is omitted and replaces its explicit overrides when the object is supplied. The optional `google`, `apple`, and `password` booleans override the configured provider defaults. An empty object returns all three methods to their configured defaults. Owner policy persists through deployment contributions. Select **Activate configuration** to apply a saved provider or deployment draft. Changes made during suspension become effective when the tenant resumes.
+
+### Apple credentials
+
+In Configuration, expand **Apple credentials** under **Apple sign-in**. Enter the Services ID, the Return URL registered for that Services ID, the Team ID, and the Key ID. Choose the `.p8` private key file that Apple provided. A file named `AuthKey_<KEYID>.p8` sets the Key ID to `<KEYID>`, because each Apple key has its own Key ID. Optionally list native App IDs, one per line.
+
+The console saves when every required value is valid, after an edit is committed or Enter is pressed. The first save enables the Apple provider and stores all credentials together. Later saves send only changed values. The console reads the key file in the browser, checks that it is under 8 KiB and contains one `PRIVATE KEY` block, and sends it once. TAuth validates the key, stores it encrypted, and reports only that a key is saved. Choose a new file only to replace the key.
+
+Each save creates a draft revision. Select **Activate configuration** to apply it. Activation allows Apple sign-in unless the owner turned the Apple switch off. While the draft is pending, the other Configuration settings stay locked. Further Apple and delivery edits create newer draft revisions. A tenant that has never been activated shows the Apple and delivery forms as read-only. A save that TAuth rejects because a deployment contribution owns the tenant, or because another kind of draft is pending, makes both forms read-only with the reason. The console clears any chosen key or typed API key at that point. Kept field edits save after activation unlocks the forms.
+
+Leaving the tenant saves pending Apple and delivery edits first. If an edit is incomplete or cannot be saved, the console stays on the tenant and shows the field. Leaving again discards the edit.
 
 ### Native providers and email delivery
 
@@ -324,10 +334,12 @@ A valid no-op returns the existing revision. Missing preconditions return `428`;
 
 ### Account invitations
 
-In **Configuration**, allow **Email and password** sign-in and expand **Invitation delivery** to review the setup URL and Pingwin status. Set `password_invitation_url` to the recipient page on an exact configured frontend origin. Configure the Pingwin server address, API key, and connection and operation timeouts through the [provider resource](#native-providers-and-email-delivery) or the tenant's deployment contribution. Activate that provider revision. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.
+Open the tenant's **Invitations** section and expand **Delivery setup**. Enter the invitation setup URL, an HTTPS page on one of the tenant's frontend origins. Enter the Pingwin server address, the Pingwin API key, and the connection and send timeouts in seconds. The console suggests 3 and 5 seconds for a new setup. It saves when every value is valid, after an edit is committed or Enter is pressed, and creates a draft revision. The Invitations prompt opens Configuration at **Activate configuration**; activate the revision there. Allow **Email and password** sign-in in Configuration. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.
+
+The API key field is write-only. The console sends a typed key once and clears the field after TAuth stores it, when the tenant changes, and when the page closes. A changed server address requires a new key. Delivery setup leaves the email verification, password reset, and link URLs unchanged; account management requires those URLs and they come from the provider resource or the deployment contribution. The same resource also accepts these settings through `email_delivery`.
 
 Open the active tenant's **Invitations** section, enter the recipient email, and select **Send invitation**. TAuth records the invitation before requesting delivery and creates the credential at acceptance. The owner view shows the latest invitations and the recorded Pingwin outcome. A queued or sent result is evidence of transport handoff. Check the destination inbox for receipt.
-If an invitation prerequisite is missing, the console identifies it and links to its Configuration setting. Existing invitation records remain visible.
+If an invitation prerequisite is missing, the console identifies it and links to the delivery field or Configuration setting. A pending draft shows an activation prompt in Invitations. Existing invitation records remain visible.
 
 The setup link expires after 48 hours and can be used once. The recipient selects a password and receives the normal application session after acceptance. For an expired invitation or a confirmed failure without a Pingwin notification ID, select **Send invitation** again to issue a fresh link. A request with the same idempotency key reads the existing invitation. A dispatch left in progress for more than one minute appears as uncertain. Use the Pingwin event log to reconcile it.
 
@@ -481,7 +493,7 @@ Sign-out clears the destination from an established session.
 The service authorizes each selected tenant before its details appear.
 
 Configuration groups **Application** and **Google sign-in** in separate rows. The Application row contains frontend origins, the customer API origin, and local development settings.
-The **Email and password** and **Apple sign-in** rows include sign-in switches. Apple setup details show credential identifiers and private key presence.
+The **Email and password** and **Apple sign-in** rows include sign-in switches. **Apple credentials** contains the Apple form and shows whether a private key is saved. **Invitations** contains delivery setup, invitation sending, and the invitation list.
 Session settings and browser and backend integration stay collapsed until selected. A session validation error expands its settings.
 Browser and backend integration contains code examples, session-key export, and setup checks.
 Valid Configuration edits apply automatically unless the tenant is suspended.

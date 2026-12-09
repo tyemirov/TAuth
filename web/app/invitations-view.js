@@ -18,7 +18,7 @@ let tenantState = /** @type {Selection['tenant']['state']} */ ("draft");
 let activationPending = false;
 const inviteSetupActions = {
   draft: [
-    "Activate the saved configuration to use its sign-in settings.",
+    "Activate the saved configuration to apply its pending changes.",
     "Review pending configuration",
     "activate-configuration",
   ],
@@ -34,13 +34,13 @@ const inviteSetupActions = {
   ],
   invitation_url_required: [
     "Set an invitation setup URL on one of this tenant's frontend origins.",
-    "Set up invitation delivery",
-    "invitation-delivery",
+    "Enter the setup URL",
+    "delivery-invitation-url",
   ],
   email_delivery_required: [
     "Set up Pingwin email delivery and an invitation URL for this tenant.",
-    "Set up invitation delivery",
-    "invitation-delivery",
+    "Set up delivery",
+    "delivery-server-address",
   ],
 };
 /** @param {import('./invitations.js').InvitationState} state */
@@ -56,18 +56,19 @@ function render(state) {
       ? "Loading invitations…"
       : state.message;
   element("invitations-error").textContent = state.error;
+  // A saved draft blocks invitations until activation, and changes to an
+  // active setup take effect only after activation. Show one prompt for both.
+  const reason =
+    tenantState === "suspended" && state.unavailable_reason
+      ? "suspended"
+      : activationPending ||
+          state.unavailable_reason === "configuration_inactive"
+        ? "draft"
+        : state.unavailable_reason;
   const pending = element("invitations-unavailable");
-  pending.hidden = !state.unavailable_reason;
-  if (state.unavailable_reason) {
-    const [message, label, target] =
-      inviteSetupActions[
-        tenantState === "suspended"
-          ? "suspended"
-          : activationPending ||
-              state.unavailable_reason === "configuration_inactive"
-            ? "draft"
-            : state.unavailable_reason
-      ];
+  pending.hidden = !reason;
+  if (reason) {
+    const [message, label, target] = inviteSetupActions[reason];
     element("invitations-requirement").textContent = message;
     const action = element("invitation-setup-action");
     action.textContent = label;

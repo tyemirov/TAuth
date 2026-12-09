@@ -161,7 +161,7 @@
                   Activate configuration
                 </button>
               </div>
-              <fieldset id="editable-configuration">
+              <fieldset class="configuration-edits">
                 <section
                   class="configuration-group"
                   aria-labelledby="application-title"
@@ -241,112 +241,141 @@
                       Allow sign-in
                     </label>
                   </div>
-                  <details id="invitation-delivery">
-                    <summary>Invitation delivery</summary>
-                    <dl class="provider-settings" id="delivery-settings" hidden>
-                      <div>
-                        <dt>Invitation setup URL</dt>
-                        <dd id="invitation-url"></dd>
-                      </div>
-                      <div>
-                        <dt>Pingwin email delivery</dt>
-                        <dd id="invitation-email-delivery"></dd>
-                      </div>
-                    </dl>
-                    <p>
-                      <a
-                        href="https://github.com/tyemirov/TAuth/blob/master/docs/tenant-console-operations.md#account-invitations"
-                        >Set up invitation delivery</a
-                      >
-                    </p>
-                  </details>
                 </section>
-                <section
-                  class="configuration-group"
-                  aria-labelledby="apple-title"
-                >
-                  <div class="provider-heading">
-                    <h3 id="apple-title">Apple sign-in</h3>
-                    <label class="check provider-switch">
-                      <input
-                        id="apple-sign-in"
-                        type="checkbox"
-                        role="switch"
-                        aria-labelledby="apple-title"
-                        aria-describedby="apple-settings-status"
-                        disabled
-                      />
-                      Allow sign-in
-                    </label>
-                  </div>
+              </fieldset>
+              <section
+                class="configuration-group"
+                aria-labelledby="apple-title"
+              >
+                <fieldset class="configuration-edits provider-heading">
+                  <h3 id="apple-title">Apple sign-in</h3>
+                  <label class="check provider-switch">
+                    <input
+                      id="apple-sign-in"
+                      type="checkbox"
+                      role="switch"
+                      aria-labelledby="apple-title"
+                      aria-describedby="apple-settings-status"
+                      disabled
+                    />
+                    Allow sign-in
+                  </label>
+                </fieldset>
+                <p
+                  id="apple-settings-status"
+                  class="field-hint"
+                  role="status"
+                ></p>
+                <details id="apple-settings">
+                  <summary>Apple credentials</summary>
+                  <fieldset
+                    id="apple-credentials"
+                    class="provider-form"
+                    aria-busy="false"
+                  >
+                    <div class="setting-fields">
+                      <div>
+                        <label for="apple-client-id">Services ID</label>
+                        <input
+                          id="apple-client-id"
+                          autocomplete="off"
+                          autocapitalize="off"
+                          spellcheck="false"
+                          placeholder="com.example.web"
+                        />
+                      </div>
+                      <div>
+                        <label for="apple-redirect-uri">Return URL</label>
+                        <input
+                          id="apple-redirect-uri"
+                          type="url"
+                          autocomplete="off"
+                          spellcheck="false"
+                          placeholder="https://auth.example.com/auth/apple/callback"
+                        />
+                      </div>
+                      <div>
+                        <label for="apple-team-id">Team ID</label>
+                        <input
+                          id="apple-team-id"
+                          autocomplete="off"
+                          autocapitalize="characters"
+                          spellcheck="false"
+                        />
+                      </div>
+                      <div>
+                        <label for="apple-key-id">Key ID</label>
+                        <input
+                          id="apple-key-id"
+                          autocomplete="off"
+                          autocapitalize="characters"
+                          spellcheck="false"
+                        />
+                      </div>
+                      <div>
+                        <label for="apple-private-key">Private key file</label>
+                        <input
+                          id="apple-private-key"
+                          type="file"
+                          accept=".p8"
+                          aria-describedby="apple-key-state"
+                        />
+                        <p id="apple-key-state" class="field-hint"></p>
+                      </div>
+                      <div>
+                        <label for="apple-native-clients">App IDs</label>
+                        <textarea
+                          id="apple-native-clients"
+                          rows="2"
+                          spellcheck="false"
+                          aria-describedby="apple-native-help"
+                        ></textarea>
+                        <p id="apple-native-help" class="field-hint">
+                          Optional. One bundle ID per line for native sign-in.
+                        </p>
+                      </div>
+                    </div>
+                  </fieldset>
                   <p
-                    id="apple-settings-status"
+                    id="apple-credentials-status"
                     class="field-hint"
                     role="status"
+                    aria-live="polite"
                   ></p>
-                  <details id="apple-settings">
-                    <summary>Apple setup</summary>
-                    <dl
-                      class="provider-settings"
-                      id="apple-identity-settings"
-                      hidden
-                    >
-                      <div>
-                        <dt>Services ID</dt>
-                        <dd id="apple-client-id"></dd>
-                      </div>
-                      <div>
-                        <dt>Native app IDs</dt>
-                        <dd id="apple-native-clients"></dd>
-                      </div>
-                      <div>
-                        <dt>Team ID</dt>
-                        <dd id="apple-team-id"></dd>
-                      </div>
-                      <div>
-                        <dt>Key ID</dt>
-                        <dd id="apple-key-id"></dd>
-                      </div>
-                      <div>
-                        <dt>Redirect URI</dt>
-                        <dd id="apple-redirect-uri"></dd>
-                      </div>
-                      <div>
-                        <dt>Private key</dt>
-                        <dd id="apple-private-key"></dd>
-                      </div>
-                    </dl>
-                    <p>
-                      <a
-                        href="https://github.com/tyemirov/TAuth/blob/master/docs/tenant-console-operations.md#native-providers-and-email-delivery"
-                        >Configure Apple credentials</a
-                      >
-                    </p>
-                  </details>
-                </section>
+                  <p
+                    id="apple-credentials-error"
+                    class="form-error"
+                    role="alert"
+                  ></p>
+                </details>
+              </section>
+              <fieldset class="configuration-edits">
                 <details
                   id="password-policy-settings"
                   class="configuration-group"
                 >
                   <summary>Password policy</summary>
-                  <label for="password-minimum-length"
-                    >Minimum characters</label
-                  >
-                  <input
-                    id="password-minimum-length"
-                    type="number"
-                    min="0"
-                    max="1024"
-                    step="1"
-                    aria-describedby="password-policy-help"
-                  />
-                  <label class="check"
-                    ><input
-                      id="password-character-mix"
-                      type="checkbox"
-                    />Require uppercase, lowercase, a number, and a
-                    symbol</label
-                  >
+                  <div class="policy-row">
+                    <label for="password-minimum-length"
+                      >Minimum characters</label
+                    >
+                    <input
+                      id="password-minimum-length"
+                      type="number"
+                      inputmode="numeric"
+                      min="0"
+                      max="1024"
+                      step="1"
+                      aria-describedby="password-policy-help"
+                    />
+                    <label class="check"
+                      ><input
+                        id="password-character-mix"
+                        type="checkbox"
+                      />Require uppercase, lowercase, a number, and a
+                      symbol</label
+                    >
+                  </div>
                   <p id="password-policy-help">
                     Leave the minimum blank and character requirements unchecked
                     to accept any nonempty password. Changes apply when a
@@ -383,21 +412,20 @@
                 <summary>Browser and backend integration</summary>
 
                 <div id="key-export-ready" hidden>
-                  <h4>Backend session key</h4>
-                  <p>
-                    Export the active tenant's session key for your backend
-                    secret store. Confirm with a sign-in method linked to your
-                    owner account.
-                  </p>
+                  <div>
+                    <h4>Backend session key</h4>
+                    <p>
+                      Export the active tenant's session key for your backend
+                      secret store. Confirm with a sign-in method linked to your
+                      owner account.
+                    </p>
+                  </div>
                   <button type="button" id="export-session-key">
                     Export session key
                   </button>
                 </div>
                 <div id="integration-content">
-                  <p id="integration-status">
-                    Set the customer API origin for backend settings and setup
-                    checks.
-                  </p>
+                  <p id="integration-status"></p>
                   <div id="integration-ready" hidden>
                     <section id="integration-browser-example" hidden>
                       <h4>Google browser example</h4>
@@ -449,6 +477,95 @@
             aria-labelledby="invitations-title"
           >
             <h3 id="invitations-title">Invitations</h3>
+            <details id="invitation-delivery" class="configuration-group">
+              <summary>Delivery setup</summary>
+              <fieldset
+                id="delivery-fields"
+                class="provider-form"
+                aria-busy="false"
+              >
+                <p class="field-hint">
+                  TAuth emails each invitation through Pingwin. The link opens
+                  your setup page, where the invited person chooses a password.
+                </p>
+                <div class="setting-fields">
+                  <div class="span-fields">
+                    <label for="delivery-invitation-url"
+                      >Invitation setup URL</label
+                    >
+                    <input
+                      id="delivery-invitation-url"
+                      type="url"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="https://app.example.com/invitation"
+                      aria-describedby="delivery-url-help"
+                    />
+                    <p id="delivery-url-help" class="field-hint">
+                      A page on one of this tenant's frontend origins that
+                      serves the invitation form.
+                    </p>
+                  </div>
+                  <div>
+                    <label for="delivery-server-address"
+                      >Pingwin server address</label
+                    >
+                    <input
+                      id="delivery-server-address"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      placeholder="pingwin.example.com:443"
+                    />
+                  </div>
+                  <div>
+                    <label for="delivery-api-key">Pingwin API key</label>
+                    <input
+                      id="delivery-api-key"
+                      type="password"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      aria-describedby="delivery-key-state"
+                    />
+                    <p id="delivery-key-state" class="field-hint"></p>
+                  </div>
+                  <div>
+                    <label for="delivery-connection-timeout"
+                      >Connection timeout (seconds)</label
+                    >
+                    <input
+                      id="delivery-connection-timeout"
+                      type="number"
+                      inputmode="numeric"
+                      min="1"
+                      max="3600"
+                      step="1"
+                    />
+                  </div>
+                  <div>
+                    <label for="delivery-operation-timeout"
+                      >Send timeout (seconds)</label
+                    >
+                    <input
+                      id="delivery-operation-timeout"
+                      type="number"
+                      inputmode="numeric"
+                      min="1"
+                      max="3600"
+                      step="1"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+              <p
+                id="delivery-status"
+                class="field-hint"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <p id="delivery-error" class="form-error" role="alert"></p>
+            </details>
             <div id="invitations-unavailable" hidden>
               <p id="invitations-requirement" role="status"></p>
               <button type="button" id="invitation-setup-action"></button>
@@ -631,8 +748,9 @@
     <mpr-footer
       horizontal-links='{"links":[{"label":"Documentation","href":"/usage.html"}]}'
       sticky="false"
-      prefix-text="TAuth by Marco Polo Research Lab"
+      prefix-class="console-footer-prefix"
       theme-control='{"kind":"quadrant","choices":{"topLeft":"default-light","topRight":"sunrise-light","bottomLeft":"default-dark","bottomRight":"forest-dark"}}'
+      menu='{"label":"TAuth by Marco Polo Research Lab","placement":"top","sections":[{"id":"mpr-projects","label":"Projects","mode":"static","links":[{"label":"Marco Polo Research Lab","href":"https://mprlab.com"},{"label":"Gravity Notes","href":"https://gravity.mprlab.com"},{"label":"LoopAware","href":"https://loopaware.mprlab.com"},{"label":"Allergy Wheel","href":"https://allergy.mprlab.com"},{"label":"Social Threader","href":"https://threader.mprlab.com"},{"label":"RSVP","href":"https://rsvp.mprlab.com"},{"label":"Countdown Calendar","href":"https://countdown.mprlab.com"},{"label":"LLM Crossword","href":"https://llm-crossword.mprlab.com"},{"label":"Prompt Bubbles","href":"https://prompts.mprlab.com"},{"label":"Wallpapers","href":"https://wallpapers.mprlab.com"}]}]}'
     ></mpr-footer>
   </body>
 </html>

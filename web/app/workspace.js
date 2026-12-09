@@ -1,8 +1,9 @@
 // @ts-check
 import "./integration.js";
 import "./invitations-view.js";
-import "./provider-settings.js";
+import { saveProviderEdits } from "./provider-settings.js";
 import { initializePalette } from "./palette.js";
+import { serializeWrite, writesSettled } from "./write-queue.js";
 import {
   APPLE_CONFIRMATION_KEY,
   APPLE_LINK_APPROVAL_KEY,
@@ -459,15 +460,11 @@ el("copy-tenant-id").addEventListener("click", async () => {
   if (!signal.aborted) el("tenant-id-status").textContent = message;
 });
 el("invitation-setup-action").addEventListener("click", () => {
-  const action = el("invitation-setup-action").dataset.setting;
-  showSection("configuration");
-  if (action === "invitation-delivery") {
-    const delivery = /** @type {HTMLDetailsElement} */ (el(action));
-    delivery.open = true;
-    delivery.querySelector("summary").focus();
-  } else {
-    el(action).focus();
-  }
+  const target = el(el("invitation-setup-action").dataset.setting);
+  if (!el("invitations").contains(target)) showSection("configuration");
+  const disclosure = target.closest("details");
+  if (disclosure) disclosure.open = true;
+  target.focus();
 });
 function render() {
   if (!selected) return;
@@ -518,15 +515,17 @@ function render() {
   el("configuration-status").hidden =
     current.state === "active" && !needsActivation;
   const explanation = pendingDraft
-    ? `Revision ${config.revision} is saved. Activate it to apply the pending changes.`
+    ? `Revision ${config.revision} is saved. Activate it to apply the pending changes. Other settings unlock after activation.`
     : authentication.explanation;
   el("next-step").textContent =
     saveBlock === "activation"
       ? `${explanation} Your edits will save after activation.`
       : explanation;
   el("activate-configuration").hidden = !needsActivation;
-  /** @type {HTMLFieldSetElement} */ (el("editable-configuration")).disabled =
-    pendingDraft || saveBlock === "activation";
+  document.querySelectorAll(".configuration-edits").forEach((node) => {
+    /** @type {HTMLFieldSetElement} */ (node).disabled =
+      pendingDraft || saveBlock === "activation";
+  });
   if (!editBase) writeConfiguration(config);
   el("google-origins").textContent = config.frontend_origins.join("\n");
   drawCollection();
@@ -575,8 +574,20 @@ async function refreshSelected(id, signal, includePendingEdits = false) {
   if (changed) render();
   else drawCollection();
 }
+/** Saves Apple and delivery edits, or shows the field that needs attention. */
+async function persistProviderEdits() {
+  const attention = await saveProviderEdits();
+  if (!attention) return true;
+  showSection(
+    attention.closest("#invitations") ? "invitations" : "configuration",
+  );
+  attention.focus();
+  return false;
+}
 async function persistWorkspaceEdits() {
   if (selected && editBase && !(await persistConfiguration())) return false;
+  if (!(await persistProviderEdits())) return false;
+  await writesSettled();
   return !nameDraft || (await persistName());
 }
 
@@ -584,6 +595,11 @@ async function persistWorkspaceEdits() {
 async function selectTenant(id, focus) {
   if (selected && editBase && !(await persistConfiguration())) return;
   if (nameDraft && !(await persistName())) return;
+  if (!(await persistProviderEdits())) {
+    drawCollection();
+    return;
+  }
+  await writesSettled();
   closeNameEditor(false);
   clearTimeout(renameTimer);
   clearTimeout(saveTimer);
@@ -889,17 +905,18 @@ async function persistConfiguration() {
     pending(true);
     form.setAttribute("aria-busy", "true");
     el("field-error").textContent = "";
-    let current;
+    let current = /** @type {Selected|null} */ (null);
     try {
-      current = await client.selected(id, signal);
-      if (version !== epoch) return false;
-      const merged = { ...local };
-      for (const key of Object.keys(local))
-        if (!fields.has(key)) merged[key] = current.config[key];
-      const changed = Object.keys(merged).some(
-        (key) => !same(merged[key], current.config[key]),
-      );
-      if (changed) {
+      const changed = await serializeWrite(async () => {
+        current = await client.selected(id, signal);
+        if (version !== epoch) return false;
+        const merged = { ...local };
+        for (const key of Object.keys(local))
+          if (!fields.has(key)) merged[key] = current.config[key];
+        const changed = Object.keys(merged).some(
+          (key) => !same(merged[key], current.config[key]),
+        );
+        if (!changed) return false;
         const {
           google_sign_in,
           apple_sign_in,
@@ -927,7 +944,9 @@ async function persistConfiguration() {
           current.configETag,
         );
         configuration(result.value);
-      }
+        return true;
+      });
+      if (version !== epoch) return false;
       const latest = changed ? await client.selected(id, signal) : current;
       if (version !== epoch) return false;
       selected = latest;
@@ -1240,18 +1259,28 @@ document.addEventListener("visibilitychange", () => void synchronize());
 const startWorkspaceRefresh = () =>
   window.setInterval(() => void synchronize(), AUTO_REFRESH_DELAY);
 let refreshTimer = startWorkspaceRefresh();
+/** @type {Map<string,number>} Latest revision each tenant's provider forms saved here. */
+const providerRevisions = new Map();
 function activateConfiguration() {
   const { tenant: current, config, configETag } = selected;
   void action(async (api, signal) => {
     try {
-      await api.request(
-        "POST",
-        tenantPath(current.id) + "/activations",
-        signal,
-        { revision: config.revision },
-        configETag,
-        crypto.randomUUID(),
-      );
+      await serializeWrite(async () => {
+        // A provider save from this page can land first. Activate its newer
+        // revision; a revision from elsewhere still fails the ETag check.
+        const latest = await api.selected(current.id, signal);
+        const own =
+          latest.config.revision === config.revision ||
+          latest.config.revision === providerRevisions.get(current.id);
+        await api.request(
+          "POST",
+          tenantPath(current.id) + "/activations",
+          signal,
+          { revision: own ? latest.config.revision : config.revision },
+          own ? latest.configETag : configETag,
+          crypto.randomUUID(),
+        );
+      });
     } catch (error) {
       if (
         error instanceof RequestError &&
@@ -1273,6 +1302,17 @@ function activateConfiguration() {
   });
 }
 el("activate-configuration").onclick = activateConfiguration;
+document.addEventListener("tauth-console:providers-saved", (event) => {
+  const { id, revision } =
+    /** @type {CustomEvent<{id:string,revision:number}>} */ (event).detail;
+  providerRevisions.set(id, revision);
+  if (!client || selected?.tenant.id !== id) return;
+  const version = epoch,
+    signal = controller.signal;
+  refreshSelected(id, signal, true).catch((error) => {
+    if (version === epoch) showError(error);
+  });
+});
 el("authentication-toggle").onclick = () => {
   if (selected.tenant.state === "suspended") {
     activateConfiguration();
@@ -1399,6 +1439,11 @@ async function selectApp(id) {
     await selectTenant(first.id, false);
     return;
   }
+  if (!(await persistProviderEdits())) {
+    drawCollection();
+    return;
+  }
+  await writesSettled();
   controller.abort();
   controller = new AbortController();
   epoch++;
