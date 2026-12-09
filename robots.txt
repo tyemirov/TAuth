@@ -1,0 +1,3 @@
+User-agent: *
+Disallow:
+Sitemap: https://tauth.mprlab.com/sitemap.xml
