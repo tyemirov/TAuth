@@ -20,7 +20,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type erasureHTTPFixture struct {
@@ -374,10 +373,7 @@ func TestAccountErasureHTTPTenantAndOwnerIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.accounts.db.Exec("CREATE TABLE owner_accounts (account_id TEXT PRIMARY KEY, user_email TEXT)").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.accounts.db.Exec("INSERT INTO owner_accounts VALUES (?, ?)", fixture.profile.AccountID, "parent@example.com").Error; err != nil {
+	if err := fixture.accounts.db.Table("owner_accounts").Create(map[string]any{"id": fixture.profile.AccountID, "display_name": "Parent", "contact_email": "parent@example.com", "state": "active", "created_at": time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
 	key := newErasureStatusKey(t)
@@ -550,45 +546,6 @@ func TestAccountErasureHTTPValidationAndGitHubBlock(t *testing.T) {
 	disabledClient.Jar = fixture.client.Jar
 	if status, _ := erasureHTTP(t, &erasureHTTPFixture{server: server, client: disabledClient}, http.MethodDelete, "/auth/account", newErasureStatusKey(t)); status != 404 {
 		t.Fatalf("disabled policy: %d", status)
-	}
-}
-
-func TestAccountErasureHTTPAutomaticSchemaSevenMigration(t *testing.T) {
-	fixture := newErasureHTTPFixture(t)
-	if err := fixture.accounts.db.Migrator().DropTable(&databaseAccountErasure{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.accounts.db.Model(&schemaMigrationRecord{}).Where(clause.Eq{Column: schemaMigrationNameColumn, Value: userStoreErrorPrefix}).Update("version", 7).Error; err != nil {
-		t.Fatal(err)
-	}
-	handle, err := fixture.accounts.db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := handle.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewDatabaseUserStore(context.Background(), fixture.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile, err := reopened.ResolveAccountProfile(context.Background(), fixture.config.TenantID, fixture.profile.AccountID)
-	if err != nil || profile.DisplayName != "Parent" {
-		t.Fatalf("migration lost account: %+v %v", profile, err)
-	}
-	var marker schemaMigrationRecord
-	if err := reopened.db.Where(clause.Eq{Column: schemaMigrationNameColumn, Value: userStoreErrorPrefix}).Take(&marker).Error; err != nil || marker.Version != userStoreSchemaVersion {
-		t.Fatalf("migration marker: %+v %v", marker, err)
-	}
-	router := gin.New()
-	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(fixture.config), reopened, fixture.refresh, nil, reopened, newTestPasswordResetDispatcher(t), nil, nil)
-	server := httptest.NewTLSServer(router)
-	defer server.Close()
-	client := server.Client()
-	client.Jar = fixture.client.Jar
-	status, body := erasureHTTP(t, &erasureHTTPFixture{server: server, client: client}, http.MethodDelete, "/auth/account", newErasureStatusKey(t))
-	if status != 202 || body["state"] != "completed" {
-		t.Fatalf("migrated public erasure: %d %+v", status, body)
 	}
 }
 

@@ -269,7 +269,7 @@ func withPreparedManagementService(t *testing.T, config *appconfig.ApplicationCo
 // an active tenant names a stored configuration revision.
 func assertActiveTenantsHaveConfiguration(t *testing.T, databaseURL string) {
 	t.Helper()
-	db, err := authkit.OpenControlDatabase(context.Background(), databaseURL)
+	db, err := authkit.OpenControlDatabase(context.Background(), databaseURL, false)
 	if err != nil {
 		t.Fatal(err)
 	}

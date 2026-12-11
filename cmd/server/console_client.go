@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 )
 
 func newConsoleGoogleClientReplaceCommand() *cobra.Command {
@@ -22,6 +23,9 @@ func newConsoleGoogleClientReplaceCommand() *cobra.Command {
 			}
 			config, err := appconfig.LoadConfig(path)
 			if err != nil {
+				return err
+			}
+			if err := databasemigration.Verify(command.Context(), config.Server.DatabaseURL); err != nil {
 				return err
 			}
 			store, err := controlplane.OpenExisting(command.Context(), config.Server.DatabaseURL, config.Server.TenantEncryptionKey)

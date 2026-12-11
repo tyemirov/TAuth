@@ -45,7 +45,7 @@ func (refreshTokenRecord) TableName() string {
 
 // NewDatabaseRefreshTokenStore constructs a GORM-backed store.
 func NewDatabaseRefreshTokenStore(ctx context.Context, databaseURL string) (*DatabaseRefreshTokenStore, error) {
-	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, refreshStoreErrorPrefix, &refreshTokenRecord{})
+	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, refreshStoreErrorPrefix)
 	if openErr != nil {
 		return nil, openErr
 	}

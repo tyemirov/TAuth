@@ -91,7 +91,7 @@ func Apply(ctx context.Context, databaseURL, encodedKey, id, ownerID, appID, app
 	_, _ = mac.Write(encoded)
 	_, _ = mac.Write([]byte("\x00" + appID + "\x00" + appName))
 	digest := fmt.Sprintf("%x", mac.Sum(nil))
-	db, err := authkit.OpenControlDatabase(ctx, databaseURL)
+	db, err := authkit.OpenControlDatabase(ctx, databaseURL, false)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -102,10 +102,6 @@ func Apply(ctx context.Context, databaseURL, encodedKey, id, ownerID, appID, app
 	defer raw.Close()
 	var receipt Receipt
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// A receipt is deployment state. Normal service startup never creates this table.
-		if err := tx.AutoMigrate(&Receipt{}); err != nil {
-			return err
-		}
 		var owner controlplane.Owner
 		if err := tx.Where(clause.Eq{Column: "id", Value: ownerID}, clause.Eq{Column: "state", Value: "active"}).First(&owner).Error; err != nil {
 			return fmt.Errorf("migration.owner_required: %w", err)

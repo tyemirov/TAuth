@@ -102,17 +102,9 @@ type DatabaseStore struct {
 	databaseIdentity string
 }
 
-// NewDatabaseStore opens and migrates the OAuth transaction tables.
+// NewDatabaseStore opens the OAuth transaction tables. It does not change the schema.
 func NewDatabaseStore(ctx context.Context, databaseURL string) (*DatabaseStore, error) {
-	database, driverLabel, openErr := authkit.OpenOAuthDatabase(
-		ctx,
-		databaseURL,
-		&databaseAuthorizationRequest{},
-		&databaseAuthorizationCode{},
-		&databaseConsent{},
-		&databaseOAuthRefreshToken{},
-		&databaseCapacityLock{},
-	)
+	database, driverLabel, openErr := authkit.OpenOAuthDatabase(ctx, databaseURL)
 	if openErr != nil {
 		return nil, openErr
 	}

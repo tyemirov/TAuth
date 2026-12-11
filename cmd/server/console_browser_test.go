@@ -215,7 +215,7 @@ func TestConsoleBrowserWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exercise the persisted inactive state produced by the withdrawn import path.
-	fixtureDB, err := authkit.OpenControlDatabase(context.Background(), config.Server.DatabaseURL)
+	fixtureDB, err := authkit.OpenControlDatabase(context.Background(), config.Server.DatabaseURL, false)
 	if err != nil {
 		t.Fatal(err)
 	}

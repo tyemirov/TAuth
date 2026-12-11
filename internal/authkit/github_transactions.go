@@ -119,7 +119,7 @@ type databaseGitHubTransactions struct{ db *gorm.DB }
 
 // NewDatabaseGitHubTransactionStore uses the configured SQLite or PostgreSQL database.
 func NewDatabaseGitHubTransactionStore(ctx context.Context, databaseURL string) (GitHubTransactionStore, error) {
-	database, _, err := openDatabase(ctx, databaseURL, githubStoreErrorPrefix, &githubTransaction{})
+	database, _, err := openDatabase(ctx, databaseURL, githubStoreErrorPrefix)
 	if err != nil {
 		return nil, err
 	}

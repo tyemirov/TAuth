@@ -1,0 +1,160 @@
+// Package databaseschema owns the schema migration sequence of the TAuth database. All six stores
+// (control, refresh, user, nonce, OAuth, and GitHub login) share this one sequence.
+//
+// The package uses only frozen model copies, so every store package and its tests can apply the
+// sequence. Callers supply the current models for the schema check.
+package databaseschema
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/go-gormigrate/gormigrate/v2"
+	"github.com/tyemirov/tauth/internal/schemamigration"
+	"gorm.io/gorm"
+)
+
+const (
+	baselineMigrationID          = "202612110000_baseline_v2_2_38"
+	dropDeploymentMigrationsID   = "202612110001_drop_deployment_migrations"
+	deploymentMigrationsTable    = "deployment_migrations"
+	legacyStoreNameColumn        = "store_name"
+	legacyStoreVersionsCondition = "the database has per-store schema versions from v2.2.38 or earlier"
+	migrationIDSeparator         = ", "
+)
+
+// legacyStoreVersion is the per-store schema version table that v2.2.38 and earlier kept under the
+// migration history name.
+type legacyStoreVersion struct {
+	StoreName string `gorm:"column:store_name;primaryKey"`
+	Version   int    `gorm:"column:version;not null"`
+}
+
+func (legacyStoreVersion) TableName() string { return schemamigration.HistoryTable }
+
+// Migrations returns the ordered TAuth schema migrations. Append new schema migrations. Do not
+// change, move, or remove a released schema migration.
+func Migrations() []*gormigrate.Migration {
+	return []*gormigrate.Migration{
+		{ID: baselineMigrationID, Migrate: migrateBaseline},
+		{ID: dropDeploymentMigrationsID, Migrate: dropDeploymentMigrations},
+	}
+}
+
+// Migrate applies the pending TAuth schema migrations in transaction. It does not run the schema
+// check against the current models; use MigrateAndCheck for that.
+//
+// A database from v2.2.38 or earlier keeps per-store schema versions in a table with the migration
+// history name and no migration ID column. Migrate drops that table first, and the baseline schema
+// migration then checks the schema that those versions described. Remove this adoption step when
+// the baseline schema migration is folded.
+func Migrate(transaction *gorm.DB) error {
+	if err := dropLegacyStoreVersions(transaction); err != nil {
+		return err
+	}
+	return schemamigration.ApplyMigrations(transaction, Migrations())
+}
+
+// MigrateAndCheck applies the pending TAuth schema migrations in transaction and compares the
+// resulting schema with models.
+func MigrateAndCheck(transaction *gorm.DB, models []interface{}) error {
+	if err := Migrate(transaction); err != nil {
+		return err
+	}
+	return schemamigration.Check(transaction, models)
+}
+
+// Initialize applies the TAuth schema migrations to a new database and compares the result with
+// models. A new database has no tables. For any other database, Initialize runs Verify.
+func Initialize(transaction *gorm.DB, models []interface{}) error {
+	tables, err := transaction.Migrator().GetTables()
+	if err != nil {
+		return fmt.Errorf("list tables: %w", err)
+	}
+	if len(tables) == 0 {
+		return MigrateAndCheck(transaction, models)
+	}
+	return Verify(transaction, models)
+}
+
+// Verify compares the migration history with the TAuth sequence and the schema with models.
+// It changes nothing.
+func Verify(database *gorm.DB, models []interface{}) error {
+	legacy, err := hasLegacyStoreVersions(database)
+	if err != nil {
+		return err
+	}
+	if legacy {
+		return fmt.Errorf("%w: %s (%s)", schemamigration.ErrPendingMigrations, strings.Join(migrationIDs(), migrationIDSeparator), legacyStoreVersionsCondition)
+	}
+	return schemamigration.Verify(database, Migrations(), models)
+}
+
+func migrationIDs() []string {
+	migrations := Migrations()
+	ids := make([]string, 0, len(migrations))
+	for _, migration := range migrations {
+		ids = append(ids, migration.ID)
+	}
+	return ids
+}
+
+// migrateBaseline makes the baseline tables in a database without application tables, and checks
+// the baseline tables of a database that has them.
+func migrateBaseline(transaction *gorm.DB) error {
+	tables, err := schemamigration.ApplicationTables(transaction)
+	if err != nil {
+		return err
+	}
+	if len(tables) == 0 {
+		return transaction.Migrator().AutoMigrate(baselineModels()...)
+	}
+	return schemamigration.Check(transaction, baselineModels())
+}
+
+func dropDeploymentMigrations(transaction *gorm.DB) error {
+	return transaction.Migrator().DropTable(&baselineDeploymentMigration{})
+}
+
+func hasLegacyStoreVersions(database *gorm.DB) (bool, error) {
+	migrator := database.Migrator()
+	if !migrator.HasTable(&legacyStoreVersion{}) {
+		return false, nil
+	}
+	return migrator.HasColumn(&legacyStoreVersion{}, legacyStoreNameColumn), nil
+}
+
+func dropLegacyStoreVersions(transaction *gorm.DB) error {
+	legacy, err := hasLegacyStoreVersions(transaction)
+	if err != nil || !legacy {
+		return err
+	}
+	if err := transaction.Migrator().DropTable(&legacyStoreVersion{}); err != nil {
+		return fmt.Errorf("drop per-store schema versions: %w", err)
+	}
+	return nil
+}
+
+// baselineModels lists the frozen baseline tables. The control-plane models keep the order of the
+// v2.2.38 control store, which declares has-many relations before their child tables.
+func baselineModels() []interface{} {
+	return []interface{}{
+		&baselineOwner{}, &baselineOwnerBinding{}, &baselineConsoleBootstrap{}, &baselineAppRecord{},
+		&baselineTenantRecord{}, &baselineConfigurationRecord{}, &baselineSecretRecord{},
+		&baselineOriginRecord{}, &baselineProvisioningCredential{}, &baselineReceiptRecord{},
+		&baselineAccountAuditEvent{}, &baselineOriginProof{}, &baselineOriginVerification{},
+		&baselineActivation{}, &baselineProvisioningBinding{}, &baselineReauthentication{},
+		&baselineKeyExport{}, &baselineSetupCheck{},
+		&baselineRefreshTokenRecord{},
+		&baselineUserProfileRecord{}, &baselinePasswordCredentialRecord{}, &baselineDatabaseAccountRecord{},
+		&baselineDatabaseAccountIdentityRecord{}, &baselineDatabaseAccountChallengeRecord{},
+		&baselineDatabaseAccountErasure{}, &baselineDatabaseAppleGrant{}, &baselineDatabaseErasureProvider{},
+		&baselineDatabaseAppleEventReceipt{}, &baselineDatabaseAppleErasureSubject{},
+		&baselineGithubTransaction{}, &baselineDatabaseGitHubCredential{}, &baselineAbuseBudgetRecord{},
+		&baselineAbuseBudgetLock{}, &baselinePasswordFailureRecord{}, &baselinePasswordInvitationRecord{},
+		&baselineNonceRecord{}, &baselineTransientCapacityLock{},
+		&baselineDatabaseAuthorizationRequest{}, &baselineDatabaseAuthorizationCode{},
+		&baselineDatabaseConsent{}, &baselineDatabaseOAuthRefreshToken{}, &baselineDatabaseCapacityLock{},
+		&baselineReceipt{}, &baselineDeploymentMigration{},
+	}
+}

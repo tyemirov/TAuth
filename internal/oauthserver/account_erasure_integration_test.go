@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +27,7 @@ func TestAccountErasureHTTPOAuthActualPurge(t *testing.T) {
 
 func testAccountErasureHTTPOAuthActualPurge(t *testing.T, migrated bool) {
 	ctx := context.Background()
-	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "erasure.db")
+	databaseURL := migratedSQLiteURL(t)
 	accounts, err := authkit.NewDatabaseUserStore(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +60,7 @@ func testAccountErasureHTTPOAuthActualPurge(t *testing.T, migrated bool) {
 	}
 	if migrated {
 		// The canonical fixture represents an account with a retained, previously issued application subject.
-		db, err := authkit.OpenControlDatabase(ctx, databaseURL)
+		db, err := authkit.OpenControlDatabase(ctx, databaseURL, false)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -12,7 +12,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -80,7 +79,7 @@ func newGitHubOAuthFixture(t *testing.T, storage string, disclose bool, configur
 	transactions := authkit.NewMemoryGitHubTransactionStore()
 	databaseURL := ""
 	if storage == "sqlite" {
-		databaseURL = "sqlite://" + filepath.Join(t.TempDir(), "oauth-github.sqlite")
+		databaseURL = migratedSQLiteURL(t)
 		persistent, err := authkit.NewDatabaseUserStore(context.Background(), databaseURL)
 		if err != nil {
 			t.Fatal(err)

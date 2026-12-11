@@ -26,7 +26,7 @@ import (
 
 func providerFixtureDB(owner consoleHTTP) *gorm.DB {
 	owner.t.Helper()
-	db, err := authkit.OpenControlDatabase(context.Background(), owner.configuration.Server.DatabaseURL)
+	db, err := authkit.OpenControlDatabase(context.Background(), owner.configuration.Server.DatabaseURL, false)
 	if err != nil {
 		owner.t.Fatal(err)
 	}

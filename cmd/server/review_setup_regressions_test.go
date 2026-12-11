@@ -91,7 +91,7 @@ func TestSeedPasswordUsersReconcilesRemovedPasswordBlock(t *testing.T) {
 	const seededEmail = "seeded@example.com"
 	const linkedEmail = "linked@example.com"
 	ctx := t.Context()
-	store, err := authkit.NewDatabaseUserStore(ctx, "sqlite://"+filepath.Join(t.TempDir(), "tauth.db"))
+	store, err := authkit.NewDatabaseUserStore(ctx, migrateTestDatabase(t, "sqlite://"+filepath.Join(t.TempDir(), "tauth.db")))
 	if err != nil {
 		t.Fatal(err)
 	}

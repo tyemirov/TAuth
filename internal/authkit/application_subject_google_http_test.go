@@ -24,7 +24,7 @@ func TestApplicationSubjectGoogleHTTP(t *testing.T) {
 			config := newMobileNativeTestServerConfig()
 			databaseURL := sqliteDatabaseURL(t)
 			if migrated {
-				db, err := OpenControlDatabase(context.Background(), databaseURL, &userProfileRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{})
+				db, err := OpenControlDatabase(context.Background(), databaseURL, true)
 				if err != nil {
 					t.Fatal(err)
 				}

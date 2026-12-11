@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 )
 
 func newTenantKeyReplaceCommand() *cobra.Command {
@@ -30,6 +31,9 @@ func newTenantKeyReplaceCommand() *cobra.Command {
 		}
 		if len(input) > 2048 {
 			return errors.New("key_replace.input_too_large")
+		}
+		if err := databasemigration.Verify(command.Context(), config.Server.DatabaseURL); err != nil {
+			return err
 		}
 		store, err := controlplane.OpenExisting(command.Context(), config.Server.DatabaseURL, config.Server.TenantEncryptionKey)
 		if err != nil {

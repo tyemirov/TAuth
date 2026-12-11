@@ -60,7 +60,7 @@ func NewDatabaseNonceStoreWithTTLResolver(ctx context.Context, databaseURL strin
 	if ttlResolver == nil {
 		return nil, fmt.Errorf("%s.init: %w", nonceStoreErrorPrefix, errNonceStoreTTLResolverMissing)
 	}
-	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, nonceStoreErrorPrefix, &nonceRecord{})
+	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, nonceStoreErrorPrefix)
 	if openErr != nil {
 		return nil, openErr
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/tyemirov/tauth/deployment/migrations"
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"github.com/tyemirov/tauth/internal/testconfig"
 	"gorm.io/gorm"
@@ -75,6 +76,9 @@ func TestImportRollbackPreservesExistingData(t *testing.T) {
 
 func TestOwnershipDatabaseConstraints(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "owners.db")
+	if err := databasemigration.Migrate(context.Background(), "sqlite://"+path); err != nil {
+		t.Fatal(err)
+	}
 	store, err := controlplane.Open(context.Background(), "sqlite://"+path, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)))
 	if err != nil {
 		t.Fatal(err)

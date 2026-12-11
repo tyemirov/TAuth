@@ -16,7 +16,7 @@ import (
 
 func TestServerResumesPersistedAccountDisablement(t *testing.T) {
 	ctx := context.Background()
-	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "tauth.db")
+	databaseURL := migrateTestDatabase(t, "sqlite://"+filepath.Join(t.TempDir(), "tauth.db"))
 	accounts, err := authkit.NewDatabaseUserStore(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)

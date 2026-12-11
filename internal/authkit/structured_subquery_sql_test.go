@@ -12,7 +12,7 @@ import (
 
 func structuredSubqueryDialects(t *testing.T) map[string]*gorm.DB {
 	t.Helper()
-	sqliteDB, err := OpenControlDatabase(context.Background(), sqliteDatabaseURL(t))
+	sqliteDB, err := OpenControlDatabase(context.Background(), sqliteDatabaseURL(t), false)
 	if err != nil {
 		t.Fatal(err)
 	}

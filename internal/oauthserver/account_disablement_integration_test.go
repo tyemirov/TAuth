@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +96,7 @@ func newAccountOAuthFixture(t *testing.T, storage string) accountOAuthFixture {
 	accountConfig := registry.DefaultConfig()
 	accountConfig.AccountManagementEnabled = true
 	registry = authkit.NewSingleTenantRegistry(accountConfig)
-	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "tauth.db")
+	databaseURL := migratedSQLiteURL(t)
 	var credentials accountCredentialStore = authkit.NewMemoryPasswordCredentialStore()
 	if storage == "sqlite" {
 		credentials, err = authkit.NewDatabaseUserStore(context.Background(), databaseURL)

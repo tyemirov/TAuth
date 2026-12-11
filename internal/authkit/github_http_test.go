@@ -12,7 +12,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -113,7 +112,7 @@ func newGitHubHTTPFixture(t *testing.T, database bool, accountManaged bool) *git
 	transactions := NewMemoryGitHubTransactionStore()
 	databaseURL := ""
 	if database {
-		databaseURL = "sqlite://" + filepath.Join(t.TempDir(), "github.sqlite")
+		databaseURL = sqliteDatabaseURL(t)
 		persistentUsers, err := NewDatabaseUserStore(context.Background(), databaseURL)
 		if err != nil {
 			t.Fatal(err)
