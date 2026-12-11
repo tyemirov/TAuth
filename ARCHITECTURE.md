@@ -572,7 +572,7 @@ Health and public discovery remain available. Explicit local HTTP uses the confi
 ## 9. CLI and Server Lifecycle
 
 - Cobra command `tauth` reads service YAML and active database revisions.
-- `console-bootstrap` installs encrypted console configuration. Normal startup creates and updates the schema from the ORM models in the retained database. See [the deployment lifecycle](docs/deployment.md#production-lifecycle).
+- `console-bootstrap` installs encrypted console configuration. Normal startup runs GORM `AutoMigrate` for each store whose recorded schema version differs from the code. `AutoMigrate` does not convert every earlier schema; see [the deployment lifecycle](docs/deployment.md#production-lifecycle).
 - `tauth preflight --config=...` validates configuration and emits a versioned, redacted effective-config report (with dependency readiness) for external validators before launch, built on the shared `github.com/tyemirov/utils/preflight` builder.
 - `tauth doctor <config-paths...>` validates one or more TAuth configurations and reports issues:
   - `--cross-validate`: Check for conflicts across multiple configs (shared origins, signing keys, cookie names).

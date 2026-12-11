@@ -33,7 +33,9 @@ The retained database volume contains tenant settings, users, keys, and sessions
 Keep the existing server encryption key in the declared private input source.
 Production deployment does not run a separate tenant-import or App-assignment executable.
 
-The service creates and updates its database schema from its ORM models at startup.
+At startup, each database store compares its version in the `schema_migrations` table with the version in the code.
+When the record is absent or differs, the store runs GORM `AutoMigrate` for its models and records the new version.
+`AutoMigrate` creates missing tables, columns, constraints, and indexes. It does not remove columns or convert every earlier schema: v2.2.38 exits with `control_store.migrate.sqlite` on a database from v2.2.37.
 
 TAuth reads service settings from YAML and tenant configuration from its persistent owner database.
 The operator owns service secrets, routing, and deployment orchestration. This repository ships the generic service, configuration schema,
@@ -61,20 +63,6 @@ The production target requires an installed Gateway with the `deploy` coordinato
 The CLI contract was checked against Gateway v9.2.1, lifecycle contract 4.
 `MPRLAB_GATEWAY_EXECUTABLE` can select an explicit installed command.
 A release, publication, deployment, and live-provider qualification each require their own evidence.
-
-### Retaining a v2.2.37 SQLite database
-
-TAuth v2.2.38 requires control schema 2 and refresh schema 3. Its startup migrator stops at the old `apps` table with `control_store.migrate.sqlite`. I233 supplies the data-preserving cutover for the retained production database.
-
-1. Keep the existing server encryption key. Take a SQLite online backup so the snapshot includes committed WAL transactions.
-2. On a copy, create the current control and refresh tables with the released ORM models. Preserve the console, tenant and account IDs, credential hashes, provider links, and provisioning credentials. Derive each refresh token's family root from its predecessor chain within the same tenant and user. Keep the tenant's Pingwin API key and challenge URLs when removing the retired transport settings.
-3. Compare the rows and schema, check foreign keys and revision references, and decrypt the retained configuration with the existing key. Boot the release on a disposable copy with outbound traffic isolated. Verify `/health` and compare the identities and credentials after startup.
-4. Stop the sole database writer. Preserve the original files and a final SQLite backup together with the private recovery record. Repeat the conversion and verification against this final snapshot. Restore the sealed candidate into the existing database with the SQLite backup API. Compare a fresh snapshot of the installed database with the candidate before starting the service.
-5. Start the installed release and verify the public health endpoint. Preserve the pre-cutover snapshot and its matching release for recovery. Once the service accepts writes, account for those writes before restoring an earlier snapshot.
-
-The converted database already contains the reserved console tenant. A fresh installation uses the [console bootstrap procedure](tenant-console-operations.md#bootstrap-order).
-
-The production cutover completed on December 9, 2026. The private I233 recovery archive contains the conversion source, the original and converted snapshots, and the time production resumed accepting writes. The original snapshot also retains the two retired tenant timestamp columns. Both snapshots require the existing server encryption key.
 
 ## Deployment renderer contract
 
@@ -200,7 +188,7 @@ Run `make down` to stop the containers. This command keeps the database volume a
 
 The first start creates random keys in `.cache/tauth-local/runtime.env` and initializes the reserved console tenant.
 Later starts, including starts after a source update, use the same keys and database. Keep the key file with the database.
-To retain a local v2.2.37 database, use the [SQLite cutover procedure](#retaining-a-v2237-sqlite-database) before starting v2.2.38.
+v2.2.38 does not open a local database from v2.2.37 or earlier. Remove that database with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
 
 The local stack uses the same public Google client ID as the Ledger demo.
 For another Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first `make up`.

@@ -14,8 +14,7 @@ make deploy
 
 Gateway completes missing preparation, publication, deployment, and verification through this one command.
 The selected manifest retains the database and existing server encryption key.
-The service creates its database schema from its ORM models at startup.
-The [v2.2.37 SQLite cutover](deployment.md#retaining-a-v2237-sqlite-database) preserves the existing console, owner bindings, and application tenants.
+The service updates its database schema at startup. The [production lifecycle](deployment.md#production-lifecycle) states the limits of that update.
 
 ## Service inputs
 
