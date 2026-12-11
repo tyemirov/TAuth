@@ -57,14 +57,15 @@ type Store struct {
 	digestKey []byte
 }
 
-// Open validates the service encryption key and initializes the database.
+// Open validates the service encryption key and connects for the service. A SQLite database
+// stays in WAL mode. Open does not change the schema; the schema migrations own it.
 func Open(ctx context.Context, databaseURL, encodedKey string) (*Store, error) {
-	return connect(ctx, databaseURL, encodedKey, controlModels)
+	return connect(ctx, databaseURL, encodedKey, true)
 }
 
-// controlModels lists every control-plane table. AutoMigrate creates them in foreign key order.
-// configurationRecord declares the references from its child tables as has-many relations, and
-// GORM registers them only when it parses configurationRecord, so it stays before those children.
+// controlModels lists every control-plane table for the schema check. configurationRecord
+// declares the references from its child tables as has-many relations, and GORM registers them
+// on the child tables only when it parses configurationRecord, so it stays before those children.
 // A tenant's active_revision has no database foreign key: GORM cannot express the circular
 // reference to tenant_configurations, so activation writes the configuration before it sets the revision.
 var controlModels = []interface{}{
@@ -74,12 +75,19 @@ var controlModels = []interface{}{
 	&keyExport{}, &setupCheck{},
 }
 
-// OpenExisting connects without schema changes.
-func OpenExisting(ctx context.Context, databaseURL, encodedKey string) (*Store, error) {
-	return connect(ctx, databaseURL, encodedKey, nil)
+// SchemaModels returns the current control-plane models in the TAuth database. The schema check
+// compares the database with these models after the schema migrations.
+func SchemaModels() []interface{} {
+	return append([]interface{}(nil), controlModels...)
 }
 
-func connect(ctx context.Context, databaseURL, encodedKey string, models []interface{}) (*Store, error) {
+// OpenExisting validates the service encryption key and connects with the stored SQLite journal
+// mode. It does not change the schema.
+func OpenExisting(ctx context.Context, databaseURL, encodedKey string) (*Store, error) {
+	return connect(ctx, databaseURL, encodedKey, false)
+}
+
+func connect(ctx context.Context, databaseURL, encodedKey string, writable bool) (*Store, error) {
 	key, err := base64.StdEncoding.DecodeString(encodedKey)
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("management.encryption_key: require base64 encoded 32 bytes")
@@ -92,7 +100,7 @@ func connect(ctx context.Context, databaseURL, encodedKey string, models []inter
 	if err != nil {
 		return nil, fmt.Errorf("management.cipher: %w", err)
 	}
-	db, err := authkit.OpenControlDatabase(ctx, databaseURL, models...)
+	db, err := authkit.OpenControlDatabase(ctx, databaseURL, writable)
 	if err != nil {
 		return nil, err
 	}

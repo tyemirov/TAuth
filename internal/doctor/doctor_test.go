@@ -213,24 +213,16 @@ func TestRunCheckDatabaseDoesNotMutateRefreshStore(testingHandle *testing.T) {
 	tempDir := testingHandle.TempDir()
 	databasePath := filepath.Join(tempDir, "tauth.db")
 	databaseURL := fmt.Sprintf("sqlite:///%s", filepath.ToSlash(databasePath))
+	configPath := filepath.Join(tempDir, "config.yaml")
+	writeTestConfig(testingHandle, configPath, fmt.Sprintf(validCheckDatabaseConfigYAML, databaseURL))
 	databaseHandle, openErr := gorm.Open(sqliteDialector.Open(filepath.ToSlash(databasePath)), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if openErr != nil {
 		testingHandle.Fatalf("open database: %v", openErr)
 	}
-	createStatement := fmt.Sprintf(
-		"CREATE TABLE %s (token_id TEXT PRIMARY KEY, user_id TEXT NOT NULL)",
-		legacyRefreshTokenTableName,
-	)
-	if createErr := databaseHandle.Exec(createStatement).Error; createErr != nil {
-		testingHandle.Fatalf("create refresh token table: %v", createErr)
-	}
-	insertStatement := fmt.Sprintf(
-		"INSERT INTO %s (token_id, user_id) VALUES (?, ?)",
-		legacyRefreshTokenTableName,
-	)
-	if insertErr := databaseHandle.Exec(insertStatement, "legacy-token", "legacy-user").Error; insertErr != nil {
+	retainedToken := map[string]any{"token_id": "retained-token", "tenant_id": "tenant", "user_id": "user", "token_hash": "retained-hash", "expires_unix": 1, "root_token_id": "retained-token", "issued_at_unix": 1}
+	if insertErr := databaseHandle.Table(legacyRefreshTokenTableName).Create(retainedToken).Error; insertErr != nil {
 		testingHandle.Fatalf("insert refresh token: %v", insertErr)
 	}
 	rawHandle, rawErr := databaseHandle.DB()
@@ -240,9 +232,6 @@ func TestRunCheckDatabaseDoesNotMutateRefreshStore(testingHandle *testing.T) {
 	if closeErr := rawHandle.Close(); closeErr != nil {
 		testingHandle.Fatalf("close database: %v", closeErr)
 	}
-
-	configPath := filepath.Join(tempDir, "config.yaml")
-	writeTestConfig(testingHandle, configPath, fmt.Sprintf(validCheckDatabaseConfigYAML, databaseURL))
 
 	report, runErr := Run(context.Background(), Options{
 		ConfigPaths:        []string{configPath},

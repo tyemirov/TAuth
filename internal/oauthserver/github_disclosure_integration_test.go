@@ -13,14 +13,10 @@ import (
 )
 
 func TestGitHubDisclosureRequiresCurrentConsent(t *testing.T) {
-	for _, storage := range []string{"memory", "sqlite", "sqlite-v1"} {
+	for _, storage := range []string{"memory", "sqlite"} {
 		for _, phase := range []string{"pending login", "pending consent", "code exchange", "refresh", "repeat authorization"} {
 			t.Run(storage+"/"+phase, func(t *testing.T) {
-				selectedStorage := storage
-				if storage == "sqlite-v1" {
-					selectedStorage = "sqlite"
-				}
-				fixture := newGitHubOAuthFixture(t, selectedStorage, false)
+				fixture := newGitHubOAuthFixture(t, storage, false)
 				verifier := strings.Repeat("d", 43)
 				callback, _ := fixture.begin(t, "disclosure", verifier, testOAuthClient, testOAuthRedirect)
 				if phase == "pending login" {
@@ -74,9 +70,6 @@ func TestGitHubDisclosureRequiresCurrentConsent(t *testing.T) {
 					if len(claims.ProviderIdentities) != 0 {
 						t.Fatal("initial grant disclosed an unapproved identity")
 					}
-				}
-				if storage == "sqlite-v1" {
-					predecessorDisclosureSchema(t, fixture)
 				}
 				reopenDisclosureStore(t, fixture)
 				if phase == "refresh" {
@@ -156,19 +149,4 @@ func refreshDisclosureGrant(t *testing.T, fixture *githubOAuthFixture, refreshTo
 	t.Helper()
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
 	return doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
-}
-
-// predecessorDisclosureSchema builds the persisted v1 shape for migration
-// qualification. Production keeps only the current disclosure policy column.
-func predecessorDisclosureSchema(t *testing.T, fixture *githubOAuthFixture) {
-	t.Helper()
-	store := fixture.server.store.(*DatabaseStore)
-	for _, model := range []any{&databaseAuthorizationRequest{}, &databaseAuthorizationCode{}, &databaseConsent{}, &databaseOAuthRefreshToken{}} {
-		if err := store.db.Migrator().DropColumn(model, "DisclosurePolicy"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.db.Exec("UPDATE schema_migrations SET version = 1 WHERE store_name = ?", "oauth_store").Error; err != nil {
-		t.Fatal(err)
-	}
 }

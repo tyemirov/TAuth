@@ -45,7 +45,7 @@ func TestResolveDialectorSQLite(t *testing.T) {
 }
 
 func TestNewDatabaseRefreshTokenStoreLifecycle(t *testing.T) {
-	store, err := NewDatabaseRefreshTokenStore(context.Background(), "sqlite://file::memory:?cache=shared")
+	store, err := NewDatabaseRefreshTokenStore(context.Background(), sqliteDatabaseURL(t))
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestNewDatabaseRefreshTokenStoreEmptyURL(t *testing.T) {
 }
 
 func TestDatabaseRefreshTokenStoreValidateNotFound(t *testing.T) {
-	store, err := NewDatabaseRefreshTokenStore(context.Background(), "sqlite://file::memory:?cache=shared")
+	store, err := NewDatabaseRefreshTokenStore(context.Background(), sqliteDatabaseURL(t))
 	if err != nil {
 		t.Fatalf("unexpected error creating store: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestNewDatabaseRefreshTokenStoreOpenError(t *testing.T) {
 }
 
 func TestDatabaseRefreshTokenStoreIssueRandomFailure(t *testing.T) {
-	store, err := NewDatabaseRefreshTokenStore(context.Background(), "sqlite://file::memory:?cache=shared")
+	store, err := NewDatabaseRefreshTokenStore(context.Background(), sqliteDatabaseURL(t))
 	if err != nil {
 		t.Fatalf("unexpected error creating store: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestDatabaseRefreshTokenStoreIssueRandomFailure(t *testing.T) {
 }
 
 func TestDatabaseRefreshTokenStoreValidateEmptyToken(t *testing.T) {
-	store, err := NewDatabaseRefreshTokenStore(context.Background(), "sqlite://file::memory:?cache=shared")
+	store, err := NewDatabaseRefreshTokenStore(context.Background(), sqliteDatabaseURL(t))
 	if err != nil {
 		t.Fatalf("unexpected error creating store: %v", err)
 	}

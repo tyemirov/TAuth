@@ -161,7 +161,7 @@ func TestConsoleBrowserWorkspace(t *testing.T) {
 	origin := strings.Replace(frontend.URL, "127.0.0.1", "console.tauth.test", 1)
 	config := &appconfig.ApplicationConfig{Admin: appconfig.AdminSettings{Emails: []string{"vtyemirov@gmail.com"}}, Server: appconfig.ServerSettings{DatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "browser.db"), TenantEncryptionKey: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{19}, 32)), EnableCORS: true, EnableTenantHeaderOverride: true, CORSAllowedOrigins: []string{origin}},
 		EmailDelivery: appconfig.EmailDeliverySettings{ServerAddress: "localhost:50051", ConnectionTimeoutSeconds: 1, OperationTimeoutSeconds: 1, KeySetupURL: "https://pingwin.fixture.invalid/"}}
-	store, err := controlplane.Open(context.Background(), config.Server.DatabaseURL, config.Server.TenantEncryptionKey)
+	store, err := controlplane.Open(context.Background(), migrateTestDatabase(t, config.Server.DatabaseURL), config.Server.TenantEncryptionKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestConsoleBrowserWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exercise the persisted inactive state produced by the withdrawn import path.
-	fixtureDB, err := authkit.OpenControlDatabase(context.Background(), config.Server.DatabaseURL)
+	fixtureDB, err := authkit.OpenControlDatabase(context.Background(), config.Server.DatabaseURL, false)
 	if err != nil {
 		t.Fatal(err)
 	}

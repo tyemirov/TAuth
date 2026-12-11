@@ -6,11 +6,16 @@ import (
 
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 	"github.com/tyemirov/tauth/internal/tenants"
 )
 
-// Load reads active tenant revisions without database or schema changes.
+// Load checks the schema migrations and reads active tenant revisions without database or schema
+// changes.
 func Load(ctx context.Context, config *appconfig.ApplicationConfig) (tenants.Config, error) {
+	if err := databasemigration.Verify(ctx, config.Server.DatabaseURL); err != nil {
+		return tenants.Config{}, err
+	}
 	store, err := controlplane.OpenExisting(ctx, config.Server.DatabaseURL, config.Server.TenantEncryptionKey)
 	if err != nil {
 		return tenants.Config{}, err

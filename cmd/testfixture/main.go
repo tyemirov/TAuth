@@ -28,6 +28,7 @@ import (
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gopkg.in/yaml.v3"
 )
@@ -279,6 +280,9 @@ func prepare(request fixtureRequest, application tenants.FileTenant, payload []b
 	}()
 	databaseURL := "sqlite://" + filepath.Join(directory, databaseName)
 	ctx := context.Background()
+	if err := databasemigration.Initialize(ctx, databaseURL); err != nil {
+		return fmt.Errorf("make fixture database: %w", err)
+	}
 	store, err := controlplane.Open(ctx, databaseURL, key)
 	if err != nil {
 		return fmt.Errorf("open fixture store: %w", err)

@@ -38,7 +38,7 @@ func (store notifyingCleaner) CleanupExpired(ctx context.Context, now int64) err
 func TestTransientCleanupPersistentLifecycleHTTP(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
-	url := "sqlite://" + filepath.Join(t.TempDir(), "cleanup.db")
+	url := migrateTestDatabase(t, "sqlite://"+filepath.Join(t.TempDir(), "cleanup.db"))
 	accounts, err := authkit.NewDatabaseUserStore(ctx, url)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestTransientCleanupPersistentLifecycleHTTP(t *testing.T) {
 	if _, err := accounts.ResolveAccountProfile(ctx, "tenant", abandoned.AccountID); !errors.Is(err, authkit.ErrAccountNotFound) {
 		t.Fatalf("expired signup remains: %v", err)
 	}
-	db, err := authkit.OpenControlDatabase(ctx, url)
+	db, err := authkit.OpenControlDatabase(ctx, url, false)
 	if err != nil {
 		t.Fatal(err)
 	}

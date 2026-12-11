@@ -14,8 +14,7 @@ make deploy
 
 Gateway completes missing preparation, publication, deployment, and verification through this one command.
 The selected manifest retains the database and existing server encryption key.
-The service creates its database schema from its ORM models at startup.
-The first deployment of the B162 release requires an empty database. See the [production lifecycle](deployment.md#production-lifecycle).
+The service applies the pending schema migrations at startup. The [database schema](deployment.md#database-schema) section lists the schema operation of each command.
 
 ## Service inputs
 
@@ -31,8 +30,8 @@ The owner account ID remains the same after an email change.
 
 ## Bootstrap order
 
-Production retains the existing console configuration in the database.
-This procedure initializes a new standalone installation.
+Production retains the console configuration in the database across releases.
+Use this procedure to initialize the reserved console in a new installation.
 
 1. Create a Google Web client for the console.
 2. Add the exact console origin to the Google client's authorized JavaScript origins.
@@ -75,8 +74,9 @@ tauth --config service.yaml
 ```
 
 An identical bootstrap retry succeeds, also after an upgrade that changes the stored console format; the retry stores the console in the current format. A changed configuration fails with `management.bootstrap_conflict`.
-A missing bootstrap record or an incorrect encryption key prevents console startup.
+A missing bootstrap record or an incorrect encryption key prevents service startup.
 The `--tenant-file` option initializes the console or confirms the current configuration. Use a provider profile to update sign-in methods on a retained console.
+On a new database, the bootstrap command first applies the schema migrations. On a retained database, each bootstrap command stops with `pending schema migrations` until the service has applied them.
 
 ## Console owner sign-in
 
@@ -644,16 +644,16 @@ Record these inputs before production work:
 | Gateway runtime | Installed version used for the operation. |
 | Website artifact | Image digest, Pages repository, `gh-pages` publication, and selected release marker. |
 | Console Google client | Client ID, exact JavaScript origin, and provider project reference. |
-| Service | Database URL reference, database backup, encryption-key reference, API origin, and one runtime instance. |
+| Service | Database URL reference, encryption-key reference, API origin, and one runtime instance. |
 | Destination owner | Verified Google identity, stable console subject, and resulting owner account ID. |
-| Retained data | Database backup, existing cutover receipts, tenant inventory, and validator references. |
+| Retained data | Existing cutover receipts, tenant inventory, and validator references. |
 | Gateway credential | Secret-store reference, owner, operations, and tenant grants. |
 | Customer acceptance | Frontend origin, API origin, Google client, tenant ID, and backend release. |
 
 Run `make deploy` and record the following evidence for the selected version. See [the production command contract](#production-command-contract).
 
 - Release evidence identifies the exact Gateway version, TAuth version, website artifact, and selected release marker.
-- Retention evidence identifies the backup, existing receipts, owner identity, tenant inventory, and preserved tenant settings.
+- Retention evidence identifies existing receipts, owner identity, tenant inventory, and preserved tenant settings.
 - Deployment evidence identifies the database configuration, single runtime instance, health checks, and repeated resource convergence.
 - Website evidence identifies the `gh-pages` publication, public `/.mprlab-release.json` marker, API origin, and console bootstrap response.
 - Software acceptance covers isolated ownership, immediate tenant authentication, protected access, refresh, logout, cookie attributes, and denied origins.

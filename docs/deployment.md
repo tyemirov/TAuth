@@ -1,6 +1,6 @@
 # Deployment
 
-This guide owns service startup, local orchestration, proxy trust, database retention, and the deployment renderer.
+This guide owns service startup, local orchestration, proxy trust, database retention, the database schema, and the deployment renderer.
 The [configuration reference](service-configuration.md) owns service and tenant fields.
 The [console runbook](tenant-console-operations.md) owns bootstrap, enrollment, tenant administration, and key replacement.
 
@@ -33,13 +33,7 @@ The retained database volume contains tenant settings, users, keys, and sessions
 Keep the existing server encryption key in the declared private input source.
 Production deployment does not run a separate tenant-import or App-assignment executable.
 
-The service creates and updates its database schema from its ORM models at startup.
-
-The B162 release does not read databases from earlier releases.
-Before its first deployment, stop the service and delete the SQLite database file and its `-wal` and `-shm` files from the retained `/data` volume.
-A remaining WAL file can be replayed into the new database.
-This removes every owner, App, tenant, account, session, and OAuth grant.
-Owners enroll again in the console, and applications receive new user IDs.
+At startup, the service applies the pending [schema migrations](#database-schema) before it opens its stores.
 
 TAuth reads service settings from YAML and tenant configuration from its persistent owner database.
 The operator owns service secrets, routing, and deployment orchestration. This repository ships the generic service, configuration schema,
@@ -181,6 +175,56 @@ Set `database_url` to a persistent SQLite or PostgreSQL DSN.
 The database stores tenant configuration, ownership, accounts, provider bindings, nonces, sessions, and OAuth grants.
 Structured zap logs report login, refresh, and logout operations.
 
+## Database schema
+
+### Database inventory
+
+TAuth has one database. `server.database_url` in the service configuration selects it.
+In the MPR Lab deployment, the `tauth.native-config` asset holds the service configuration.
+The production database is the SQLite file `/data/tauth.db` in the Docker volume `mprlab-nginx-gateway_tauth-data`.
+
+The service opens the database as six stores: `control_store`, `refresh_store`, `user_store`, `nonce_store`, `oauth_store`, and `github_login_store`.
+All six stores use one sequence of schema migrations.
+
+### Schema migrations
+
+A schema migration is a versioned change to the database schema.
+TAuth applies its schema migrations with [gormigrate](https://github.com/go-gormigrate/gormigrate).
+`internal/databaseschema` holds the sequence. The `schema_migrations` table records the ID of each applied schema migration.
+
+The schema check compares the database with the current GORM models.
+It compares the tables, columns, column types, nullability, primary keys, indexes, index columns, and index uniqueness. It confirms each declared foreign key by name.
+It does not compare column defaults or foreign key actions.
+The PostgreSQL driver lists index columns in table order, so on PostgreSQL the check compares index columns without their order.
+
+| Command | Schema operation |
+| --- | --- |
+| `tauth` (`tauth-api`) | Applies the pending schema migrations and the schema check in one transaction at startup. |
+| `console-bootstrap --tenant-file` | On a new database, which has no tables, applies the schema migrations and the schema check in one transaction. On any other database, compares as the next row does. |
+| `console-bootstrap --provider-file`, `console-google-client-replace`, `tenant-key-replace`, `doctor`, and `preflight` | Compare the migration history with the schema migrations and run the schema check. They change no schema. |
+
+If a schema migration or the schema check fails, the transaction rolls back and the command stops.
+Each command also stops with `unknown schema migrations` when the history records a schema migration that its sequence does not contain.
+The error starts with `database_schema.` and names the operation, the driver, and the cause, for example `database_schema.migrate.sqlite: ... schema mismatch: ...`.
+A command that compares the history stops with `pending schema migrations` on a database that the service has not migrated. Start the service, then run the command again.
+
+The first schema migration, `202612110000_baseline_v2_2_38`, holds frozen copies of the production schema of v2.2.38.
+On a new database, it makes that schema. On the production database, it runs the schema check against that schema.
+Before the first schema migration, the service drops the per-store schema versions that v2.2.38 kept in a `schema_migrations` table.
+The second schema migration removes the orphaned `deployment_migrations` table.
+A database from v2.2.38 that does not have the production schema fails the baseline check. A local database is an example.
+
+To change the schema, add a schema migration at the end of the sequence:
+
+1. Give it an ID in the format `YYYYMMDDHHMM_description`.
+2. Use frozen local copies of the models that it changes. Change the schema with GORM `Migrator` methods.
+3. Update the current models in the same change. The unit tests make a new database only through the schema migrations and run the schema check.
+   The check does not detect a changed column default or foreign key action, so review those changes against the schema migration.
+
+Do not change, move, or remove a released schema migration. TAuth has no down migrations.
+An earlier release does not start on a migrated database. For example, v2.2.38 stops with `control_store.schema.sqlite`.
+Fold schema migrations into a new baseline only after each database in the inventory has recorded them.
+
 ## Local development
 
 Run `make up` from the repository root. Docker Compose builds the current source and starts the service and browser frontend.
@@ -192,7 +236,7 @@ Run `make down` to stop the containers. This command keeps the database volume a
 
 The first start creates random keys in `.cache/tauth-local/runtime.env` and initializes the reserved console tenant.
 Later starts, including starts after a source update, use the same keys and database. Keep the key file with the database.
-The B162 release does not support a local database from earlier releases. Remove it with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
+A local database from v2.2.38 or earlier stops `make up` with `pending schema migrations` or a `schema mismatch`. Remove that database with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
 
 The local stack uses the same public Google client ID as the Ledger demo.
 For another Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first `make up`.

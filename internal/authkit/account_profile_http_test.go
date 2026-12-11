@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func patchAccountProfile(t *testing.T, fixture *githubHTTPFixture, body string) (int, string) {
@@ -53,10 +54,7 @@ func TestAccountProfileCorrectionHTTP(t *testing.T) {
 			var persistent *DatabaseUserStore
 			if database {
 				persistent = fixture.accounts.(*DatabaseUserStore)
-				if err := persistent.db.Exec("CREATE TABLE owner_accounts (id TEXT PRIMARY KEY, display_name TEXT, email TEXT)").Error; err != nil {
-					t.Fatal(err)
-				}
-				if err := persistent.db.Exec("INSERT INTO owner_accounts VALUES (?, ?, ?)", accountID, "Console Owner", "private@example.com").Error; err != nil {
+				if err := persistent.db.Table("owner_accounts").Create(map[string]any{"id": accountID, "display_name": "Console Owner", "contact_email": "private@example.com", "state": "active", "created_at": time.Now()}).Error; err != nil {
 					t.Fatal(err)
 				}
 			}

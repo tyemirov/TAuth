@@ -16,18 +16,14 @@ import (
 )
 
 const (
-	refreshStoreErrorPrefix      = "refresh_store"
-	userStoreErrorPrefix         = "user_store"
-	nonceStoreErrorPrefix        = "nonce_store"
-	oauthStoreErrorPrefix        = "oauth_store"
-	schemaMigrationTableName     = "schema_migrations"
-	schemaMigrationNameColumn    = "store_name"
-	schemaMigrationVersionColumn = "version"
-	schemaErrorFormat            = "%s.schema.%s: %w"
-	refreshStoreSchemaVersion    = 3
-	userStoreSchemaVersion       = 14
-	nonceStoreSchemaVersion      = 2
-	oauthStoreSchemaVersion      = 3
+	refreshStoreErrorPrefix = "refresh_store"
+	userStoreErrorPrefix    = "user_store"
+	nonceStoreErrorPrefix   = "nonce_store"
+	oauthStoreErrorPrefix   = "oauth_store"
+	schemaErrorPrefix       = "database_schema"
+	controlErrorPrefix      = "control_store"
+	sqliteForeignKeysOn     = "foreign_keys(1)"
+	sqliteForeignKeysOff    = "foreign_keys(0)"
 )
 
 var (
@@ -38,70 +34,55 @@ var (
 	errSQLiteInvalidURL      = errors.New("refresh_store.sqlite.invalid_url")
 	errSQLiteUnsupportedHost = errors.New("refresh_store.sqlite.unsupported_host")
 	errUnsupportedNoScheme   = errors.New("refresh_store.unsupported_no_scheme")
-	errUnknownSchemaVersion  = errors.New("schema.unknown_version")
 )
 
-type schemaMigrationRecord struct {
-	StoreName string `gorm:"column:store_name;primaryKey"`
-	Version   int    `gorm:"column:version;not null"`
-}
-
-func (schemaMigrationRecord) TableName() string {
-	return schemaMigrationTableName
-}
-
-type storeSchemaPolicy struct {
-	StoreName string
-	Version   int
-}
-
-var storeSchemaPolicies = map[string]storeSchemaPolicy{
-	"control_store":        {StoreName: "control_store", Version: 2},
-	githubStoreErrorPrefix: {StoreName: githubStoreErrorPrefix, Version: 2},
-	refreshStoreErrorPrefix: {
-		StoreName: refreshStoreErrorPrefix,
-		Version:   refreshStoreSchemaVersion,
-	},
-	userStoreErrorPrefix: {
-		StoreName: userStoreErrorPrefix,
-		Version:   userStoreSchemaVersion,
-	},
-	nonceStoreErrorPrefix: {
-		StoreName: nonceStoreErrorPrefix,
-		Version:   nonceStoreSchemaVersion,
-	},
-	oauthStoreErrorPrefix: {
-		StoreName: oauthStoreErrorPrefix,
-		Version:   oauthStoreSchemaVersion,
-	},
-}
-
-// OpenControlDatabase opens the persistent owner and tenant repository.
-func OpenControlDatabase(ctx context.Context, databaseURL string, models ...interface{}) (*gorm.DB, error) {
-	parsed, err := url.Parse(databaseURL)
+// OpenControlDatabase opens the persistent owner and tenant repository. A writable connection
+// puts a SQLite database in WAL mode. It does not change the schema.
+func OpenControlDatabase(ctx context.Context, databaseURL string, writable bool) (*gorm.DB, error) {
+	databaseURL, err := withSQLitePragma(databaseURL, controlErrorPrefix, sqliteForeignKeysOn)
 	if err != nil {
-		return nil, fmt.Errorf("control_store.parse_url: %w", err)
+		return nil, err
 	}
-	if parsed.Scheme == "sqlite" || parsed.Scheme == "sqlite3" {
-		query := parsed.Query()
-		query.Add("_pragma", "foreign_keys(1)")
-		parsed.RawQuery = query.Encode()
-		databaseURL = parsed.String()
-	}
-	database, _, err := openDatabase(ctx, databaseURL, "control_store", models...)
+	database, _, err := connectDatabase(databaseURL, controlErrorPrefix, writable)
 	return database, err
 }
 
-// OpenOAuthDatabase opens the shared database contract and migrates OAuth store models.
-func OpenOAuthDatabase(requestContext context.Context, databaseURL string, models ...interface{}) (*gorm.DB, string, error) {
-	return openDatabase(requestContext, databaseURL, oauthStoreErrorPrefix, models...)
+// OpenOAuthDatabase opens the OAuth store connection. It does not change the schema.
+func OpenOAuthDatabase(requestContext context.Context, databaseURL string) (*gorm.DB, string, error) {
+	return openDatabase(requestContext, databaseURL, oauthStoreErrorPrefix)
 }
 
-func openDatabase(requestContext context.Context, databaseURL string, errorPrefix string, models ...interface{}) (*gorm.DB, string, error) {
+// OpenSchemaDatabase opens the connection that applies the schema migrations and returns its
+// driver label. A SQLite connection turns foreign keys off, so a schema migration can rebuild a
+// table that other tables reference.
+func OpenSchemaDatabase(databaseURL string) (*gorm.DB, string, error) {
+	databaseURL, err := withSQLitePragma(databaseURL, schemaErrorPrefix, sqliteForeignKeysOff)
+	if err != nil {
+		return nil, "", err
+	}
+	return connectDatabase(databaseURL, schemaErrorPrefix, true)
+}
+
+// withSQLitePragma adds a connection pragma to a SQLite database URL.
+func withSQLitePragma(databaseURL string, errorPrefix string, pragma string) (string, error) {
+	parsed, err := url.Parse(databaseURL)
+	if err != nil {
+		return "", fmt.Errorf("%s.parse_url: %w", errorPrefix, err)
+	}
+	if parsed.Scheme != "sqlite" && parsed.Scheme != "sqlite3" {
+		return databaseURL, nil
+	}
+	query := parsed.Query()
+	query.Add("_pragma", pragma)
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}
+
+func connectDatabase(databaseURL string, errorPrefix string, writable bool) (*gorm.DB, string, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, "", fmt.Errorf("%s.open: %w", errorPrefix, errEmptyDatabaseURL)
 	}
-	dialector, driverLabel, resolveError := storeDialector(databaseURL, errorPrefix, len(models) > 0)
+	dialector, driverLabel, resolveError := storeDialector(databaseURL, errorPrefix, writable)
 	if resolveError != nil {
 		return nil, "", resolveError
 	}
@@ -111,13 +92,14 @@ func openDatabase(requestContext context.Context, databaseURL string, errorPrefi
 	if openError != nil {
 		return nil, "", fmt.Errorf("%s.open.%s: %w", errorPrefix, driverLabel, openError)
 	}
-	if len(models) > 0 {
-		if errorPrefix == refreshStoreErrorPrefix || errorPrefix == nonceStoreErrorPrefix || errorPrefix == githubStoreErrorPrefix {
-			models = append(models, &transientCapacityLock{})
-		}
-		if resetError := ensureSchemaVersion(requestContext, databaseHandle, errorPrefix, driverLabel, models...); resetError != nil {
-			return nil, "", resetError
-		}
+	return databaseHandle, driverLabel, nil
+}
+
+// openDatabase opens a writable store connection. It does not change the schema.
+func openDatabase(requestContext context.Context, databaseURL string, errorPrefix string) (*gorm.DB, string, error) {
+	databaseHandle, driverLabel, err := connectDatabase(databaseURL, errorPrefix, true)
+	if err != nil {
+		return nil, "", err
 	}
 	if errorPrefix == refreshStoreErrorPrefix || errorPrefix == nonceStoreErrorPrefix || errorPrefix == githubStoreErrorPrefix {
 		if err := databaseHandle.WithContext(requestContext).Clauses(clause.OnConflict{DoNothing: true}).Create(&transientCapacityLock{Category: errorPrefix}).Error; err != nil {
@@ -241,60 +223,4 @@ func buildSQLiteDSN(parsed *url.URL) (string, error) {
 		dsn += "?" + parsed.RawQuery
 	}
 	return dsn, nil
-}
-
-func ensureSchemaVersion(requestContext context.Context, databaseHandle *gorm.DB, errorPrefix string, driverLabel string, models ...interface{}) error {
-	storePolicy, policyError := newStoreSchemaPolicy(errorPrefix)
-	if policyError != nil {
-		return fmt.Errorf("%s.schema_version: %w", errorPrefix, policyError)
-	}
-	migrationError := databaseHandle.WithContext(requestContext).AutoMigrate(&schemaMigrationRecord{})
-	if migrationError != nil {
-		return fmt.Errorf(schemaErrorFormat, errorPrefix, driverLabel, migrationError)
-	}
-	var migrationRecord schemaMigrationRecord
-	queryError := databaseHandle.WithContext(requestContext).
-		Where(clause.Eq{Column: "store_name", Value: storePolicy.StoreName}).
-		Take(&migrationRecord).Error
-	if queryError != nil {
-		if errors.Is(queryError, gorm.ErrRecordNotFound) {
-			return applySchemaPolicy(requestContext, databaseHandle, errorPrefix, driverLabel, storePolicy, models...)
-		}
-		return fmt.Errorf(schemaErrorFormat, errorPrefix, driverLabel, queryError)
-	}
-	if migrationRecord.Version != storePolicy.Version {
-		return applySchemaPolicy(requestContext, databaseHandle, errorPrefix, driverLabel, storePolicy, models...)
-	}
-	return nil
-}
-
-func applySchemaPolicy(requestContext context.Context, databaseHandle *gorm.DB, errorPrefix string, driverLabel string, storePolicy storeSchemaPolicy, models ...interface{}) error {
-	migrationRecord := schemaMigrationRecord(storePolicy)
-	return migrateDatabaseSchema(requestContext, databaseHandle, errorPrefix, driverLabel, migrationRecord, models...)
-}
-
-func migrateDatabaseSchema(requestContext context.Context, databaseHandle *gorm.DB, errorPrefix string, driverLabel string, migrationRecord schemaMigrationRecord, models ...interface{}) error {
-	migrationError := databaseHandle.WithContext(requestContext).AutoMigrate(models...)
-	if migrationError != nil {
-		return fmt.Errorf("%s.migrate.%s: %w", errorPrefix, driverLabel, migrationError)
-	}
-	upsertError := databaseHandle.WithContext(requestContext).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: schemaMigrationNameColumn}},
-		DoUpdates: clause.AssignmentColumns([]string{schemaMigrationVersionColumn}),
-	}).Create(&migrationRecord).Error
-	if upsertError != nil {
-		return fmt.Errorf(schemaErrorFormat, errorPrefix, driverLabel, upsertError)
-	}
-	return nil
-}
-
-func newStoreSchemaPolicy(storeName string) (storeSchemaPolicy, error) {
-	storePolicy, policyFound := storeSchemaPolicies[storeName]
-	if !policyFound {
-		return storeSchemaPolicy{}, errUnknownSchemaVersion
-	}
-	if storePolicy.Version < 1 {
-		return storeSchemaPolicy{}, errUnknownSchemaVersion
-	}
-	return storePolicy, nil
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/tyemirov/tauth/internal/authkit"
-	"path/filepath"
 	"testing"
 )
 
@@ -12,7 +11,7 @@ func TestOAuthStoreContract(t *testing.T) {
 	constructors := map[string]func(*testing.T) Store{
 		"memory": func(testingHandle *testing.T) Store { return NewMemoryStore() },
 		"sqlite": func(testingHandle *testing.T) Store {
-			databaseURL := "sqlite://" + filepath.Join(testingHandle.TempDir(), "oauth.db")
+			databaseURL := migratedSQLiteURL(testingHandle)
 			accounts, err := authkit.NewDatabaseUserStore(context.Background(), databaseURL)
 			if err != nil {
 				testingHandle.Fatal(err)

@@ -19,7 +19,7 @@ import (
 func accountLifecycleServerConfig(t *testing.T) appconfig.ApplicationConfig {
 	t.Helper()
 	config := sampleApplicationConfig()
-	config.Server.DatabaseURL = "sqlite://" + filepath.Join(t.TempDir(), "tauth.db")
+	config.Server.DatabaseURL = migrateTestDatabase(t, "sqlite://"+filepath.Join(t.TempDir(), "tauth.db"))
 	config.Tenants = config.Tenants[:1]
 	config.Tenants[0].CookieDomain = ""
 	config.Tenants[0].AccountManagement = tenants.FileAccountManagement{

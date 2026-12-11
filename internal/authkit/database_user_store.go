@@ -179,7 +179,7 @@ func (databaseAccountChallengeRecord) TableName() string {
 
 // NewDatabaseUserStore constructs a DatabaseUserStore backed by the provided database URL.
 func NewDatabaseUserStore(ctx context.Context, databaseURL string) (*DatabaseUserStore, error) {
-	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, userStoreErrorPrefix, &userProfileRecord{}, &passwordCredentialRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{}, &databaseAccountChallengeRecord{}, &databaseAccountErasure{}, &databaseAppleGrant{}, &databaseErasureProvider{}, &databaseAppleEventReceipt{}, &databaseAppleErasureSubject{}, &githubTransaction{}, &databaseGitHubCredential{}, &abuseBudgetRecord{}, &abuseBudgetLock{}, &passwordFailureRecord{}, &passwordInvitationRecord{})
+	databaseHandle, driverLabel, openErr := openDatabase(ctx, databaseURL, userStoreErrorPrefix)
 	if openErr != nil {
 		return nil, openErr
 	}

@@ -9,9 +9,6 @@ import (
 
 func seedApplicationSubject(t *testing.T, db *gorm.DB, tenantID, userID string) {
 	t.Helper()
-	if err := db.AutoMigrate(&databaseAccountRecord{}); err != nil {
-		t.Fatal(err)
-	}
 	var count int64
 	if err := db.Model(&databaseAccountRecord{}).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Count(&count).Error; err != nil {
 		t.Fatal(err)

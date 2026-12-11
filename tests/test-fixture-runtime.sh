@@ -39,11 +39,14 @@ port="$(docker container port "$container" 8081/tcp | awk -F: '{print $NF}')"
 verify_runtime() {
   python3 - "$port" "$fixture_root/prepared/receipt.json" "$1" <<'PY'
 import base64,hashlib,hmac,http.client,json,pathlib,sys,time,urllib.error,urllib.request
+from email.utils import parsedate_to_datetime
 base='http://127.0.0.1:'+sys.argv[1]
 for attempt in range(100):
     try:
         with urllib.request.urlopen(base+'/health',timeout=1) as response:
-            if response.status==200: break
+            if response.status==200:
+                issued_at = int(parsedate_to_datetime(response.headers['Date']).timestamp())
+                break
     except (urllib.error.URLError,TimeoutError,http.client.RemoteDisconnected): pass
     time.sleep(.1)
 else: raise SystemExit('Fixture service did not become healthy')
@@ -61,9 +64,8 @@ for tenant,status in [('fixture-runtime-application',200),('absent-fixture-tenan
 accounts=json.loads(pathlib.Path(sys.argv[2]).read_text())['accounts']
 for alias,status in [('active',200),('disabled',403),('unknown',404)]:
     account=accounts.get(alias,{'user_id':'acct_00000000000000000000000000000000','email':'unknown@example.com'})
-    now=int(time.time())
     encode=lambda data: base64.urlsafe_b64encode(json.dumps(data,separators=(',',':')).encode()).rstrip(b'=')
-    data=encode({'alg':'HS256','typ':'JWT'})+b'.'+encode({'iss':'tauth','sub':account['user_id'],'user_id':account['user_id'],'tenant_id':'fixture-runtime-application','user_email':account['email'],'iat':now,'nbf':now-1,'exp':now+600})
+    data=encode({'alg':'HS256','typ':'JWT'})+b'.'+encode({'iss':'tauth','sub':account['user_id'],'user_id':account['user_id'],'tenant_id':'fixture-runtime-application','user_email':account['email'],'iat':issued_at,'nbf':issued_at-1,'exp':issued_at+600})
     token=data+b'.'+base64.urlsafe_b64encode(hmac.new(b'synthetic-runtime-test-key',data,hashlib.sha256).digest()).rstrip(b'=')
     request=urllib.request.Request(base+'/me',headers={'Origin':'http://localhost:32123','X-TAuth-Tenant':'fixture-runtime-application','Cookie':'runtime_session='+token.decode()})
     try:

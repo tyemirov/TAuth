@@ -26,7 +26,7 @@ func TestApplicationSubjectPasswordHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := OpenControlDatabase(context.Background(), databaseURL, &userProfileRecord{}, &passwordCredentialRecord{}, &databaseAccountRecord{}, &databaseAccountIdentityRecord{})
+	db, err := OpenControlDatabase(context.Background(), databaseURL, true)
 	if err != nil {
 		t.Fatal(err)
 	}

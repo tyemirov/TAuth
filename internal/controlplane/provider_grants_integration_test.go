@@ -8,10 +8,14 @@ import (
 	"testing"
 
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 )
 
 func TestCanonicalProviderGrantCipherBoundary(t *testing.T) {
 	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "provider-grants.db")
+	if err := databasemigration.Migrate(context.Background(), databaseURL); err != nil {
+		t.Fatal(err)
+	}
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	store, err := controlplane.Open(context.Background(), databaseURL, key)
 	if err != nil {

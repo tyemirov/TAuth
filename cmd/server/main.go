@@ -20,6 +20,7 @@ import (
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 	"github.com/tyemirov/tauth/internal/notification"
 	"github.com/tyemirov/tauth/internal/oauthserver"
 	"github.com/tyemirov/tauth/internal/tenants"
@@ -157,6 +158,9 @@ func runServer(command *cobra.Command, arguments []string) error {
 	listenAddr := appConfig.Server.ListenAddr
 	databaseURL := strings.TrimSpace(appConfig.Server.DatabaseURL)
 
+	if err := databasemigration.Migrate(shutdownContext, databaseURL); err != nil {
+		return err
+	}
 	managementStore, err := controlplane.Open(shutdownContext, databaseURL, appConfig.Server.TenantEncryptionKey)
 	if err != nil {
 		return err

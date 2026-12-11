@@ -25,7 +25,9 @@ func testConsole() tenants.FileTenant {
 // with an unchanged console file after the console schema gained fields.
 func TestBootstrapMatchesConsoleStoredByEarlierRelease(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "bootstrap.db"), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{82}, 32)))
+	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "bootstrap.db")
+	migrateTestDatabase(t, databaseURL)
+	store, err := Open(ctx, databaseURL, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{82}, 32)))
 	if err != nil {
 		t.Fatal(err)
 	}

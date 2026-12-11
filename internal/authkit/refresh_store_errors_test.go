@@ -25,7 +25,7 @@ func TestRefreshTokenStoresShareSentinelErrors(t *testing.T) {
 			name: "sqlite",
 			store: func(t *testing.T) RefreshTokenStore {
 				t.Helper()
-				store, err := NewDatabaseRefreshTokenStore(context.Background(), "sqlite://file::memory:?cache=shared")
+				store, err := NewDatabaseRefreshTokenStore(context.Background(), sqliteDatabaseURL(t))
 				if err != nil {
 					t.Fatalf("failed to create sqlite store: %v", err)
 				}

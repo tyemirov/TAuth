@@ -47,6 +47,7 @@ func TestDatabaseWritableSQLiteRejectsConflictingJournalPragmas(t *testing.T) {
 func TestDatabaseReadOnlySQLiteRejectsWritesDuringWALActivity(t *testing.T) {
 	ctx := context.Background()
 	databaseURL := (&url.URL{Scheme: "sqlite", Path: filepath.Join(t.TempDir(), "read only #fixture.db")}).String()
+	migrateTestDatabase(t, databaseURL)
 	users, err := NewDatabaseUserStore(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +60,7 @@ func TestDatabaseReadOnlySQLiteRejectsWritesDuringWALActivity(t *testing.T) {
 	if err := writer.Exec("CREATE TABLE uncommitted_fixture (id INTEGER)").Error; err != nil {
 		t.Fatal(err)
 	}
-	readOnly, err := OpenControlDatabase(ctx, databaseURL+"?mode=ro")
+	readOnly, err := OpenControlDatabase(ctx, databaseURL+"?mode=ro", false)
 	if err != nil {
 		t.Fatal(err)
 	}

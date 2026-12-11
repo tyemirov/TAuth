@@ -939,7 +939,7 @@ func TestSeedPasswordUsersReconcilesRemovedPersistentCredentials(testingHandle *
 		testingHandle.Fatalf("failed to hash password: %v", hashErr)
 	}
 	databasePath := filepath.Join(testingHandle.TempDir(), "tauth.db")
-	databaseURL := fmt.Sprintf("sqlite:///%s", filepath.ToSlash(databasePath))
+	databaseURL := migrateTestDatabase(testingHandle, fmt.Sprintf("sqlite:///%s", filepath.ToSlash(databasePath)))
 	persistentStore, storeErr := authkit.NewDatabaseUserStore(context.Background(), databaseURL)
 	if storeErr != nil {
 		testingHandle.Fatalf("failed to create persistent user store: %v", storeErr)

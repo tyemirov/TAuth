@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gopkg.in/yaml.v3"
 )
@@ -44,6 +45,9 @@ func configureConsole(ctx context.Context, server appconfig.ServerSettings, tena
 		if err := readConsoleYAML(providerFile, &profile); err != nil {
 			return err
 		}
+		if err := databasemigration.Verify(ctx, server.DatabaseURL); err != nil {
+			return err
+		}
 		store, err := controlplane.OpenExisting(ctx, server.DatabaseURL, server.TenantEncryptionKey)
 		if err != nil {
 			return err
@@ -53,6 +57,9 @@ func configureConsole(ctx context.Context, server appconfig.ServerSettings, tena
 	}
 	var tenant tenants.FileTenant
 	if err := readConsoleYAML(tenantFile, &tenant); err != nil {
+		return err
+	}
+	if err := databasemigration.Initialize(ctx, server.DatabaseURL); err != nil {
 		return err
 	}
 	store, err := controlplane.Open(ctx, server.DatabaseURL, server.TenantEncryptionKey)

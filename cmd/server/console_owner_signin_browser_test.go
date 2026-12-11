@@ -133,7 +133,7 @@ func TestConsoleOwnerSignInBrowser(t *testing.T) {
 		EmailDelivery: appconfig.EmailDeliverySettings{ServerAddress: mailListener.Addr().String(), ConnectionTimeoutSeconds: 2, OperationTimeoutSeconds: 2},
 	}
 	ctx := context.Background()
-	store, err := controlplane.Open(ctx, config.Server.DatabaseURL, config.Server.TenantEncryptionKey)
+	store, err := controlplane.Open(ctx, migrateTestDatabase(t, config.Server.DatabaseURL), config.Server.TenantEncryptionKey)
 	if err != nil {
 		t.Fatal(err)
 	}

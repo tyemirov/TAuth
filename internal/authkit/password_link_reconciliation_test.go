@@ -2,7 +2,6 @@ package authkit
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 
 func TestVerifiedUserManagedPasswordsSurviveStartupReconciliation(t *testing.T) {
 	ctx := context.Background()
-	address := "sqlite://" + filepath.Join(t.TempDir(), "password-reconciliation.db")
+	address := sqliteDatabaseURL(t)
 	store, err := NewDatabaseUserStore(ctx, address)
 	if err != nil {
 		t.Fatal(err)

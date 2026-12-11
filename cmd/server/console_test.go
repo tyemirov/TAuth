@@ -63,7 +63,7 @@ func TestConsoleEnrollmentAndRestart(t *testing.T) {
 }
 
 func testConsoleEnrollmentAndRestart(t *testing.T, insecure, header bool) {
-	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "console.db")
+	databaseURL := migrateTestDatabase(t, "sqlite://"+filepath.Join(t.TempDir(), "console.db"))
 	config := writeTempConfig(t, "admin:\n  emails: [vtyemirov@gmail.com]\nserver:\n  database_url: "+databaseURL+"\n  tenant_encryption_key: "+base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{42}, 32))+"\n  enable_cors: true\n  cors_allowed_origins: ["+consoleTestOrigin+"]\n  enable_tenant_header_override: true\n"+testEmailDeliveryYAML)
 	users, err := authkit.NewDatabaseUserStore(context.Background(), databaseURL)
 	if err != nil {

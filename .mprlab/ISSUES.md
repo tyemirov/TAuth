@@ -5,6 +5,20 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B164] Use the service clock for fixture session timestamps
+  I233 validation stopped in `make test-test-fixture-runtime` when the disabled test account received 401 before the account-state check. The fixture signed session claims with the host clock and validated them on the Docker clock.
+  The fixture now takes its token timestamps from the healthy service's HTTP `Date` header. With the test client's clock three seconds ahead, the unchanged fixture failed with 401. The corrected fixture returned the expected responses for active, disabled, and unknown accounts before and after container restart.
+  Final `make ci` passed. Changed file: `tests/test-fixture-runtime.sh`.
+
+- [x] [B163] (P0) {B162} Bootstrap the console in the B162 production database reset
+  I233 supersedes the database reset for the retained v2.2.37 production database.
+  The first v2.2.38 deployment on December 9, 2026 stopped with `app_deploy.capability_unhealthy` because `tauth-api` exited at startup. On a database created by v2.2.37, v2.2.38 exits with `control_store.migrate.sqlite: SQL logic error: table apps__temp has no column named UNIQUE (1)`; `docs/deployment.md` requires an empty database for this release. With the database removed as documented, startup still exits with `management.read_console: record not found`, because service startup reads the console tenant and the procedure omits the console bootstrap. `docs/tenant-console-operations.md` also states that production retains its console, and that a missing bootstrap record prevents only console startup.
+  Requirements: The production reset procedure moves the earlier database out of the retained volume, bootstraps the console tenant in the empty database with the release image and the service's own configuration and environment, and then runs `make deploy`. It records the console inputs that the reset removes. The console operations guide states that a missing bootstrap record prevents service startup.
+  Validation: Rehearse the documented commands with the release image on a database created by v2.2.37: the service fails before the reset and returns HTTP 200 from `/health` after it.
+  Resolution: The production lifecycle in `docs/deployment.md` names both startup errors and gives a five-step reset: prepare the console tenant file, stop `tauth-api`, move the database files to `/data/pre-b162`, run `console-bootstrap` in the same image with the stopped container's volumes and environment, and run `make deploy`. The move fails when `/data/pre-b162` exists, so a repeated run keeps the moved database. The console operations guide says that the first B162 deployment uses the bootstrap order and that a missing bootstrap record prevents service startup.
+  Validation: With an image built from v2.2.38 source, a container that used a database created by the v2.2.37 binary exited with `control_store.migrate.sqlite`. The documented commands, run verbatim, moved the three database files and bootstrapped the console; a repeated move failed on the existing backup and moved nothing. The restarted container returned HTTP 200 from `/health`. Before the change, the v2.2.38 binary on an empty database exited with `management.read_console: record not found`. `git diff --check` passed.
+  Changed files: `docs/deployment.md`, `docs/tenant-console-operations.md`.
+
 - [x] [B160] Rerun `make up` against existing local data
   `make up` stopped with `management.bootstrap_conflict` from `console-bootstrap` when `.cache/tauth-local` already held a bootstrapped console. The services then started only after running the compose step without bootstrap.
   Validation: A second `make up` on an existing local runtime must start the stack and keep its data.
@@ -106,6 +120,59 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files: `internal/authkit` stores, `structured_subquery.go`, and their tests; the `internal/controlplane` models, `store.go`, `schema_order_test.go`, and deleted `schema.go`, `email_transport_bridge.go`, and `retention_audit.go`; `cmd/server/main.go`, `console.go`, and `management_test.go`; deleted `cmd/retentionaudit`; `deployment/migrations`; `Makefile`; `.mprlab/deploy/resources.yml`; `.mprlab/TENANT-CONSOLE.md`; `.mprlab/TERMINOLOGY.md`; `ARCHITECTURE.md`; and `docs/deployment.md`, `docs/application-subjects.md`, `docs/account-lifecycle.md`, and `docs/tenant-console-operations.md`.
 
 ## Improvements
+
+- [x] [I234] (P1) Adopt versioned schema migrations for the TAuth database
+  Goal: TAuth changes its persistent schema only through gormigrate schema migrations. New and existing databases get the same sequence of schema migrations.
+  Smith I016 makes versioned schema migrations mandatory for each Go application with a persistent database. The Governor normalizer warns that `go.mod` requires `gorm.io/gorm` without a direct `github.com/go-gormigrate/gormigrate/v2` requirement.
+  The Pingwin v1.2.0 deployment failed because GORM `AutoMigrate` ran only on an empty database. B163 and I233 show the same risk in TAuth: the v2.2.38 startup could not upgrade the v2.2.37 database.
+  The next Governor update adds these rules to `.mprlab/POLICY.md` and to the Persistence and Testing sections of `.mprlab/AGENTS.GO.md`.
+  Smith I017 adds a shared schema migration runner and schema check to `tyemirov/utils`. If that package is released before this work starts, use it.
+  Database inventory:
+  - TAuth database: `server.database_url` in the service configuration, which the `tauth.native-config` asset holds. Production uses the database file in volume `mprlab-nginx-gateway_tauth-data`, mounted at `/data`.
+  - The server opens the database as six stores: `control_store`, `refresh_store`, `user_store`, `nonce_store`, `oauth_store`, and `github_login_store`.
+  Current schema code:
+  - `ensureSchemaVersion` in `internal/authkit/database_helpers.go` keeps a hand-rolled version for each store in a `schema_migrations` table with `store_name` and `version`.
+  - If the stored version differs from the code version, the store runs `AutoMigrate` for its models and writes the version. This runs without a transaction and without a schema check.
+  - `github_login_transactions` and `auth_transient_capacity_locks` belong to more than one store.
+  - `deployment/migrations` makes `tenant_imports` with `AutoMigrate`. Only `cmd/testfixture` and `internal/testconfig` use it (M409).
+  - The live control and refresh tables come from the I233 conversion. The other tables come from earlier `AutoMigrate` runs.
+  - The hand-rolled table uses the `schema_migrations` name that the Go guide gives to the gormigrate migration history.
+  Requirements:
+  - Record the database inventory in a source-controlled document.
+  - Before adoption, make the schemas of all live databases in the inventory equal.
+  - Set the baseline schema to that live schema. Include each orphaned column, which is a column that the live database has and the current models do not declare.
+  - Use one sequence of schema migrations for all six stores in the database.
+  - In the first schema migration, use frozen model copies of the baseline schema. On a database without application tables, make the baseline schema. On a database with the baseline tables, run the schema check against the baseline schema.
+  - Replace the hand-rolled per-store versions with the gormigrate migration history in the first schema migration.
+  - Remove the orphaned columns in a later schema migration.
+  - Remove `ensureSchemaVersion` and each `AutoMigrate` call. Do not call ORM schema synchronization outside a schema migration.
+  - Apply the pending schema migrations and the schema check in one transaction. If the schema check finds a difference, roll back the transaction.
+  - The `tauth-api` service (the root `tauth` command) is the one process that applies the schema migrations to a retained database.
+  - The `console-bootstrap --provider-file`, `console-google-client-replace`, `tenant-key-replace`, `doctor`, and `preflight` commands compare the migration history with their migration list and run the schema check. They do not apply schema migrations.
+  - Decision (December 11, 2026): a new database is a one-off manual operator step. `console-bootstrap --tenant-file` stays that step: on a database without tables, it applies the same schema migrations and the schema check before it stores the console. On any other database, it compares like the commands above. Regular schema migrations run in `tauth-api` with gormigrate.
+  - Decision (December 11, 2026): TAuth does not check database availability and has no retry for schema migrations. `tauth-api` applies the schema migrations at startup as an ordinary database call. A failure stops startup with an error that names the operation, the driver, and the cause. A request whose database call fails returns a server error.
+  - Do not add down migrations.
+  Validation:
+  - In unit tests, make a new database only through the schema migrations. Then run the schema check. The test must fail when a model changes without a schema migration.
+  - Apply the schema migrations to a copy of the baseline schema with the hand-rolled `schema_migrations` table, orphaned columns, and rows. Verify that the rows stay.
+  - Apply the other schema migration tests in the Testing section of `.mprlab/AGENTS.GO.md`.
+  - Verify that the Governor normalizer gives no schema migration warning for `go.mod`.
+  - Run `make ci`.
+  Resolution (December 11, 2026): `github.com/go-gormigrate/gormigrate/v2` v2.1.7 is a direct requirement. `internal/schemamigration` applies a gormigrate sequence inside the caller's transaction and runs the schema check; `internal/databaseschema` holds the TAuth sequence and frozen baseline; `internal/databasemigration` supplies the current models. `tauth-api` migrates at startup, `console-bootstrap --tenant-file` migrates only a database without tables, and the other commands, `doctor`, and `preflight` verify. Stores, the control plane, and the tenant import change no schema. Startup also rejects a recorded schema migration that the sequence does not contain.
+  Production evidence: a read-only snapshot of the live database matched the current models except the orphaned `deployment_migrations` table and `tenant_imports`, the table of the current `migrations.Receipt` model (M409). It had no orphaned columns. `202612110000_baseline_v2_2_38` freezes that schema, and `202612110001_drop_deployment_migrations` removes the orphaned table. The snapshot copy was deleted.
+  Rehearsals: a new database made only through the schema migrations equals the production schema in columns, types, nullability, defaults, and indexes. A database made by the v2.2.38 stores, with the production-only tables and rows added, was adopted and kept the row count of each retained table. After v2.2.38 tries to start on a migrated database, it stops with `control_store.schema.sqlite`, and the next start keeps the history. On PostgreSQL 17, a new database migrated, verified, migrated again, and accepted writes from all six stores.
+  Independent review found that a v2.2.38 start attempt made the next start drop the history, that has-many foreign keys depended on model order, and that startup ignored unknown history. Each is fixed with a test. The check confirms foreign keys by name and does not compare column defaults or foreign key actions; `docs/deployment.md` states this. The Governor normalizer reports no schema migration warning.
+  Pending production operation: the next `make deploy` applies the schema migrations to the production database. Earlier releases do not start on it afterward.
+  Changed files: `go.mod`, `go.sum`; new `internal/schemamigration`, `internal/databaseschema`, `internal/databasemigration`, and the `schema_models.go` files in `internal/authkit` and `internal/oauthserver`; `internal/authkit/database_helpers.go` and the store constructors; `internal/controlplane/store.go`; `internal/oauthserver/database_store.go`; `internal/runtimeconfig/load.go`; `internal/testconfig/database.go`; `deployment/migrations/tenants.go`; `cmd/server/main.go`, `console.go`, `console_client.go`, `key_replace.go`; `cmd/testfixture/main.go`; tests in those packages, with `internal/controlplane/schema_order_test.go` moved to `internal/databaseschema`; `docs/deployment.md`, `docs/tenant-console-operations.md`, `ARCHITECTURE.md`, and `.mprlab/TERMINOLOGY.md`.
+
+- [x] [I233] (P0) {B162} Migrate the retained v2.2.37 production SQLite database
+  The operator selected a one-time conversion of the retained database to the v2.2.38 schema. This supersedes the empty-database procedure in B163 for this cutover. Preserve tenant and user IDs, owner and provider bindings, password credentials, tenant keys, OAuth grants, and application refresh-token families. Verify the conversion on a consistent snapshot before replacing the live database.
+  On December 9, 2026, the operator-hosted conversion rebuilt the control and refresh tables on a copy with the v2.2.38 ORM models. It authenticated the stored configurations and derived each refresh token's family root. The released image opened the converted production database with the existing server key.
+  Verification covered SQLite integrity and foreign keys, every stored revision reference, encrypted configuration, and a row comparison before production traffic resumed. An interrupted restore retained the entire original database. The live service preserved 21 application tenant IDs, 73 account IDs and their public user IDs, 73 provider links, and both password hashes. Two new refresh tokens had pre-cutover parents and retained the same tenant, user, and family root. Public health and console discovery returned HTTP 200.
+  The private recovery record holds the pre-cutover file set, sealed snapshots, converter source, and results. The service uses its ordinary v2.2.38 startup path. Independent review and final `make ci` passed.
+  Policy review (December 11, 2026): The archived converter contains no SQL statements or fragments. Its Go source uses GORM structured queries and `Migrator` methods. It reads the SQLite catalog `sqlite_schema` and the `pragma_integrity_check` and `pragma_foreign_key_check` table-valued functions by name, and sets `_pragma=foreign_keys(...)` in its connection strings. Its Python host scripts copy databases with the SQLite Online Backup API.
+  The deployment guide keeps no procedure for the completed cutover; this entry and the private recovery record keep it. The guide states that startup `AutoMigrate` does not convert every earlier schema, and that a local v2.2.37 database is removed before v2.2.38 starts, as P004 decided.
+  Changed documents include `ARCHITECTURE.md`, `docs/deployment.md`, and `docs/tenant-console-operations.md`.
 
 - [x] [I225] Use the standard MPR Lab header and footer on the public site
   The homepage and integration guide use `mpr-header` with the console owner's sign-in methods in place of the "Tenant console" link, and `mpr-footer` with the four-way theme control and the MPR Lab projects menu. An interactive sign-in opens `/app/`. A signed-in visitor reaches the console from the avatar menu. Theme choice is shared with the console. The homepage no longer shows the sign-in flow diagram.
@@ -527,3 +594,4 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Validation:
   - Close P004 after the user accepts a decision for each item. Record approved implementation as BugFix or Maintenance entries.
   Decision (December 9, 2026, relayed from a side session): 1. Store the first token ID of each rotation chain on every refresh token; no backfill. 2. Convert the control-plane schema to GORM models without backward compatibility or PostgreSQL-only statements; production and local databases are replaced with empty ones, and migration bridges and old-schema checks are removed. 3. Set `_pragma=journal_mode(WAL)` in the connection string of writable SQLite stores and test the connection string. 4. Delete the retention audit feature. Implementation scope: B162 and M408.
+  Revision (December 9, 2026): For the production database only, I233 replaced the empty database of item 2 with a one-time conversion of the retained v2.2.37 data, and derived the family root of each existing refresh token, which item 1 excluded. Local databases still start empty. The service code has no backfill or migration bridge.

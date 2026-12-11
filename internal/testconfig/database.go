@@ -13,6 +13,7 @@ import (
 	"github.com/tyemirov/tauth/deployment/migrations"
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/controlplane"
+	"github.com/tyemirov/tauth/internal/databasemigration"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gopkg.in/yaml.v3"
 )
@@ -36,6 +37,9 @@ func Prepare(t testing.TB, source appconfig.ApplicationConfig) *appconfig.Applic
 	}
 	suffix := fmt.Sprintf("%x", sha256.Sum256([]byte(source.Server.DatabaseURL)))[:12]
 	source.Server.TenantEncryptionKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
+	if err := databasemigration.Initialize(context.Background(), source.Server.DatabaseURL); err != nil {
+		t.Fatal(err)
+	}
 	store, err := controlplane.Open(context.Background(), source.Server.DatabaseURL, source.Server.TenantEncryptionKey)
 	if err != nil {
 		t.Fatal(err)

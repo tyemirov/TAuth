@@ -48,7 +48,7 @@ func TestConsoleOwnerAuthorizationUsesVerifiedGoogleBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := authkit.OpenControlDatabase(ctx, config.Server.DatabaseURL)
+	db, err := authkit.OpenControlDatabase(ctx, config.Server.DatabaseURL, false)
 	if err != nil {
 		t.Fatal(err)
 	}

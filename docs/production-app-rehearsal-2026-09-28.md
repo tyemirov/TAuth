@@ -20,8 +20,6 @@ The rehearsal made no production changes.
 | Destination Apps | 20 |
 
 A read-only production check confirmed the same image, container identity, start time, and configuration digest as the original capture.
-The database copy retains its original capture time.
-A deployment must use a fresh database backup after writers stop.
 
 The [App mapping](../deployment/migrations/production-apps-20260928.json) assigns every captured tenant to one named App.
 Each production App has one tenant in this capture.
@@ -121,7 +119,6 @@ Use the deployment data migration procedure for the controlled cutover. The proc
 Enroll the real owner through verified console login and pass its stable account ID explicitly.
 Prepare the production console configuration and encryption key.
 Keep the captured tenant signing keys and provider settings.
-Take a fresh database backup after writers stop, then rerun the tested migration with that backup.
 
 ## Gateway Source Correction
 
