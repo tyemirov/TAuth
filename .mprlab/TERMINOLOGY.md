@@ -147,6 +147,9 @@ Give each term one meaning. Use the same term for the same concept in all docume
 - `internal account ID`: The opaque identifier that TAuth uses for its account resources.
 - `application subject`: The public user ID in a signed TAuth session or OAuth credential.
 
+- `schema migration`: A versioned change to the TAuth database schema in the gormigrate sequence.
+- `schema check`: The comparison of the database schema with the current GORM models.
+- `migration history`: The `schema_migrations` table, which records the ID of each applied schema migration.
 - `timestamped migration`: A fixed deployment data change with a timestamp identifier and a durable completion receipt.
 - `one-off migration`: A timestamped migration that runs automatically once within `make deploy`.
 - `server encryption key`: The private TAuth key that protects stored tenant and console configuration.

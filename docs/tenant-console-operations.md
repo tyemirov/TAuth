@@ -14,7 +14,7 @@ make deploy
 
 Gateway completes missing preparation, publication, deployment, and verification through this one command.
 The selected manifest retains the database and existing server encryption key.
-The service updates its database schema at startup. The [production lifecycle](deployment.md#production-lifecycle) states the limits of that update.
+The service applies the pending schema migrations at startup. The [database schema](deployment.md#database-schema) section lists the schema operation of each command.
 
 ## Service inputs
 
@@ -76,6 +76,7 @@ tauth --config service.yaml
 An identical bootstrap retry succeeds, also after an upgrade that changes the stored console format; the retry stores the console in the current format. A changed configuration fails with `management.bootstrap_conflict`.
 A missing bootstrap record or an incorrect encryption key prevents service startup.
 The `--tenant-file` option initializes the console or confirms the current configuration. Use a provider profile to update sign-in methods on a retained console.
+On a new database, the bootstrap command first applies the schema migrations. On a retained database, each bootstrap command stops with `pending schema migrations` until the service has applied them.
 
 ## Console owner sign-in
 
