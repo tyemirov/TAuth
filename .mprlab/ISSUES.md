@@ -121,7 +121,7 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Improvements
 
-- [-] [I234] (P1) Adopt versioned schema migrations for the TAuth database
+- [x] [I234] (P1) Adopt versioned schema migrations for the TAuth database
   Goal: TAuth changes its persistent schema only through gormigrate schema migrations. New and existing databases get the same sequence of schema migrations.
   Smith I016 makes versioned schema migrations mandatory for each Go application with a persistent database. The Governor normalizer warns that `go.mod` requires `gorm.io/gorm` without a direct `github.com/go-gormigrate/gormigrate/v2` requirement.
   The Pingwin v1.2.0 deployment failed because GORM `AutoMigrate` ran only on an empty database. B163 and I233 show the same risk in TAuth: the v2.2.38 startup could not upgrade the v2.2.37 database.
@@ -147,11 +147,10 @@ Planning and recurring entries stay in this tracker with unresolved work.
   - Remove the orphaned columns in a later schema migration.
   - Remove `ensureSchemaVersion` and each `AutoMigrate` call. Do not call ORM schema synchronization outside a schema migration.
   - Apply the pending schema migrations and the schema check in one transaction. If the schema check finds a difference, roll back the transaction.
-  - The `tauth-api` service (the root `tauth` command) is the one process that applies the schema migrations.
-  - The `console-bootstrap`, `console-google-client-replace`, `tenant-key-replace`, `doctor`, and `preflight` commands compare the migration history with their migration list and run the schema check. They do not apply schema migrations.
-  - `console-bootstrap --tenant-file` now makes the control store schema on a new database before the server starts. Change the new-database procedure so that `tauth-api` applies the schema migrations first.
-  - Start and serve requests when the database is unavailable or fails the schema check. Until the schema check succeeds, each database operation fails with an error that names the database and the cause.
-  - If the database is unavailable or a schema migration fails, try the schema migrations again at the next connection attempt.
+  - The `tauth-api` service (the root `tauth` command) is the one process that applies the schema migrations to a retained database.
+  - The `console-bootstrap --provider-file`, `console-google-client-replace`, `tenant-key-replace`, `doctor`, and `preflight` commands compare the migration history with their migration list and run the schema check. They do not apply schema migrations.
+  - Decision (December 11, 2026): a new database is a one-off manual operator step. `console-bootstrap --tenant-file` stays that step: on a database without tables, it applies the same schema migrations and the schema check before it stores the console. On any other database, it compares like the commands above. Regular schema migrations run in `tauth-api` with gormigrate.
+  - Decision (December 11, 2026): TAuth does not check database availability and has no retry for schema migrations. `tauth-api` applies the schema migrations at startup as an ordinary database call. A failure stops startup with an error that names the operation, the driver, and the cause. A request whose database call fails returns a server error.
   - Do not add down migrations.
   Validation:
   - In unit tests, make a new database only through the schema migrations. Then run the schema check. The test must fail when a model changes without a schema migration.
@@ -159,6 +158,12 @@ Planning and recurring entries stay in this tracker with unresolved work.
   - Apply the other schema migration tests in the Testing section of `.mprlab/AGENTS.GO.md`.
   - Verify that the Governor normalizer gives no schema migration warning for `go.mod`.
   - Run `make ci`.
+  Resolution (December 11, 2026): `github.com/go-gormigrate/gormigrate/v2` v2.1.7 is a direct requirement. `internal/schemamigration` applies a gormigrate sequence inside the caller's transaction and runs the schema check; `internal/databaseschema` holds the TAuth sequence and frozen baseline; `internal/databasemigration` supplies the current models. `tauth-api` migrates at startup, `console-bootstrap --tenant-file` migrates only a database without tables, and the other commands, `doctor`, and `preflight` verify. Stores, the control plane, and the tenant import change no schema. Startup also rejects a recorded schema migration that the sequence does not contain.
+  Production evidence: a read-only snapshot of the live database matched the current models except the orphaned `deployment_migrations` table and `tenant_imports`, the table of the current `migrations.Receipt` model (M409). It had no orphaned columns. `202612110000_baseline_v2_2_38` freezes that schema, and `202612110001_drop_deployment_migrations` removes the orphaned table. The snapshot copy was deleted.
+  Rehearsals: a new database made only through the schema migrations equals the production schema in columns, types, nullability, defaults, and indexes. A database made by the v2.2.38 stores, with the production-only tables and rows added, was adopted and kept the row count of each retained table. After v2.2.38 tries to start on a migrated database, it stops with `control_store.schema.sqlite`, and the next start keeps the history. On PostgreSQL 17, a new database migrated, verified, migrated again, and accepted writes from all six stores.
+  Independent review found that a v2.2.38 start attempt made the next start drop the history, that has-many foreign keys depended on model order, and that startup ignored unknown history. Each is fixed with a test. The check confirms foreign keys by name and does not compare column defaults or foreign key actions; `docs/deployment.md` states this. The Governor normalizer reports no schema migration warning.
+  Pending production operation: the next `make deploy` applies the schema migrations to the production database. Earlier releases do not start on it afterward.
+  Changed files: `go.mod`, `go.sum`; new `internal/schemamigration`, `internal/databaseschema`, `internal/databasemigration`, and the `schema_models.go` files in `internal/authkit` and `internal/oauthserver`; `internal/authkit/database_helpers.go` and the store constructors; `internal/controlplane/store.go`; `internal/oauthserver/database_store.go`; `internal/runtimeconfig/load.go`; `internal/testconfig/database.go`; `deployment/migrations/tenants.go`; `cmd/server/main.go`, `console.go`, `console_client.go`, `key_replace.go`; `cmd/testfixture/main.go`; tests in those packages, with `internal/controlplane/schema_order_test.go` moved to `internal/databaseschema`; `docs/deployment.md`, `docs/tenant-console-operations.md`, `ARCHITECTURE.md`, and `.mprlab/TERMINOLOGY.md`.
 
 - [x] [I233] (P0) {B162} Migrate the retained v2.2.37 production SQLite database
   The operator selected a one-time conversion of the retained database to the v2.2.38 schema. This supersedes the empty-database procedure in B163 for this cutover. Preserve tenant and user IDs, owner and provider bindings, password credentials, tenant keys, OAuth grants, and application refresh-token families. Verify the conversion on a consistent snapshot before replacing the live database.
