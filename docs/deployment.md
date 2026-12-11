@@ -193,7 +193,8 @@ TAuth applies its schema migrations with [gormigrate](https://github.com/go-gorm
 `internal/databaseschema` holds the sequence. The `schema_migrations` table records the ID of each applied schema migration.
 
 The schema check compares the database with the current GORM models.
-It compares the tables, columns, column types, nullability, primary keys, indexes, index columns, index uniqueness, and foreign keys.
+It compares the tables, columns, column types, nullability, primary keys, indexes, index columns, and index uniqueness. It confirms each declared foreign key by name.
+It does not compare column defaults or foreign key actions.
 The PostgreSQL driver lists index columns in table order, so on PostgreSQL the check compares index columns without their order.
 
 | Command | Schema operation |
@@ -203,6 +204,7 @@ The PostgreSQL driver lists index columns in table order, so on PostgreSQL the c
 | `console-bootstrap --provider-file`, `console-google-client-replace`, `tenant-key-replace`, `doctor`, and `preflight` | Compare the migration history with the schema migrations and run the schema check. They change no schema. |
 
 If a schema migration or the schema check fails, the transaction rolls back and the command stops.
+Each command also stops with `unknown schema migrations` when the history records a schema migration that its sequence does not contain.
 The error starts with `database_schema.` and names the operation, the driver, and the cause, for example `database_schema.migrate.sqlite: ... schema mismatch: ...`.
 A command that compares the history stops with `pending schema migrations` on a database that the service has not migrated. Start the service, then run the command again.
 
@@ -217,8 +219,10 @@ To change the schema, add a schema migration at the end of the sequence:
 1. Give it an ID in the format `YYYYMMDDHHMM_description`.
 2. Use frozen local copies of the models that it changes. Change the schema with GORM `Migrator` methods.
 3. Update the current models in the same change. The unit tests make a new database only through the schema migrations and run the schema check.
+   The check does not detect a changed column default or foreign key action, so review those changes against the schema migration.
 
 Do not change, move, or remove a released schema migration. TAuth has no down migrations.
+An earlier release does not start on a migrated database. For example, v2.2.38 stops with `control_store.schema.sqlite`.
 Fold schema migrations into a new baseline only after each database in the inventory has recorded them.
 
 ## Local development

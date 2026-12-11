@@ -126,6 +126,33 @@ func TestMigrateAdoptsAV2238Database(t *testing.T) {
 	}
 }
 
+// A start of v2.2.38 on a migrated database adds a store_name column to the migration history
+// and then stops. The history keeps its migration IDs.
+func TestMigrateKeepsHistoryAfterAV2238StartAttempt(t *testing.T) {
+	database := openSchemaTestDatabase(t)
+	seedV2238Database(t, database)
+	migrate := func() error {
+		return database.Transaction(func(transaction *gorm.DB) error {
+			return MigrateAndCheck(transaction, currentBaselineModels())
+		})
+	}
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Migrator().AddColumn(&legacyStoreVersion{}, "StoreName"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(); err != nil {
+		t.Fatalf("MigrateAndCheck() after a v2.2.38 start attempt = %v", err)
+	}
+	if got := strings.Join(recordedMigrations(t, database), ","); got != strings.Join(migrationIDs(), ",") {
+		t.Fatalf("recorded migrations = %s", got)
+	}
+	if err := Verify(database, currentBaselineModels()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMigrateRollsBackWhenTheBaselineDiffers(t *testing.T) {
 	database := openSchemaTestDatabase(t)
 	seedV2238Database(t, database)

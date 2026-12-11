@@ -19,6 +19,7 @@ const (
 	dropDeploymentMigrationsID   = "202612110001_drop_deployment_migrations"
 	deploymentMigrationsTable    = "deployment_migrations"
 	legacyStoreNameColumn        = "store_name"
+	historyIDField               = "ID"
 	legacyStoreVersionsCondition = "the database has per-store schema versions from v2.2.38 or earlier"
 	migrationIDSeparator         = ", "
 )
@@ -55,13 +56,13 @@ func Migrate(transaction *gorm.DB) error {
 	return schemamigration.ApplyMigrations(transaction, Migrations())
 }
 
-// MigrateAndCheck applies the pending TAuth schema migrations in transaction and compares the
-// resulting schema with models.
+// MigrateAndCheck applies the pending TAuth schema migrations in transaction, rejects a recorded
+// schema migration that the sequence does not contain, and compares the resulting schema with models.
 func MigrateAndCheck(transaction *gorm.DB, models []interface{}) error {
 	if err := Migrate(transaction); err != nil {
 		return err
 	}
-	return schemamigration.Check(transaction, models)
+	return schemamigration.Verify(transaction, Migrations(), models)
 }
 
 // Initialize applies the TAuth schema migrations to a new database and compares the result with
@@ -80,11 +81,7 @@ func Initialize(transaction *gorm.DB, models []interface{}) error {
 // Verify compares the migration history with the TAuth sequence and the schema with models.
 // It changes nothing.
 func Verify(database *gorm.DB, models []interface{}) error {
-	legacy, err := hasLegacyStoreVersions(database)
-	if err != nil {
-		return err
-	}
-	if legacy {
+	if hasLegacyStoreVersions(database) {
 		return fmt.Errorf("%w: %s (%s)", schemamigration.ErrPendingMigrations, strings.Join(migrationIDs(), migrationIDSeparator), legacyStoreVersionsCondition)
 	}
 	return schemamigration.Verify(database, Migrations(), models)
@@ -116,18 +113,19 @@ func dropDeploymentMigrations(transaction *gorm.DB) error {
 	return transaction.Migrator().DropTable(&baselineDeploymentMigration{})
 }
 
-func hasLegacyStoreVersions(database *gorm.DB) (bool, error) {
+// hasLegacyStoreVersions reports a history table in the v2.2.38 shape: a store_name column and no
+// migration ID column. A start of v2.2.38 on a migrated database adds a store_name column to the
+// migration history and then stops; that table keeps its migration IDs.
+func hasLegacyStoreVersions(database *gorm.DB) bool {
 	migrator := database.Migrator()
-	if !migrator.HasTable(&legacyStoreVersion{}) {
-		return false, nil
-	}
-	return migrator.HasColumn(&legacyStoreVersion{}, legacyStoreNameColumn), nil
+	return migrator.HasTable(&legacyStoreVersion{}) &&
+		migrator.HasColumn(&legacyStoreVersion{}, legacyStoreNameColumn) &&
+		!migrator.HasColumn(&schemamigration.HistoryRecord{}, historyIDField)
 }
 
 func dropLegacyStoreVersions(transaction *gorm.DB) error {
-	legacy, err := hasLegacyStoreVersions(transaction)
-	if err != nil || !legacy {
-		return err
+	if !hasLegacyStoreVersions(transaction) {
+		return nil
 	}
 	if err := transaction.Migrator().DropTable(&legacyStoreVersion{}); err != nil {
 		return fmt.Errorf("drop per-store schema versions: %w", err)

@@ -45,14 +45,14 @@ type HistoryRecord struct {
 // TableName returns the migration history table.
 func (HistoryRecord) TableName() string { return HistoryTable }
 
-// Apply applies each schema migration that the history does not record, then compares the schema
-// with models. Call it inside the transaction that owns the whole operation, so a failed migration or
-// a failed comparison rolls back every change.
+// Apply applies each schema migration that the history does not record, then runs Verify. Call it
+// inside the transaction that owns the whole operation, so a failed migration, an unknown recorded
+// migration, or a failed comparison rolls back every change.
 func Apply(transaction *gorm.DB, migrations []*gormigrate.Migration, models []interface{}) error {
 	if err := ApplyMigrations(transaction, migrations); err != nil {
 		return err
 	}
-	return Check(transaction, models)
+	return Verify(transaction, migrations, models)
 }
 
 // ApplyMigrations applies each schema migration that the history does not record, in list order.
@@ -127,26 +127,33 @@ func ApplicationTables(database *gorm.DB) (map[string]struct{}, error) {
 }
 
 // Check compares the tables, columns, column types, nullability, primary keys, indexes, index
-// columns, index uniqueness, and declared foreign keys of the database with models.
+// columns, and index uniqueness of the database with models. It confirms each declared foreign key
+// by name with HasConstraint.
 func Check(database *gorm.DB, models []interface{}) error {
 	database = database.Session(&gorm.Session{Logger: fixedLevelLogger{database.Logger}})
 	tables, err := ApplicationTables(database)
 	if err != nil {
 		return err
 	}
-	migrator := database.Migrator()
+	// GORM adds a has-many foreign key to the child table only when it parses the parent model, so
+	// the check parses every model before it compares any table.
+	schemas := make([]*schema.Schema, 0, len(models))
 	expectedTables := make(map[string]struct{}, len(models))
-	var problems []string
 	for _, model := range models {
 		statement := &gorm.Statement{DB: database}
 		if err := statement.Parse(model); err != nil {
 			return fmt.Errorf("parse model %T: %w", model, err)
 		}
-		modelSchema := statement.Schema
-		if _, duplicate := expectedTables[modelSchema.Table]; duplicate {
-			return fmt.Errorf("models declare table %s more than once", modelSchema.Table)
+		if _, duplicate := expectedTables[statement.Schema.Table]; duplicate {
+			return fmt.Errorf("models declare table %s more than once", statement.Schema.Table)
 		}
-		expectedTables[modelSchema.Table] = struct{}{}
+		expectedTables[statement.Schema.Table] = struct{}{}
+		schemas = append(schemas, statement.Schema)
+	}
+	migrator := database.Migrator()
+	var problems []string
+	for index, model := range models {
+		modelSchema := schemas[index]
 		if _, found := tables[modelSchema.Table]; !found {
 			problems = append(problems, "missing table "+modelSchema.Table)
 			continue

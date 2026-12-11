@@ -284,3 +284,50 @@ func TestVerifyReportsHistoryDifferences(t *testing.T) {
 		}
 	})
 }
+
+type checkOwner struct {
+	ID    string      `gorm:"primaryKey"`
+	Items []checkItem `gorm:"foreignKey:OwnerID;references:ID;constraint:OnDelete:RESTRICT"`
+}
+
+func (checkOwner) TableName() string { return "check_owners" }
+
+type checkItem struct {
+	ID      string `gorm:"primaryKey"`
+	OwnerID string `gorm:"not null"`
+}
+
+func (checkItem) TableName() string { return "check_items" }
+
+type checkOwnerWithoutItems struct {
+	ID string `gorm:"primaryKey"`
+}
+
+func (checkOwnerWithoutItems) TableName() string { return "check_owners" }
+
+// GORM adds a has-many foreign key to the child table only when it parses the parent model.
+func TestCheckReportsAHasManyForeignKeyInAnyModelOrder(t *testing.T) {
+	database := openTestDatabase(t)
+	createSchema(t, database, &checkOwnerWithoutItems{}, &checkItem{})
+	err := Check(database, []interface{}{&checkItem{}, &checkOwner{}})
+	if !errors.Is(err, ErrSchemaMismatch) || !strings.Contains(err.Error(), "check_items: missing foreign key fk_check_owners_items") {
+		t.Fatalf("Check() = %v", err)
+	}
+}
+
+func TestApplyRejectsAnUnknownRecordedMigration(t *testing.T) {
+	database := openTestDatabase(t)
+	var applied []string
+	models := []interface{}{&checkParent{}, &checkChild{}}
+	if err := database.Transaction(func(transaction *gorm.DB) error {
+		return Apply(transaction, testMigrations(&applied), models)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := database.Transaction(func(transaction *gorm.DB) error {
+		return Apply(transaction, testMigrations(&applied)[:1], models)
+	})
+	if !errors.Is(err, ErrUnknownMigrations) || !strings.Contains(err.Error(), "202612110001_children") {
+		t.Fatalf("Apply() with an earlier sequence = %v", err)
+	}
+}
