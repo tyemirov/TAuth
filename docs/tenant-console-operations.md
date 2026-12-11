@@ -644,16 +644,16 @@ Record these inputs before production work:
 | Gateway runtime | Installed version used for the operation. |
 | Website artifact | Image digest, Pages repository, `gh-pages` publication, and selected release marker. |
 | Console Google client | Client ID, exact JavaScript origin, and provider project reference. |
-| Service | Database URL reference, database backup, encryption-key reference, API origin, and one runtime instance. |
+| Service | Database URL reference, encryption-key reference, API origin, and one runtime instance. |
 | Destination owner | Verified Google identity, stable console subject, and resulting owner account ID. |
-| Retained data | Database backup, existing cutover receipts, tenant inventory, and validator references. |
+| Retained data | Existing cutover receipts, tenant inventory, and validator references. |
 | Gateway credential | Secret-store reference, owner, operations, and tenant grants. |
 | Customer acceptance | Frontend origin, API origin, Google client, tenant ID, and backend release. |
 
 Run `make deploy` and record the following evidence for the selected version. See [the production command contract](#production-command-contract).
 
 - Release evidence identifies the exact Gateway version, TAuth version, website artifact, and selected release marker.
-- Retention evidence identifies the backup, existing receipts, owner identity, tenant inventory, and preserved tenant settings.
+- Retention evidence identifies existing receipts, owner identity, tenant inventory, and preserved tenant settings.
 - Deployment evidence identifies the database configuration, single runtime instance, health checks, and repeated resource convergence.
 - Website evidence identifies the `gh-pages` publication, public `/.mprlab-release.json` marker, API origin, and console bootstrap response.
 - Software acceptance covers isolated ownership, immediate tenant authentication, protected access, refresh, logout, cookie attributes, and denied origins.
