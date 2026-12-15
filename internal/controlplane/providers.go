@@ -18,10 +18,20 @@ const providerConfigurationOperation = "configuration.providers.saved"
 const providerConfigurationProvenance = "provider-configuration"
 
 type providerPatch struct {
+	GoogleWeb           *googleWebProviderPatch           `json:"google_web"`
 	GoogleNativeClients *[]tenants.FileNativeGoogleClient `json:"google_native_clients"`
 	Apple               *appleProviderPatch               `json:"apple"`
 	EmailDelivery       *emailDeliveryPatch               `json:"email_delivery"`
 	Password            *passwordProviderPatch            `json:"password"`
+}
+type googleWebProviderPatch struct {
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+}
+type googleWebProviderView struct {
+	ClientID               string `json:"client_id"`
+	ClientSecretConfigured bool   `json:"client_secret_configured"`
+	RedirectURI            string `json:"redirect_uri"`
 }
 type passwordProviderPatch struct {
 	Enabled                  *bool `json:"enabled"`
@@ -70,11 +80,19 @@ type appleProviderView struct {
 	KeyConfigured   bool     `json:"key_configured"`
 }
 type providerView struct {
-	Revision            int64                `json:"revision"`
-	GoogleNativeClients []nativeProviderView `json:"google_native_clients"`
-	Apple               appleProviderView    `json:"apple"`
-	EmailDelivery       emailDeliveryView    `json:"email_delivery"`
-	Password            passwordProviderView `json:"password"`
+	Revision            int64                 `json:"revision"`
+	GoogleWeb           googleWebProviderView `json:"google_web"`
+	GoogleNativeClients []nativeProviderView  `json:"google_native_clients"`
+	Apple               appleProviderView     `json:"apple"`
+	EmailDelivery       emailDeliveryView     `json:"email_delivery"`
+	Password            passwordProviderView  `json:"password"`
+}
+
+func googleWebRedirectURI(customerAPIOrigin string) string {
+	if !strings.HasPrefix(customerAPIOrigin, "https://") {
+		return ""
+	}
+	return customerAPIOrigin + tenants.GoogleWebCallbackPath
 }
 
 // appleRedirectURI returns the Apple callback that the tenant's customer API forwards to TAuth.
@@ -121,6 +139,7 @@ func publicProviders(file tenants.FileTenant, revision int64, customerAPIOrigin,
 	apple := file.AppleOAuth
 	return providerView{
 		Revision:            revision,
+		GoogleWeb:           googleWebProviderView{ClientID: file.GoogleWebClientID, ClientSecretConfigured: file.GoogleWebClientSecret != "", RedirectURI: googleWebRedirectURI(customerAPIOrigin)},
 		GoogleNativeClients: clients,
 		Apple: appleProviderView{
 			Enabled: bool(apple.Enabled), ClientID: apple.ClientID,
@@ -234,6 +253,16 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id, keySetupURL stri
 	before, err := providerConfigurationJSON(file)
 	if err != nil {
 		return resourceResult{}, err
+	}
+	if web := patch.GoogleWeb; web != nil {
+		if web.ClientID == "" || web.ClientID != file.GoogleWebClientID || web.ClientSecret == "" {
+			return resourceResult{}, failure(422, "provider_configuration_invalid")
+		}
+		file.GoogleWebRedirectURI = googleWebRedirectURI(row.APIBaseURL)
+		if file.GoogleWebRedirectURI == "" {
+			return resourceResult{}, failure(409, customerAPIConfigurationRequired)
+		}
+		file.GoogleWebClientSecret = web.ClientSecret
 	}
 	if patch.GoogleNativeClients != nil {
 		file.GoogleNativeClientID = ""

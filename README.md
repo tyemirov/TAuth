@@ -14,7 +14,7 @@ Owners manage Apps and tenants through a web console.
 
 | Capability | Current contract |
 | --- | --- |
-| Browser login | Google Identity Services popup, Apple redirect, GitHub redirect or popup, and tenant-managed passwords. |
+| Browser login | Google Identity Services popup or [Google redirect](docs/usage.md#google-web-redirect), Apple redirect, GitHub redirect or popup, and tenant-managed passwords. |
 | Native login | Google authorization code with PKCE on iOS/desktop; Credential Manager on Android. Native Apple sign-in on iOS. These paths return TAuth cookies. |
 | Application sessions | Short-lived HttpOnly session cookies, rotating refresh cookies, session restoration, and logout. |
 | Account lifecycle | Password signup, email verification, recovery, password changes, identity links, display-name changes, disablement, and erasure. |
@@ -27,7 +27,7 @@ Owners can sign in to the tenant console with Google. An operator can enable App
 Existing owners can add a method under **Sign-in methods** in the avatar menu to keep the same workspace. [Console sign-in setup](docs/tenant-console-operations.md#console-owner-sign-in)
 Console tenant creation requires a Google Web client ID.
 The service also accepts Apple, GitHub-only, and password configurations through its provisioning contract.
-Console edits preserve provider settings outside their editable fields. The [provider API](docs/tenant-console-operations.md#native-providers-and-email-delivery) supports native Google, Apple, and email-delivery drafts with write-only keys and separate activation.
+Console edits preserve provider settings outside their editable fields. The [provider API](docs/tenant-console-operations.md#native-providers-and-email-delivery) supports Google web redirects, native Google, Apple, and email-delivery drafts with write-only keys and separate activation.
 
 ## How it fits
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -512,5 +513,111 @@ func TestManagementAppleCallbackFollowsCustomerAPIHTTP(t *testing.T) {
 			t.Fatalf("Apple save did not derive the callback: %v", resaved["apple"])
 		}
 		owner.request("POST", path+"/activations", map[string]any{"revision": resaved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "apple-callback-resaved")
+	})
+}
+
+func TestManagementGoogleWebRedirectHTTP(t *testing.T) {
+	withManagementService(t, consoleGoogleValidator{}, func(owner consoleHTTP) {
+		const clientID = "fixture-client.apps.googleusercontent.com"
+		const secret = "fixture-write-only-secret"
+		const api = "https://api.example.com"
+		created, headers := owner.request("POST", controlplane.TenantsPath, owner.tenantInput("Google redirect app"), 201, "Idempotency-Key", "google-redirect-app")
+		path := headers.Get("Location")
+		providers := path + "/configuration/providers"
+		id := created["id"].(string)
+		client := *owner.client
+		client.Jar = nil
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		checkStart := func(origin string, status int) {
+			t.Helper()
+			req, err := http.NewRequest(http.MethodGet, owner.base+tenants.GoogleWebStartPath+"?tenant_id="+id+"&return_to=https://app.example.com/app", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = strings.TrimPrefix(origin, "https://")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != status {
+				t.Fatalf("start status = %d, want %d", resp.StatusCode, status)
+			}
+			if status != http.StatusFound {
+				return
+			}
+			location, err := resp.Location()
+			if err != nil || location.Host != "accounts.google.com" || location.Query().Get("redirect_uri") != origin+tenants.GoogleWebCallbackPath || location.Query().Get("client_id") != clientID || len(resp.Cookies()) != 1 || strings.Contains(location.String(), secret) {
+				t.Fatal("invalid active Google redirect")
+			}
+			callback, err := http.NewRequest(http.MethodGet, owner.base+tenants.GoogleWebCallbackPath+"?error=access_denied&state="+url.QueryEscape(location.Query().Get("state")), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			callback.Host = req.Host
+			callback.AddCookie(resp.Cookies()[0])
+			denied, err := client.Do(callback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer denied.Body.Close()
+			if denied.StatusCode != http.StatusSeeOther || denied.Header.Get("Location") != "https://app.example.com/?auth_error=cancelled" {
+				t.Fatalf("unexpected callback status = %d", denied.StatusCode)
+			}
+		}
+		configuration := map[string]any{"google_web_client_id": clientID, "frontend_origins": []string{"https://app.example.com"}, "api_base_url": api, "local_development": false, "session_ttl": "15m", "refresh_ttl": "720h"}
+		_, headers = owner.request("GET", path+"/configuration", nil, 200)
+		patch := func(id, value string) map[string]any {
+			return map[string]any{"google_web": map[string]any{"client_id": id, "client_secret": value}}
+		}
+		owner.request("PATCH", providers, patch(clientID, secret), 409, "If-Match", headers.Get("ETag"))
+		_, headers = owner.request("PUT", path+"/configuration", configuration, 200, "If-Match", headers.Get("ETag"))
+		owner.request("PATCH", providers, patch("other.apps.googleusercontent.com", secret), 422, "If-Match", headers.Get("ETag"))
+		owner.request("PATCH", providers, patch(clientID, ""), 422, "If-Match", headers.Get("ETag"))
+		owner.request("PATCH", providers, map[string]any{"google_web": map[string]any{"redirect_uri": "https://untrusted.example/callback"}}, 400, "If-Match", headers.Get("ETag"))
+		update := patch(clientID, secret)
+		update["password"] = map[string]any{"enabled": true}
+		saved, headers := owner.request("PATCH", providers, update, 200, "If-Match", headers.Get("ETag"))
+		check := func(view map[string]any, configured bool, origin string) {
+			t.Helper()
+			encoded, err := json.Marshal(view)
+			web, ok := view["google_web"].(map[string]any)
+			if err != nil || strings.Contains(string(encoded), secret) || !ok || web["client_secret"] != nil || web["client_secret_configured"] != configured || web["redirect_uri"] != origin+"/auth/google/callback" {
+				t.Fatal("unexpected public Google web configuration")
+			}
+		}
+		check(saved, true, api)
+		draft, _ := owner.request("GET", providers, nil, 200)
+		check(draft, true, api)
+		checkStart(api, http.StatusNotFound)
+		owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "google-redirect-active")
+		_, headers = owner.request("GET", path+"/configuration", nil, 200)
+		checkStart(api, http.StatusFound)
+		configuration["sign_in_policy"] = map[string]any{"google": false}
+		_, headers = owner.request("PUT", path+"/configuration", configuration, 200, "If-Match", headers.Get("ETag"))
+		checkStart(api, http.StatusNotFound)
+		if providerFile(owner, id).GoogleWebClientSecret != secret {
+			t.Fatal("policy change lost the configured web secret")
+		}
+		configuration["sign_in_policy"] = map[string]any{}
+		configuration["session_ttl"] = "16m"
+		_, headers = owner.request("PUT", path+"/configuration", configuration, 200, "If-Match", headers.Get("ETag"))
+		view, _ := owner.request("GET", providers, nil, 200)
+		check(view, true, api)
+		const moved = "https://moved.example.com"
+		configuration["api_base_url"] = moved
+		_, headers = owner.request("PUT", path+"/configuration", configuration, 200, "If-Match", headers.Get("ETag"))
+		view, _ = owner.request("GET", providers, nil, 200)
+		check(view, true, moved)
+		checkStart(moved, http.StatusFound)
+		configuration["google_web_client_id"] = "new.apps.googleusercontent.com"
+		_, headers = owner.request("PUT", path+"/configuration", configuration, 200, "If-Match", headers.Get("ETag"))
+		view, _ = owner.request("GET", providers, nil, 200)
+		check(view, false, moved)
+		checkStart(moved, http.StatusNotFound)
+		if file := providerFile(owner, id); file.GoogleWebClientSecret != "" || file.GoogleWebRedirectURI != "" {
+			t.Fatal("old credential survived web client rotation")
+		}
+		owner.request("PATCH", providers, patch(clientID, secret), 422, "If-Match", headers.Get("ETag"))
 	})
 }

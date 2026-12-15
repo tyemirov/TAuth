@@ -240,7 +240,7 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	router.Use(authkit.RedactGitHubCallbackQuery())
+	router.Use(authkit.RedactLoginCallbackQuery())
 	router.Use(zapLoggerMiddleware(logger))
 
 	if enableCORS {
@@ -254,6 +254,8 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 		}
 		oauthBrowserPaths[tenants.GitHubStartPath] = struct{}{}
 		oauthBrowserPaths[tenants.GitHubCallbackPath] = struct{}{}
+		oauthBrowserPaths[tenants.GoogleWebStartPath] = struct{}{}
+		oauthBrowserPaths[tenants.GoogleWebCallbackPath] = struct{}{}
 		oauthBrowserPaths[authkit.AppleCallbackPath] = struct{}{}
 		oauthBrowserPaths[authkit.AppleNotificationPath] = struct{}{}
 		router.Use(corsMiddlewareExceptPaths(corsMiddleware, oauthBrowserPaths))
@@ -302,6 +304,7 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 		return nil, githubErr
 	}
 	githubLogin.Mount(router)
+	authkit.NewGoogleWebLogin(sessions, githubTransactions, http.DefaultTransport).Mount(router)
 
 	tenantRouter := router.Group("/")
 	tenantRouter.Use(originGateMiddleware(tenantConfig, enableTenantHeaderOverride))

@@ -284,9 +284,18 @@ Each save creates a draft revision. Select **Activate configuration** to apply i
 
 Leaving the tenant saves pending Apple and delivery edits first. If an edit is incomplete or cannot be saved, the console stays on the tenant and shows the field. Leaving again discards the edit.
 
+### Google web redirects
+
+1. Configure the tenant's Google web client ID, HTTPS customer API origin, and permitted HTTPS frontend origins.
+2. Read `GET /api/management/tenants/{tenant_id}/configuration/providers`. Register the returned `google_web.redirect_uri` as an authorized redirect URI for that web client in Google Cloud. The customer API must forward both `/auth/google/start` and `/auth/google/callback` to TAuth with the public API host intact.
+3. Use the [provider draft procedure](#native-providers-and-email-delivery) with a `google_web` object that contains the current `client_id` and its write-only `client_secret`. A missing HTTPS customer API origin returns `409`. A different client ID or an empty secret returns `422`.
+4. Activate the draft and verify that Google sign-in is allowed. Confirm that the [start request](usage.md#google-web-redirect) redirects to Google with the registered callback.
+
+The view reports `client_secret_configured`. Repeat the draft and activation steps to rotate the secret. Changing the web client ID clears the saved credential and requires a new draft. Changing the API origin changes the callback immediately, so register the new URI with Google before the move. Other edits preserve the secret. The Google sign-in switch controls redirects, Google Identity Services, and native sign-in together.
+
 ### Native providers and email delivery
 
-Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read the latest provider revision and configuration ETag. The resource returns effective native Google audiences and public Apple, password, and email-delivery settings. Apple and email keys appear only as `key_configured` booleans.
+Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read the latest provider revision and configuration ETag. The resource returns public [Google web settings](#google-web-redirects), effective native Google audiences, and public Apple, password, and email-delivery settings. Apple and email keys appear only as `key_configured` booleans.
 
 Send `PATCH` to the same resource with `If-Match` and the fields to change. Console sessions require the exact console Origin and `X-TAuth-CSRF: 1`. Provisioning bearer credentials require the current owner, App, tenant grant, and `configure` operation; reads require `read`. Bearer requests carry their authorization header without browser Origin or cookies. Credentials are checked again inside the shared mutation transaction.
 

@@ -63,6 +63,10 @@ Pending OAuth authorization requests have a capacity of 1,000 per tenant and
 10,000 globally. Creation removes expired requests and returns HTTP 429 when
 capacity is full.
 
+Google web redirects and GitHub sign-in share a separate limit of 1,000 browser
+transactions per tenant and 4,096 globally. Each transaction expires after five
+minutes. A start request returns HTTP 429 when that store is full.
+
 Owner credential creation and revocation share the console limit of 60 mutations
 per owner per minute. Idempotent replays do not use that budget. Each owner can
 retain 1,000 credentials, including revoked credentials, with at most 20 active.

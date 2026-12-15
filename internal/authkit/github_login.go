@@ -5,13 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tyemirov/tauth/internal/tenants"
@@ -50,43 +48,24 @@ func (login *GitHubLogin) Mount(router gin.IRouter) {
 	router.GET(tenants.GitHubCallbackPath, gin.WrapF(login.callback))
 }
 
-// RedactGitHubCallbackQuery removes callback credentials before outer recovery logging.
-func RedactGitHubCallbackQuery() gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		if ctx.Request.URL.Path == tenants.GitHubCallbackPath {
-			defer func() {
-				clean := *ctx.Request.URL
-				clean.RawQuery = ""
-				clean.ForceQuery = false
-				ctx.Request.URL = &clean
-				ctx.Request.RequestURI = clean.RequestURI()
-				ctx.Request.Header = ctx.Request.Header.Clone()
-				ctx.Request.Header.Del("Cookie")
-				ctx.Request.Header.Del("Authorization")
-			}()
-		}
-		ctx.Next()
-	}
-}
-
 func (login *GitHubLogin) start(response http.ResponseWriter, request *http.Request) {
-	githubPrivateHeaders(response)
+	loginPrivateHeaders(response)
 	if !login.sessions.registry.DefaultConfig().TransportPolicy.IsHTTPS(request) {
-		githubError(response, http.StatusBadRequest, "https_required")
+		loginError(response, http.StatusBadRequest, "https_required")
 		return
 	}
 	query := request.URL.Query()
-	if !githubQueryValid(query, "tenant_id", "return_to", "operation", "oauth_request", "popup", "correlation") {
-		githubError(response, http.StatusBadRequest, "invalid_request")
+	if !loginQueryValid(query, "tenant_id", "return_to", "operation", "oauth_request", "popup", "correlation") {
+		loginError(response, http.StatusBadRequest, "invalid_request")
 		return
 	}
 	tenantID := query.Get("tenant_id")
 	if tenantID == "" {
-		origin := githubURLOrigin(query.Get("return_to"))
+		origin := loginURLOrigin(query.Get("return_to"))
 		for candidateID, config := range login.sessions.registry.configs {
 			if slices.Contains(config.TenantOrigins, origin) {
 				if tenantID != "" {
-					githubError(response, http.StatusBadRequest, "missing_tenant")
+					loginError(response, http.StatusBadRequest, "missing_tenant")
 					return
 				}
 				tenantID = candidateID
@@ -95,7 +74,7 @@ func (login *GitHubLogin) start(response http.ResponseWriter, request *http.Requ
 	}
 	config, exists := login.sessions.registry.ConfigByID(tenantID)
 	if !exists || !config.GitHubOAuth.Enabled() {
-		githubError(response, http.StatusNotFound, "github_login_not_configured")
+		loginError(response, http.StatusNotFound, "github_login_not_configured")
 		return
 	}
 	transaction := githubTransaction{TenantID: tenantID, ClientID: config.GitHubOAuth.ClientID(), RedirectURI: config.GitHubOAuth.RedirectURI(), Operation: githubSessionLogin}
@@ -106,73 +85,73 @@ func (login *GitHubLogin) start(response http.ResponseWriter, request *http.Requ
 	case string(githubOAuthContinuation):
 		transaction.Operation = githubOAuthContinuation
 	default:
-		githubError(response, http.StatusBadRequest, "invalid_request")
+		loginError(response, http.StatusBadRequest, "invalid_request")
 		return
 	}
 	if transaction.Operation == githubOAuthContinuation {
 		if login.continuation == nil || query.Get("return_to") != "" || query.Get("popup") != "" {
-			githubError(response, http.StatusBadRequest, "invalid_request")
+			loginError(response, http.StatusBadRequest, "invalid_request")
 			return
 		}
 		transaction.OAuthRequest = query.Get("oauth_request")
 		destination, err := login.continuation.GitHubAuthorization(request.Context(), tenantID, transaction.OAuthRequest)
 		if err != nil {
-			githubError(response, http.StatusBadRequest, "invalid_oauth_request")
+			loginError(response, http.StatusBadRequest, "invalid_oauth_request")
 			return
 		}
 		transaction.ReturnTo = destination
 	} else {
-		if query.Get("oauth_request") != "" || !githubReturnToAllowed(query.Get("return_to"), config.TenantOrigins) {
-			githubError(response, http.StatusBadRequest, "invalid_return_to")
+		if query.Get("oauth_request") != "" || !loginReturnToAllowed(query.Get("return_to"), config.TenantOrigins) {
+			loginError(response, http.StatusBadRequest, "invalid_return_to")
 			return
 		}
 		transaction.ReturnTo = query.Get("return_to")
 	}
-	if origin := request.Header.Get("Origin"); origin != "" && origin != githubURLOrigin(transaction.ReturnTo) {
-		githubError(response, http.StatusBadRequest, "invalid_origin")
+	if origin := request.Header.Get("Origin"); origin != "" && origin != loginURLOrigin(transaction.ReturnTo) {
+		loginError(response, http.StatusBadRequest, "invalid_origin")
 		return
 	}
 	if transaction.Operation == githubAccountLink {
 		accountID, authenticated, err := login.sessions.Resolve(request, tenantID)
 		if err != nil {
-			githubError(response, http.StatusInternalServerError, "store_failure")
+			loginError(response, http.StatusInternalServerError, "store_failure")
 			return
 		}
 		if !config.AccountManagementEnabled || !authenticated {
-			githubError(response, http.StatusUnauthorized, "authentication_required")
+			loginError(response, http.StatusUnauthorized, "authentication_required")
 			return
 		}
 		profile, resolveErr := login.sessions.accountStore.ResolveAccountForUser(request.Context(), tenantID, accountID)
 		if resolveErr != nil {
-			githubError(response, http.StatusUnauthorized, "authentication_required")
+			loginError(response, http.StatusUnauthorized, "authentication_required")
 			return
 		}
 		transaction.AccountID = profile.AccountID
 	}
 	if query.Get("popup") != "" {
-		if query.Get("popup") != "true" || !githubOpaqueValid(query.Get("correlation")) {
-			githubError(response, http.StatusBadRequest, "invalid_request")
+		if query.Get("popup") != "true" || !loginOpaqueValid(query.Get("correlation")) {
+			loginError(response, http.StatusBadRequest, "invalid_request")
 			return
 		}
-		transaction.PopupOrigin = githubURLOrigin(transaction.ReturnTo)
+		transaction.PopupOrigin = loginURLOrigin(transaction.ReturnTo)
 		transaction.Correlation = query.Get("correlation")
 	} else if query.Get("correlation") != "" {
-		githubError(response, http.StatusBadRequest, "invalid_request")
+		loginError(response, http.StatusBadRequest, "invalid_request")
 		return
 	}
 	state, stateHash, err := generateOpaqueToken(rand.Reader, 32, "github_login.state")
 	if err != nil {
-		githubError(response, http.StatusInternalServerError, "store_failure")
+		loginError(response, http.StatusInternalServerError, "store_failure")
 		return
 	}
 	browser, browserHash, err := generateOpaqueToken(rand.Reader, 32, "github_login.browser")
 	if err != nil {
-		githubError(response, http.StatusInternalServerError, "store_failure")
+		loginError(response, http.StatusInternalServerError, "store_failure")
 		return
 	}
 	verifier, _, err := generateOpaqueToken(rand.Reader, 32, "github_login.pkce")
 	if err != nil {
-		githubError(response, http.StatusInternalServerError, "store_failure")
+		loginError(response, http.StatusInternalServerError, "store_failure")
 		return
 	}
 	now := login.sessions.clock.Now().UTC()
@@ -184,7 +163,7 @@ func (login *GitHubLogin) start(response http.ResponseWriter, request *http.Requ
 		if errors.Is(err, ErrGitHubStoreFull) {
 			status = http.StatusTooManyRequests
 		}
-		githubError(response, status, "store_failure")
+		loginError(response, status, "store_failure")
 		return
 	}
 	http.SetCookie(response, &http.Cookie{Name: githubBrowserCookie(state), Value: browser, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: int(githubTransactionTTL.Seconds())})
@@ -194,20 +173,20 @@ func (login *GitHubLogin) start(response http.ResponseWriter, request *http.Requ
 }
 
 func (login *GitHubLogin) callback(response http.ResponseWriter, request *http.Request) {
-	githubPrivateHeaders(response)
+	loginPrivateHeaders(response)
 	if !login.sessions.registry.DefaultConfig().TransportPolicy.IsHTTPS(request) {
-		githubError(response, http.StatusBadRequest, "https_required")
+		loginError(response, http.StatusBadRequest, "https_required")
 		return
 	}
 	query := request.URL.Query()
 	state := query.Get("state")
-	if !githubQueryValid(query, "state", "code", "error", "error_description", "error_uri", "tenant_id", "iss") || query.Get("iss") != githubIssuer || !githubOpaqueValid(state) {
-		githubError(response, http.StatusBadRequest, "invalid_state")
+	if !loginQueryValid(query, "state", "code", "error", "error_description", "error_uri", "tenant_id", "iss") || query.Get("iss") != githubIssuer || !loginOpaqueValid(state) {
+		loginError(response, http.StatusBadRequest, "invalid_state")
 		return
 	}
 	browser, err := request.Cookie(githubBrowserCookie(state))
-	if err != nil || !githubOpaqueValid(browser.Value) {
-		githubError(response, http.StatusBadRequest, "invalid_state")
+	if err != nil || !loginOpaqueValid(browser.Value) {
+		loginError(response, http.StatusBadRequest, "invalid_state")
 		return
 	}
 	transaction, err := login.transactions.claim(request.Context(), hashOpaque(state), hashOpaque(browser.Value), login.sessions.clock.Now().Unix())
@@ -218,16 +197,16 @@ func (login *GitHubLogin) callback(response http.ResponseWriter, request *http.R
 		} else {
 			logAuthWarning("auth.github.callback", err, zap.String("stage", "transaction_claim"), zap.String("correlation_id", hashOpaque(state)[:16]), zap.String("result", code))
 		}
-		githubError(response, status, code)
+		loginError(response, status, code)
 		return
 	}
 	http.SetCookie(response, &http.Cookie{Name: githubBrowserCookie(state), Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 	config, exists := login.sessions.registry.ConfigByID(transaction.TenantID)
 	if !exists || !config.GitHubOAuth.Enabled() || config.GitHubOAuth.ClientID() != transaction.ClientID || config.GitHubOAuth.RedirectURI() != transaction.RedirectURI ||
 		(query.Get("tenant_id") != "" && query.Get("tenant_id") != transaction.TenantID) || (request.Header.Get("X-TAuth-Tenant") != "" && request.Header.Get("X-TAuth-Tenant") != transaction.TenantID) ||
-		githubURLOrigin(transaction.RedirectURI) != "https://"+request.Host ||
+		loginURLOrigin(transaction.RedirectURI) != "https://"+request.Host ||
 		(transaction.Operation == githubAccountLink && !config.AccountManagementEnabled) ||
-		(transaction.Operation != githubOAuthContinuation && !githubReturnToAllowed(transaction.ReturnTo, config.TenantOrigins)) {
+		(transaction.Operation != githubOAuthContinuation && !loginReturnToAllowed(transaction.ReturnTo, config.TenantOrigins)) {
 		login.failure(response, request, transaction, http.StatusBadRequest, "invalid_state")
 		return
 	}
@@ -362,48 +341,10 @@ func (login *GitHubLogin) failure(response http.ResponseWriter, request *http.Re
 		githubPopup(response, transaction, code)
 		return
 	}
-	githubError(response, status, code)
-}
-
-func githubQueryValid(query url.Values, allowed ...string) bool {
-	for name, values := range query {
-		if !slices.Contains(allowed, name) || len(values) != 1 || len(values[0]) > 4096 {
-			return false
-		}
-	}
-	return true
-}
-
-func githubOpaqueValid(value string) bool {
-	decoded, err := base64.RawURLEncoding.DecodeString(value)
-	return err == nil && len(decoded) == 32 && base64.RawURLEncoding.EncodeToString(decoded) == value
+	loginError(response, status, code)
 }
 
 func githubBrowserCookie(state string) string { return "__Host-tauth_github_" + hashOpaque(state)[:16] }
-
-func githubURLOrigin(value string) string {
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return ""
-	}
-	return parsed.Scheme + "://" + parsed.Host
-}
-
-func githubReturnToAllowed(value string, origins []string) bool {
-	return !strings.ContainsAny(value, "\\\r\n") && slices.Contains(origins, githubURLOrigin(value))
-}
-
-func githubPrivateHeaders(response http.ResponseWriter) {
-	response.Header().Set("Cache-Control", "no-store")
-	response.Header().Set("Referrer-Policy", "no-referrer")
-	response.Header().Set("X-Content-Type-Options", "nosniff")
-}
-
-func githubError(response http.ResponseWriter, status int, code string) {
-	response.Header().Set("Content-Type", "application/json")
-	response.WriteHeader(status)
-	_ = json.NewEncoder(response).Encode(map[string]string{"error": code})
-}
 
 var githubPopupPage = template.Must(template.New("github-popup").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><title>GitHub sign-in</title><p id="status">{{.Message}}</p><script nonce="{{.Nonce}}">if(window.opener){window.opener.postMessage({type:"tauth:github",correlation:{{.Correlation}},status:{{.Status}}},{{.Origin}});window.close();}</script></html>`))
 
@@ -414,7 +355,7 @@ var githubOAuthCompletionPage = template.Must(template.New("github-oauth-complet
 func githubOAuthCompletion(response http.ResponseWriter, destination string) {
 	nonce, _, err := generateOpaqueToken(rand.Reader, 32, "github_completion.nonce")
 	if err != nil {
-		githubError(response, http.StatusInternalServerError, "store_failure")
+		loginError(response, http.StatusInternalServerError, "store_failure")
 		return
 	}
 	response.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -425,7 +366,7 @@ func githubOAuthCompletion(response http.ResponseWriter, destination string) {
 func githubPopup(response http.ResponseWriter, transaction githubTransaction, status string) {
 	nonce, _, err := generateOpaqueToken(rand.Reader, 32, "github_popup.nonce")
 	if err != nil {
-		githubError(response, http.StatusInternalServerError, "store_failure")
+		loginError(response, http.StatusInternalServerError, "store_failure")
 		return
 	}
 	response.Header().Set("Content-Type", "text/html; charset=utf-8")

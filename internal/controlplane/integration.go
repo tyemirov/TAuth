@@ -129,6 +129,9 @@ func (store *Store) integrationView(ctx context.Context, owner, id string) (reso
 		view.GoogleWebClientID = webClientID
 		view.BrowserHTML = googleBrowserExample(config.APIBaseURL, row.ID, webClientID)
 		view.AuthRoutes = append(view.AuthRoutes, "POST /auth/google")
+		if file.GoogleWebClientSecret != "" {
+			view.AuthRoutes = append(view.AuthRoutes, "GET "+tenants.GoogleWebStartPath, "GET "+tenants.GoogleWebCallbackPath)
+		}
 	}
 	if methods.Password {
 		view.AuthRoutes = append(view.AuthRoutes, "POST /auth/password/login")
