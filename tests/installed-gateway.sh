@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
     if (getcwd(directory, sizeof(directory)) == NULL) return 1;
     printf("cwd=%s\n", directory);
     for (int index = 1; index < argc; index++) printf("arg=%s\n", argv[index]);
-    const char *operator_root = getenv("MPRLAB_GATEWAY_OPERATOR_ROOT");
+    const char *operator_root = getenv("FWD_OPERATOR_ROOT");
     printf("operator=%s\n", operator_root == NULL ? "" : operator_root);
     if (getenv("TEST_GATEWAY_VERIFY_CAPTURE") != NULL) {
         const char *names[] = {"TAUTH_TENANT_ENCRYPTION_KEY", "MPRLAB_TAUTH_MANAGEMENT_URL", "MPRLAB_TAUTH_PROVISIONING_CREDENTIALS", "DEPLOY_SUDO_PASSWORD_INHERITED"};
@@ -49,33 +49,33 @@ int main(int argc, char **argv) {
     return 0;
 }
 C
-cc "$fixture_root/gateway.c" -o "$runtime_bin/mprlab-gateway"
-unset MPRLAB_GATEWAY_EXECUTABLE MAKEFLAGS MFLAGS MAKEOVERRIDES TEST_GATEWAY_FAILURE TEST_GATEWAY_VERIFY_CAPTURE DEPLOY_SUDO_PASSWORD_FIXTURE
-export MPRLAB_GATEWAY_OPERATOR_ROOT="$fixture_root/operator with spaces"
+cc "$fixture_root/gateway.c" -o "$runtime_bin/fwd"
+unset FWD_EXECUTABLE MAKEFLAGS MFLAGS MAKEOVERRIDES TEST_GATEWAY_FAILURE TEST_GATEWAY_VERIFY_CAPTURE DEPLOY_SUDO_PASSWORD_FIXTURE
+export FWD_OPERATOR_ROOT="$fixture_root/operator with spaces"
 
-mkdir -p "$MPRLAB_GATEWAY_OPERATOR_ROOT"
+mkdir -p "$FWD_OPERATOR_ROOT"
 printf 'exit 91\n' > "$application_root/.mprlab/deploy/.env"
-printf 'exit 92\n' > "$MPRLAB_GATEWAY_OPERATOR_ROOT/private.env"
+printf 'exit 92\n' > "$FWD_OPERATOR_ROOT/private.env"
 for selection in path explicit; do
   arguments=()
-  gateway_selection=mprlab-gateway
+  gateway_selection=fwd
   command_path="$runtime_bin:$tools_bin"
   if [ "$selection" = explicit ]; then
-    arguments+=("MPRLAB_GATEWAY_EXECUTABLE=$runtime_bin/mprlab-gateway")
+    arguments+=("FWD_EXECUTABLE=$runtime_bin/fwd")
     command_path="$tools_bin"
-    gateway_selection="$runtime_bin/mprlab-gateway"
+    gateway_selection="$runtime_bin/fwd"
   fi
 expected="$(printf 'cwd=%s\narg=deploy\narg=--app-root\narg=%s\noperator=%s\ncapture-inputs=unchanged' \
-  "$application_root" "$application_root" "$MPRLAB_GATEWAY_OPERATOR_ROOT")"
+  "$application_root" "$application_root" "$FWD_OPERATOR_ROOT")"
   actual="$(TEST_GATEWAY_VERIFY_CAPTURE=1 TAUTH_TENANT_ENCRYPTION_KEY=inherited-key MPRLAB_TAUTH_MANAGEMENT_URL=inherited-url \
     MPRLAB_TAUTH_PROVISIONING_CREDENTIALS=inherited-map DEPLOY_SUDO_PASSWORD_INHERITED=inherited-sudo \
     PATH="$command_path" "$make_command" --no-print-directory -s -C "$application_root" deploy \
-    "GO=$runtime_bin/mprlab-gateway" "${arguments[@]}")"
+    "GO=$runtime_bin/fwd" "${arguments[@]}")"
   if [ "$actual" != "$expected" ]; then printf 'Unexpected deployment capture boundary (%s)\n%s\n' "$selection" "$actual" >&2; exit 1; fi
 
   arguments=()
   if [ "$selection" = explicit ]; then
-    arguments+=("MPRLAB_GATEWAY_EXECUTABLE=$fixture_root/missing runtime")
+    arguments+=("FWD_EXECUTABLE=$fixture_root/missing runtime")
   fi
   status=0
   PATH="$tools_bin" "$make_command" --no-print-directory -s -C "$application_root" deploy "${arguments[@]}" > "$fixture_root/deploy-missing.log" 2>&1 || status=$?
@@ -85,7 +85,7 @@ expected="$(printf 'cwd=%s\narg=deploy\narg=--app-root\narg=%s\noperator=%s\ncap
 done
 status=0
 TEST_GATEWAY_FAILURE=1 PATH="$runtime_bin:$tools_bin" "$make_command" --no-print-directory -s -C "$application_root" deploy \
-  "GO=$runtime_bin/mprlab-gateway" > "$fixture_root/deploy-failure.log" 2>&1 || status=$?
+  "GO=$runtime_bin/fwd" > "$fixture_root/deploy-failure.log" 2>&1 || status=$?
 [ "$status" -eq 2 ]
 grep -F 'gateway fixture failure' "$fixture_root/deploy-failure.log" >/dev/null
 grep -F 'Error 42' "$fixture_root/deploy-failure.log" >/dev/null
