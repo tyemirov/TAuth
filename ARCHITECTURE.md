@@ -37,11 +37,13 @@ are public integration surfaces.
 | POST   | `/auth/nonce`   | Issue short-lived single-use nonce for Google exchange | `200` JSON `{ nonce }`                       |
 | GET    | `/auth/google/native/config` | Return native Google acquisition metadata for the resolved tenant and selected `platform` | `200` JSON `{ acquisition_flow, client_id, client_ids, nonce_required, ... }` |
 | POST   | `/auth/google`  | Verify Google ID token from the web GIS popup flow, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }`   |
+| GET    | `/auth/google/start` | Start Google web sign-in with a browser-bound transaction | `302` to Google |
+| GET    | `/auth/google/callback` | Claim the transaction and exchange the code for a verified Google identity | `303` to the validated frontend destination |
 | POST   | `/auth/google/native` | Verify Google ID token from the selected native acquisition flow, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }`   |
 | GET    | `/auth/apple/native/config` | Return native Apple client metadata for the resolved tenant | `200` JSON `{ client_id, client_ids, nonce_required, ... }` |
 | POST   | `/auth/apple/native` | Exchange the native authorization code, verify both ID tokens, and issue session cookies | `200` JSON `{ user_id, user_email, ... }` |
 | GET    | `/auth/apple/start` | Start a Sign in with Apple redirect for the resolved tenant | `302` to Apple authorization endpoint |
-| GET/POST | `/auth/apple/callback` | Complete Apple code exchange, validate Apple ID token, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }` |
+| GET/POST | `/auth/apple/callback` | Complete Apple code exchange, validate Apple ID token, issue access + refresh cookies | `303` to the validated frontend destination or `200` with the profile for a JSON client |
 | POST   | `/auth/password/login` | Verify a tenant-managed email/password credential, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }`   |
 | POST   | `/auth/password/signup` | Start a first-party password signup when account management and signup are enabled | `202` JSON challenge metadata |
 | POST   | `/auth/password/verify-email` | Verify a signup challenge, activate the account, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }` |
@@ -97,7 +99,15 @@ The access cookie authenticates `/me` and downstream protected routes. When `/au
 9. Helper functions set `app_session` (path `/`) and `app_refresh` (path `/auth`) cookies with `HttpOnly`, `Secure`, and configured SameSite attributes.
 10. The JSON response mirrors key profile fields (including `avatar_url`) so the browser helper can hydrate UI state.
 
-The owner-scoped `GET/PATCH /api/management/tenants/{tenant_id}/configuration/providers` resource loads the current decrypted tenant configuration and updates only typed native Google, Apple, or email-delivery fields. It uses the shared authorization, mutation transaction, immutable revision, and activation services. Keys are write-only; reads expose presence booleans. A changed email destination requires a supplied API key. Provider patches create drafts for both console and scoped bearer callers. Contribution bindings and unrelated pending drafts prevent a competing writer. The [provider procedure](docs/tenant-console-operations.md#native-providers-and-email-delivery) defines preconditions, omission semantics, activation, and current Apple disable validation.
+The owner-scoped `GET/PATCH /api/management/tenants/{tenant_id}/configuration/providers` resource loads the current decrypted tenant configuration and updates the selected Google, Apple, password, or email-delivery fields. It uses the shared authorization, mutation transaction, immutable revision, and activation services. Keys are write-only. Reads expose presence booleans. Provider patches create drafts for both console and scoped bearer callers. Contribution bindings and unrelated pending drafts prevent a competing writer. The [provider procedure](docs/tenant-console-operations.md#native-providers-and-email-delivery) defines preconditions, omission semantics, and activation.
+
+#### Google web redirect
+
+TAuth stores the Google authorization request in the bounded transaction store that GitHub also uses. Google has its own operation and hash prefixes for state and browser credentials. The transaction holds a PKCE verifier, client ID, callback, tenant, and return URL. The authorization request carries the S256 challenge and a nonce derived from the verifier with a separate hash prefix.
+
+The callback claims the transaction once, rechecks the active tenant and destination, and exchanges the code on the server. The Google validator and account store resolve the verified identity. The browser session service issues the usual session and refresh cookies.
+
+Google and Apple application redirects use an authenticated browser cookie for [error returns](docs/usage.md#browser-sign-in-errors). The cookie binds the provider, tenant, web client, callback, frontend origin, and expiration. A cookie alone can authorize only a fixed error return.
 
 ### 3.4 Native provider exchange
 
@@ -137,7 +147,7 @@ Apple login is tenant-enabled with `apple_oauth.enabled: true`. It uses a provid
 
 1. The browser navigates to `GET /auth/apple/start`. TAuth resolves the tenant from `Origin`, a permitted tenant override, or the optional `tenant_id` query parameter used by `tauth.js` for shared-origin setups.
 2. TAuth issues a one-time nonce and signs a short-lived state JWT that binds the transaction to a secure browser cookie. It redirects to Apple’s authorization endpoint with `response_type=code`, `response_mode=form_post`, `scope=openid email name`, `state`, and `nonce`.
-3. Apple posts or redirects back to `/auth/apple/callback` with `code` and `state`. The callback identifies the tenant from the signed state, validates the matching browser cookie, and clears it before the provider exchange.
+3. Apple posts or redirects back to `/auth/apple/callback` with `code` and `state`. The callback identifies the tenant from the signed state and validates the matching browser cookie. Application redirects and error returns require any supplied `Origin` to match the configured Apple authorization origin. TAuth checks the callback host and origin before clearing the browser cookie or consuming the nonce.
 4. TAuth signs an ES256 Apple client-secret JWT using the configured Team ID, Key ID, Services ID, and PKCS8 ECDSA private key, then exchanges the authorization code at Apple’s token endpoint.
 5. The returned Apple ID token is validated against Apple JWKS, issuer `https://appleid.apple.com`, tenant `client_id` audience, expiration, verified email, and the nonce stored at `/auth/apple/start`.
 6. `allowed_users` applies to the Apple email the same way it applies to Google and password login.
@@ -348,7 +358,7 @@ The database owns tenant identities, origins, provider clients, cookie policy, a
 It contains no secret values or host paths.
 
 The complete production command is `make deploy`.
-It calls the installed `mprlab-gateway deploy --app-root` coordinator with the selected application Git root.
+It calls the installed `fwd deploy --app-root` coordinator with the selected application Git root.
 The coordinator completes missing preparation, publication, deployment, and verification for one selected version.
 Internal manifest phase policies retain the identifiers `app-release`, `app-publish`, and `app-deploy`.
 The root deployment budget covers the complete pipeline.
@@ -359,9 +369,9 @@ The service applies current schema migrations at startup.
 Deployment retains the database and existing private server encryption key.
 Existing tenant keys and client credentials remain unchanged.
 
-`MPRLAB_GATEWAY_EXECUTABLE` selects an explicit installed command path.
-`MPRLAB_GATEWAY_OPERATOR_ROOT` selects the operator inventory and private config root.
-Its default is `$HOME/.config/mprlab-gateway`.
+`FWD_EXECUTABLE` selects an explicit installed command path.
+`FWD_OPERATOR_ROOT` selects the operator inventory and private config root.
+Its default is `$HOME/.config/fwd`.
 
 Gateway validates and compiles the selected `resources.yml` before Ansible receives its captured projections.
 Gateway resolves declared outputs and manages lifecycle receipts.

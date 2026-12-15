@@ -23,6 +23,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	// GoogleWebStartPath starts the Google web authorization code flow.
+	GoogleWebStartPath = "/auth/google/start"
+	// GoogleWebCallbackPath receives Google's authorization response.
+	GoogleWebCallbackPath = "/auth/google/callback"
+)
+
 // Config captures the immutable tenant declarations loaded from disk.
 type Config struct {
 	tenants           []Tenant
@@ -32,11 +39,15 @@ type Config struct {
 
 // Tenant represents one logical deployment tenant and its auth configuration.
 type Tenant struct {
-	id                   TenantID
-	displayName          string
-	origins              []string
-	allowedUsers         []string
-	googleWebClientID    string
+	id           TenantID
+	displayName  string
+	origins      []string
+	allowedUsers []string
+
+	googleWebClientID     string
+	googleWebClientSecret string
+	googleWebRedirectURI  string
+
 	googleNativeClientID string
 	nativeGoogleClients  []NativeGoogleClient
 	googleSignInDisabled bool
@@ -478,6 +489,14 @@ func (tenant Tenant) GoogleWebClientID() string {
 	return tenant.googleWebClientID
 }
 
+// GoogleWebRedirect returns the active web secret and its exact callback.
+func (tenant Tenant) GoogleWebRedirect() (string, string) {
+	if tenant.googleSignInDisabled {
+		return "", ""
+	}
+	return tenant.googleWebClientSecret, tenant.googleWebRedirectURI
+}
+
 // GoogleNativeClientID returns the installed-app OAuth client identifier.
 func (tenant Tenant) GoogleNativeClientID() string {
 	if tenant.googleSignInDisabled {
@@ -789,6 +808,14 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 		return Tenant{}, nil, err
 	}
 	googleWebClientID := strings.TrimSpace(raw.GoogleWebClientID)
+	if raw.GoogleWebClientSecret != "" || raw.GoogleWebRedirectURI != "" {
+		callback, err := url.Parse(raw.GoogleWebRedirectURI)
+		if googleWebClientID == "" || raw.GoogleWebClientSecret == "" || strings.ContainsAny(raw.GoogleWebClientSecret, " \t\r\n") ||
+			err != nil || callback.Hostname() == "" || raw.GoogleWebRedirectURI != "https://"+callback.Host+GoogleWebCallbackPath ||
+			callback.Host != strings.ToLower(callback.Host) || callback.Port() == "443" {
+			return Tenant{}, nil, fmt.Errorf("%w: tenant.invalid_google_web_redirect tenant=%s", ErrInvalidTenantConfig, tenantID)
+		}
+	}
 	appleOAuth.signInDisabled = appleOAuth.enabled && !methods.Apple
 	accountManagement, accountManagementErr := parseAccountManagement(raw.AccountManagement, tenantID, bool(raw.AllowInsecureHTTP))
 	if accountManagementErr != nil {
@@ -847,11 +874,15 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	}
 
 	return Tenant{
-		id:                   tenantID,
-		displayName:          displayName,
-		origins:              origins,
-		allowedUsers:         allowedUsers,
-		googleWebClientID:    googleWebClientID,
+		id:           tenantID,
+		displayName:  displayName,
+		origins:      origins,
+		allowedUsers: allowedUsers,
+
+		googleWebClientID:     googleWebClientID,
+		googleWebClientSecret: raw.GoogleWebClientSecret,
+		googleWebRedirectURI:  raw.GoogleWebRedirectURI,
+
 		googleNativeClientID: firstNativeGoogleClientID(nativeGoogleClients),
 		nativeGoogleClients:  nativeGoogleClients,
 		googleSignInDisabled: !methods.Google,
@@ -1692,6 +1723,8 @@ func expandFileTenantEnv(tenant FileTenant) FileTenant {
 	tenant.TenantOrigins = expandEnvSlice(tenant.TenantOrigins)
 	tenant.AllowedUsers = expandEnvSlice(tenant.AllowedUsers)
 	tenant.GoogleWebClientID = os.ExpandEnv(tenant.GoogleWebClientID)
+	tenant.GoogleWebClientSecret = os.ExpandEnv(tenant.GoogleWebClientSecret)
+	tenant.GoogleWebRedirectURI = os.ExpandEnv(tenant.GoogleWebRedirectURI)
 	tenant.GoogleNativeClientID = os.ExpandEnv(tenant.GoogleNativeClientID)
 	for index := range tenant.GoogleNativeClients {
 		tenant.GoogleNativeClients[index].Platform = os.ExpandEnv(tenant.GoogleNativeClients[index].Platform)
@@ -1767,12 +1800,16 @@ func expandEnvSlice(values []string) []string {
 
 // FileTenant represents a single tenant entry inside the YAML document.
 type FileTenant struct {
-	GitHubOAuth          FileGitHubOAuth          `json:"github_oauth" yaml:"github_oauth"`
-	ID                   string                   `json:"id" yaml:"id"`
-	DisplayName          string                   `json:"display_name" yaml:"display_name"`
-	TenantOrigins        []string                 `json:"tenant_origins" yaml:"tenant_origins"`
-	AllowedUsers         []string                 `json:"allowed_users" yaml:"allowed_users"`
-	GoogleWebClientID    string                   `json:"google_web_client_id" yaml:"google_web_client_id"`
+	GitHubOAuth   FileGitHubOAuth `json:"github_oauth" yaml:"github_oauth"`
+	ID            string          `json:"id" yaml:"id"`
+	DisplayName   string          `json:"display_name" yaml:"display_name"`
+	TenantOrigins []string        `json:"tenant_origins" yaml:"tenant_origins"`
+	AllowedUsers  []string        `json:"allowed_users" yaml:"allowed_users"`
+
+	GoogleWebClientID     string `json:"google_web_client_id" yaml:"google_web_client_id"`
+	GoogleWebClientSecret string `json:"google_web_client_secret,omitempty" yaml:"google_web_client_secret,omitempty"`
+	GoogleWebRedirectURI  string `json:"google_web_redirect_uri,omitempty" yaml:"google_web_redirect_uri,omitempty"`
+
 	GoogleNativeClientID string                   `json:"google_native_client_id" yaml:"google_native_client_id"`
 	GoogleNativeClients  []FileNativeGoogleClient `json:"google_native_clients" yaml:"google_native_clients"`
 	AppleOAuth           FileAppleOAuth           `json:"apple_oauth" yaml:"apple_oauth"`

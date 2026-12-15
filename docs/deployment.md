@@ -13,7 +13,7 @@ make deploy
 ```
 
 `make deploy` is the only production Make target.
-It calls the installed `mprlab-gateway deploy --app-root` coordinator with the selected application Git root.
+It calls the installed `fwd deploy --app-root` coordinator with the selected application Git root.
 Gateway completes missing preparation, publication, deployment, and verification for one selected version.
 Verified preparation and publication are reused for unchanged inputs.
 After a failure, run the same command again.
@@ -39,10 +39,10 @@ TAuth reads service settings from YAML and tenant configuration from its persist
 The operator owns service secrets, routing, and deployment orchestration. This repository ships the generic service, configuration schema,
 neutral examples, and validation commands. For the MPR Lab deployment, the
 tracked `.mprlab/deploy/resources.yml` declares only desired resources and
-secret identities. The installed `mprlab-gateway` runtime owns Ansible orchestration, release receipts, publication, and convergence.
+secret identities. The installed `fwd` runtime owns Ansible orchestration, release receipts, publication, and convergence.
 
-The operator keeps inventory and private config under `MPRLAB_GATEWAY_OPERATOR_ROOT`.
-The default operator root is `$HOME/.config/mprlab-gateway`.
+The operator keeps inventory and private config under `FWD_OPERATOR_ROOT`.
+The default operator root is `$HOME/.config/fwd`.
 The TAuth artifact converts the declared TAuth resources to its native config.
 
 
@@ -59,7 +59,7 @@ tauth --config service.yaml
 
 The production target requires an installed Gateway with the `deploy` coordinator on `PATH`.
 The CLI contract was checked against Gateway v9.2.1, lifecycle contract 4.
-`MPRLAB_GATEWAY_EXECUTABLE` can select an explicit installed command.
+`FWD_EXECUTABLE` can select an explicit installed command.
 A release, publication, deployment, and live-provider qualification each require their own evidence.
 
 ## Deployment renderer contract

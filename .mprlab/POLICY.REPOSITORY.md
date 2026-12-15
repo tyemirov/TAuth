@@ -3,7 +3,7 @@
 ## Application Deployment Contract
 
 - Expose only `make deploy` as the production application command.
-- Call the installed `mprlab-gateway deploy --app-root` coordinator from that command.
+- Call the installed `fwd deploy --app-root` coordinator from that command.
 - Let Gateway complete missing preparation, publication, deployment, and verification for one selected version.
 - Keep `app-release`, `app-publish`, and `app-deploy` as internal manifest policy identifiers.
 - Give the terminal deployment policy a completion budget for the full pipeline.
@@ -85,5 +85,5 @@ For each command:
 
 ## Repository CI Requirements
 
-Implementation and shared-contract changes require final full CI. Use equivalent passing pull request CI for the same state or run the repository CI target locally.
+Full CI, such as `make ci`, runs only inside a delivery command that the user authorizes, normally `make deploy`, or when the user names it in the current request. Use focused checks for all other work.
 For read-only audits, use source inspection. For documentation-only changes, run the applicable document and repository checks. For changes confined to `.mprlab/`, run the Governor consistency check and `git diff --check`, and review changed prose.

@@ -708,30 +708,35 @@ func TestGitHubHTTPDeadlineDoesNotResubmitCode(t *testing.T) {
 	}
 }
 
-func TestGitHubCallbackLogsOmitCredentials(t *testing.T) {
+func TestLoginCallbackLogsOmitCredentials(t *testing.T) {
 	previousMode := gin.Mode()
 	gin.SetMode(gin.DebugMode)
 	defer gin.SetMode(previousMode)
 	var logs bytes.Buffer
 	router := gin.New()
 	router.Use(gin.RecoveryWithWriter(&logs))
-	router.Use(RedactGitHubCallbackQuery())
-	router.GET(tenants.GitHubCallbackPath, func(*gin.Context) { panic("test recovery") })
+	router.Use(RedactLoginCallbackQuery())
+	paths := []string{tenants.GitHubCallbackPath, tenants.GoogleWebCallbackPath, AppleCallbackPath}
+	for _, path := range paths {
+		router.GET(path, func(*gin.Context) { panic("test recovery") })
+	}
 	server := httptest.NewServer(router)
 	defer server.Close()
-	request, err := http.NewRequest(http.MethodGet, server.URL+tenants.GitHubCallbackPath+"?state=private-state&code=private-code", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.AddCookie(&http.Cookie{Name: "session", Value: "private-cookie"})
-	response, err := server.Client().Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	status := response.StatusCode
-	if status != 500 || strings.Contains(logs.String(), "private-state") || strings.Contains(logs.String(), "private-code") || strings.Contains(logs.String(), "private-cookie") {
-		t.Fatal("callback credential in recovery log")
+	for _, path := range paths {
+		request, err := http.NewRequest(http.MethodGet, server.URL+path+"?state=private-state&code=private-code", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.AddCookie(&http.Cookie{Name: "session", Value: "private-cookie"})
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		status := response.StatusCode
+		if status != 500 || strings.Contains(logs.String(), "private-state") || strings.Contains(logs.String(), "private-code") || strings.Contains(logs.String(), "private-cookie") {
+			t.Fatal("callback credential in recovery log")
+		}
 	}
 }
 

@@ -197,8 +197,18 @@ email_password:
 			t.Fatal("the provider update changed the existing owner session")
 		}
 		owner.request(http.MethodGet, "/auth/account", nil, http.StatusOK)
-		_, auth := owner.request(http.MethodGet, "/auth/apple/start?tenant_id=tauth-console&return_to="+url.QueryEscape(consoleTestOrigin+"/app/"), nil, http.StatusFound)
-		if !strings.HasPrefix(auth.Get("Location"), "https://appleid.apple.com/auth/authorize?") {
+		start, err := http.NewRequest(http.MethodGet, owner.base+"/auth/apple/start?tenant_id=tauth-console&return_to="+url.QueryEscape(consoleTestOrigin+"/app/"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start.Host = "api.example.com"
+		start.Header.Set("Origin", consoleTestOrigin)
+		auth, err := owner.client.Do(start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.Body.Close()
+		if auth.StatusCode != http.StatusFound || !strings.HasPrefix(auth.Header.Get("Location"), "https://appleid.apple.com/auth/authorize?") {
 			t.Fatal("configured Apple profile did not initiate authorization")
 		}
 		owner.request(http.MethodPost, "/auth/logout", nil, http.StatusNoContent)

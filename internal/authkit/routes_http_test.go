@@ -30,6 +30,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"github.com/tyemirov/tauth/pkg/sessionvalidator"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
 	"google.golang.org/api/idtoken"
 )
@@ -4214,8 +4215,11 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 	ProvideAppleOAuthHTTPClient(appleServer.Client())
 	defer ProvideAppleOAuthHTTPClient(nil)
 
+	router := gin.New()
+	server := httptest.NewUnstartedServer(router)
 	config := newTestServerConfig()
 	config.TenantOrigins = []string{"https://product.example.com"}
+	config.AllowedUsers = map[string]struct{}{"apple@example.com": {}}
 	config.AppleOAuth = AppleOAuthConfig{
 		Enabled:               true,
 		ClientID:              "com.example.web",
@@ -4223,7 +4227,7 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 		TeamID:                "TEAMID1234",
 		KeyID:                 "KEYID12345",
 		PrivateKey:            generateTestAppleClientPrivateKeyPEM(testingHandle),
-		RedirectURI:           "https://in-process.local/auth/apple/callback",
+		RedirectURI:           "https://" + server.Listener.Addr().String() + AppleCallbackPath,
 		Scopes:                []string{"openid", "email", "name"},
 		AuthorizationEndpoint: appleServer.URL + "/auth/authorize",
 		TokenEndpoint:         appleServer.URL + "/auth/token",
@@ -4236,9 +4240,8 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 	ProvideClock(clock)
 	defer ProvideClock(nil)
 
-	router := gin.New()
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, userStore, newTestPasswordResetDispatcher(testingHandle))
-	server := httptest.NewTLSServer(router)
+	server.StartTLS()
 	defer server.Close()
 	client := server.Client()
 	client.Jar, _ = cookiejar.New(nil)
@@ -4383,6 +4386,21 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 	returnToURL := "https://product.example.com/library?login=apple"
 	returnQuery, returnState := startAppleAuthorization(server.URL + "/auth/apple/start?return_to=" + url.QueryEscape(returnToURL))
 	expectedNonce = returnQuery.Get("nonce")
+	foreignForm := url.Values{"state": {returnState}, "code": {"cross-site-code"}}
+	foreignPost, err := http.NewRequest(http.MethodPost, server.URL+AppleCallbackPath, strings.NewReader(foreignForm.Encode()))
+	if err != nil {
+		testingHandle.Fatal(err)
+	}
+	foreignPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	foreignPost.Header.Set("Origin", "https://foreign.example")
+	rejectedPost, err := client.Do(foreignPost)
+	if err != nil {
+		testingHandle.Fatal(err)
+	}
+	rejectedPost.Body.Close()
+	if rejectedPost.StatusCode < 400 || len(rejectedPost.Cookies()) != 0 || tokenRequest.Get("code") == "cross-site-code" {
+		testingHandle.Fatal("foreign Apple callback reached token exchange or changed the browser cookies")
+	}
 	redirectCallbackURL := server.URL + "/auth/apple/callback?code=apple-code-return&state=" + url.QueryEscape(returnState)
 	redirectCallbackRequest, redirectCallbackErr := http.NewRequest(http.MethodGet, redirectCallbackURL, nil)
 	if redirectCallbackErr != nil {
@@ -4405,6 +4423,46 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 	redirectCookies := captureAuthCookies(authCookieState{}, redirectCallbackResponse.Cookies(), config)
 	if redirectCookies.session == "" || redirectCookies.refresh == "" {
 		testingHandle.Fatalf("expected Apple redirect callback to set session and refresh cookies")
+	}
+
+	rejected, rejectedState := startAppleAuthorization(server.URL + "/auth/apple/start?return_to=" + url.QueryEscape(returnToURL))
+	deniedCode := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, config.AppleOAuth.ClientID, "other-subject", "other@example.com", "Other user", rejected.Get("nonce"))
+	denied, err := client.PostForm(server.URL+AppleCallbackPath, url.Values{"code": {deniedCode}, "state": {rejectedState}})
+	if err != nil {
+		testingHandle.Fatal(err)
+	}
+	defer denied.Body.Close()
+	if denied.StatusCode != http.StatusSeeOther || denied.Header.Get("Location") != "https://product.example.com/?auth_error=user_not_allowed" {
+		testingHandle.Fatalf("expected Apple allowlist failure to return to the frontend root, got %d", denied.StatusCode)
+	}
+	if rejectedCookies := captureAuthCookies(authCookieState{}, denied.Cookies(), config); rejectedCookies.session != "" || rejectedCookies.refresh != "" {
+		testingHandle.Fatal("rejected Apple identity received session credentials")
+	}
+
+	logs, metrics := observeLoginFailures(testingHandle)
+	unavailable, unavailableState := startAppleAuthorization(server.URL + "/auth/apple/start?return_to=" + url.QueryEscape(returnToURL))
+	unavailableCode := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, config.AppleOAuth.ClientID, "apple-subject", "apple@example.com", "Apple User", unavailable.Get("nonce"))
+	connection, err := userStore.db.DB()
+	if err != nil {
+		testingHandle.Fatal(err)
+	}
+	if err := connection.Close(); err != nil {
+		testingHandle.Fatal(err)
+	}
+	failed, err := client.PostForm(server.URL+AppleCallbackPath, url.Values{"code": {unavailableCode}, "state": {unavailableState}})
+	if err != nil {
+		testingHandle.Fatal(err)
+	}
+	defer failed.Body.Close()
+	if failed.StatusCode != http.StatusSeeOther || failed.Header.Get("Location") != "https://product.example.com/?auth_error=sign_in_failed" {
+		testingHandle.Fatalf("expected an account storage failure to return to the frontend root, got %d", failed.StatusCode)
+	}
+	entries := logs.FilterField(zap.String("code", "auth.login.apple.account_store")).All()
+	if len(entries) != 1 || entries[0].ContextMap()["error"] == nil || metrics.Count(metricAuthLoginFailure) != 1 {
+		testingHandle.Fatalf("missing account storage diagnostic: %+v", logs.All())
+	}
+	if strings.Contains(fmt.Sprint(entries), unavailableCode) {
+		testingHandle.Fatal("account storage diagnostic disclosed the authorization code")
 	}
 }
 

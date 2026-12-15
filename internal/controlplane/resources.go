@@ -379,6 +379,15 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			}
 		} else {
 			file.RequireTenantHeader = input.LocalDevelopment
+			if file.GoogleWebClientID != input.GoogleWebClientID {
+				// A different Google client needs its own credential draft.
+				file.GoogleWebClientSecret, file.GoogleWebRedirectURI = "", ""
+			} else if file.GoogleWebClientSecret != "" && input.APIBaseURL != record.APIBaseURL {
+				file.GoogleWebRedirectURI = googleWebRedirectURI(input.APIBaseURL)
+				if file.GoogleWebRedirectURI == "" {
+					return result, nil, "", failure(409, customerAPIConfigurationRequired)
+				}
+			}
 			file.GoogleWebClientID = input.GoogleWebClientID
 			file.TenantOrigins = input.FrontendOrigins
 			file.SessionTTL = input.SessionTTL
