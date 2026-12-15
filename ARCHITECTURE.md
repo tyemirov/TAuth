@@ -348,7 +348,7 @@ The database owns tenant identities, origins, provider clients, cookie policy, a
 It contains no secret values or host paths.
 
 The complete production command is `make deploy`.
-It calls the installed `mprlab-gateway deploy --app-root` coordinator with the selected application Git root.
+It calls the installed `fwd deploy --app-root` coordinator with the selected application Git root.
 The coordinator completes missing preparation, publication, deployment, and verification for one selected version.
 Internal manifest phase policies retain the identifiers `app-release`, `app-publish`, and `app-deploy`.
 The root deployment budget covers the complete pipeline.
@@ -359,9 +359,9 @@ The service applies current schema migrations at startup.
 Deployment retains the database and existing private server encryption key.
 Existing tenant keys and client credentials remain unchanged.
 
-`MPRLAB_GATEWAY_EXECUTABLE` selects an explicit installed command path.
-`MPRLAB_GATEWAY_OPERATOR_ROOT` selects the operator inventory and private config root.
-Its default is `$HOME/.config/mprlab-gateway`.
+`FWD_EXECUTABLE` selects an explicit installed command path.
+`FWD_OPERATOR_ROOT` selects the operator inventory and private config root.
+Its default is `$HOME/.config/fwd`.
 
 Gateway validates and compiles the selected `resources.yml` before Ansible receives its captured projections.
 Gateway resolves declared outputs and manages lifecycle receipts.
