@@ -1,13 +1,19 @@
 package authkit
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 const (
@@ -211,5 +217,117 @@ func TestAppleRedirectStateSize(t *testing.T) {
 	rejected := redirectHTTP(t, router, start+url.QueryEscape(expanded), redirectOrigin, "")
 	if rejected.StatusCode != http.StatusBadRequest || rejected.Header.Get("Location") != "" || len(rejected.Cookies()) != 0 {
 		t.Fatal("start sent Apple a state larger than the callback accepts")
+	}
+}
+
+func observeLoginFailures(t *testing.T) (*observer.ObservedLogs, *CounterMetrics) {
+	t.Helper()
+	core, logs := observer.New(zap.WarnLevel)
+	metrics := NewCounterMetrics()
+	ProvideLogger(zap.New(core))
+	ProvideMetrics(metrics)
+	t.Cleanup(func() {
+		ProvideLogger(nil)
+		ProvideMetrics(nil)
+	})
+	return logs, metrics
+}
+
+func TestAppleRedirectKeepsTenantNonceLifetime(t *testing.T) {
+	clock := &controllableClock{current: time.Now()}
+	ProvideClock(clock)
+	t.Cleanup(func() { ProvideClock(nil) })
+	router, registry := newAppleRedirectFixture(t)
+	config := registry.DefaultConfig()
+	config.NonceTTL = 10 * time.Minute
+	registry.configs[config.TenantID] = config
+	response := redirectHTTP(t, router, redirectAPI+"/auth/apple/start?tenant_id=tenant-test&return_to="+url.QueryEscape(redirectDestination), "", "")
+	cookies := response.Cookies()
+	location, err := response.Location()
+	if err != nil || len(cookies) != 1 || cookies[0].MaxAge != 600 {
+		t.Fatalf("the browser credential must last for the tenant nonce lifetime: %+v, %v", cookies, err)
+	}
+	clock.Advance(7 * time.Minute)
+	form := url.Values{"state": {location.Query().Get("state")}, "error": {"access_denied"}}.Encode()
+	expectRedirectError(t, redirectHTTP(t, router, redirectAPI+AppleCallbackPath, appleIssuer, form, cookies[0]), redirectCancelled)
+}
+
+func TestRedirectRecoveryLeavesUnnamedCredential(t *testing.T) {
+	apple, _ := newAppleRedirectFixture(t)
+	for _, test := range []struct {
+		provider, callback string
+		router             *gin.Engine
+	}{
+		{"apple", redirectAPI + AppleCallbackPath, apple},
+		{"google", googleCallback, newGoogleWebFixture(t).router},
+	} {
+		t.Run(test.provider, func(t *testing.T) {
+			query, cookie := redirectStart(t, test.router, test.provider)
+			// A cross-site GET carries no Origin and cannot name the pending state.
+			foreign := redirectHTTP(t, test.router, test.callback+"?state=foreign&error=access_denied", "", "", cookie)
+			expectRedirectError(t, foreign, redirectInvalid)
+			if len(foreign.Cookies()) != 0 {
+				t.Fatal("a callback without the pending state changed its browser credential")
+			}
+			original := redirectHTTP(t, test.router, test.callback+"?state="+url.QueryEscape(query.Get("state"))+"&error=access_denied", "", "", cookie)
+			expectRedirectError(t, original, redirectCancelled)
+			if spent := original.Cookies(); len(spent) != 1 || spent[0].Name != cookie.Name {
+				t.Fatal("the original callback did not clear its browser credential")
+			}
+		})
+	}
+}
+
+type failingNonceConsumption struct{ NonceStore }
+
+func (failingNonceConsumption) Consume(context.Context, string, string) error {
+	return errors.New("nonce storage unavailable")
+}
+
+func TestAppleCallbackFailureDiagnostics(t *testing.T) {
+	config := newTestServerConfig()
+	config.AllowInsecureHTTP = false
+	config.TenantOrigins = []string{redirectOrigin}
+	config.AppleOAuth = AppleOAuthConfig{Enabled: true, ClientID: "com.example.shop", RedirectURI: redirectAPI + AppleCallbackPath, AuthorizationEndpoint: "https://appleid.apple.com/auth/authorize"}
+	router := gin.New()
+	nonces := failingNonceConsumption{NewMemoryNonceStore(time.Minute)}
+	MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nonces, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
+	for _, test := range []struct {
+		name, code, state, returnTo string
+		form                        url.Values
+		logged                      bool
+	}{
+		{name: "invalid state", code: "auth.login.apple.invalid_state", state: "untrusted", returnTo: redirectDestination, form: url.Values{"code": {"fixture-code"}}, logged: true},
+		{name: "nonce storage", code: "auth.login.apple.invalid_nonce_token", returnTo: redirectDestination, form: url.Values{"code": {"fixture-code"}}, logged: true},
+		{name: "provider error without return", form: url.Values{"error": {"access_denied"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			logs, metrics := observeLoginFailures(t)
+			start := redirectAPI + "/auth/apple/start?tenant_id=tenant-test"
+			if test.returnTo != "" {
+				start += "&return_to=" + url.QueryEscape(test.returnTo)
+			}
+			started := redirectHTTP(t, router, start, "", "")
+			location, err := started.Location()
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := location.Query().Get("state")
+			if test.state != "" {
+				state = test.state
+			}
+			test.form.Set("state", state)
+			redirectHTTP(t, router, redirectAPI+AppleCallbackPath, appleIssuer, test.form.Encode(), started.Cookies()...)
+			if metrics.Count(metricAuthLoginFailure) != 1 {
+				t.Fatalf("login failures = %d, want 1", metrics.Count(metricAuthLoginFailure))
+			}
+			entries := logs.FilterField(zap.String("code", test.code)).All()
+			if test.logged && (len(entries) != 1 || entries[0].ContextMap()["error"] == nil) {
+				t.Fatalf("missing %s diagnostic: %+v", test.code, logs.All())
+			}
+			if strings.Contains(fmt.Sprint(logs.All()), "fixture-code") {
+				t.Fatal("diagnostic disclosed the authorization code")
+			}
+		})
 	}
 }

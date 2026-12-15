@@ -811,7 +811,8 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	if raw.GoogleWebClientSecret != "" || raw.GoogleWebRedirectURI != "" {
 		callback, err := url.Parse(raw.GoogleWebRedirectURI)
 		if googleWebClientID == "" || raw.GoogleWebClientSecret == "" || strings.ContainsAny(raw.GoogleWebClientSecret, " \t\r\n") ||
-			err != nil || callback.Hostname() == "" || raw.GoogleWebRedirectURI != "https://"+callback.Host+GoogleWebCallbackPath {
+			err != nil || callback.Hostname() == "" || raw.GoogleWebRedirectURI != "https://"+callback.Host+GoogleWebCallbackPath ||
+			callback.Host != strings.ToLower(callback.Host) || callback.Port() == "443" {
 			return Tenant{}, nil, fmt.Errorf("%w: tenant.invalid_google_web_redirect tenant=%s", ErrInvalidTenantConfig, tenantID)
 		}
 	}

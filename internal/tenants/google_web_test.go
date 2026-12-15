@@ -22,6 +22,9 @@ func TestGoogleWebRedirectConfiguration(t *testing.T) {
 		{"credentials", "web", secret, "https://user@api.example.org/auth/google/callback", false},
 		{"query", "web", secret, callback + "?a=1", false},
 		{"fragment", "web", secret, callback + "#", false},
+		{"uppercase host", "web", secret, "https://API.example.org/auth/google/callback", false},
+		{"default port", "web", secret, "https://api.example.org:443/auth/google/callback", false},
+		{"other port", "web", secret, "https://api.example.org:8443/auth/google/callback", true},
 		{"wrong provider", "web", secret, "https://api.example.org/auth/apple/callback", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
