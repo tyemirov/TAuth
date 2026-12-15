@@ -10,7 +10,10 @@ The current contract preserves existing provider data and permanent state-v1 fie
 
 - Keep the selected application manifest versionless.
 - Keep `owner`, `release`, and `lifecycle` as the required baseline fields.
-- Use the fixed `artifacts`, `publications`, and `targets` catalogs.
+- Use the three catalogs `resources`, `artifacts`, and `targets`.
+- Declare provider objects in `resources`, build inputs and outputs in `artifacts`, and each delivered result in `targets`.
+- Bind each target directly to its typed inputs. Keep each delivery `binding` stable.
+- Reject authored `publications` and `publication` references.
 - Use explicit identity lists and ordered command lists.
 - Declare CI and execution policy in the selected manifest's `lifecycle` field.
 - Declare the CI command and its enabled state in the selected manifest.

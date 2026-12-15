@@ -167,31 +167,14 @@ mprlab_resources:
     private_inputs:
       operations: []
   owner: tauth
-  publications:
-    ghcr:
-      images:
-      - artifact: tauth-image
-        id: tauth-image
-        repository: ghcr.io/tyemirov/tauth
-    github_pages:
-      sites:
-      - artifact: browser-helper
-        branch: gh-pages
-        domain: tauth.mprlab.com
-        id: browser-helper
-        marker:
-          path: /.mprlab-release.json
-        repository: tyemirov/tauth
-    github_releases:
-      binaries:
-      - artifact: test-fixture-darwin-arm64
-        id: test-fixture-darwin-arm64
-        repository: tyemirov/TAuth
-      - artifact: test-fixture-linux-amd64
-        id: test-fixture-linux-amd64
-        repository: tyemirov/TAuth
   release:
     scheme: semver
+  resources:
+    ghcr:
+      repositories:
+      - existing:
+          repository: ghcr.io/tyemirov/tauth
+        id: tauth-image
   targets:
     access:
       hosts:
@@ -274,7 +257,9 @@ mprlab_resources:
             value: 1s
           id: tauth-api
           image:
-            publication: tauth-image
+            artifact: tauth-image
+            binding: tauth-image
+            registry: tauth-image
           mounts:
           - read_only: false
             target: /data
@@ -293,8 +278,23 @@ mprlab_resources:
     github_pages:
       sites:
       - id: browser-helper
-        publication: browser-helper
+        snapshot:
+          artifact: browser-helper
+          binding: browser-helper
+          branch: gh-pages
+          domain: tauth.mprlab.com
+          marker:
+            path: /.mprlab-release.json
+          repository: tyemirov/tauth
         url: https://tauth.mprlab.com/
+    github_releases:
+      binaries:
+      - artifact: test-fixture-darwin-arm64
+        id: test-fixture-darwin-arm64
+        repository: tyemirov/TAuth
+      - artifact: test-fixture-linux-amd64
+        id: test-fixture-linux-amd64
+        repository: tyemirov/TAuth
     ingress:
       caddy:
         routes:

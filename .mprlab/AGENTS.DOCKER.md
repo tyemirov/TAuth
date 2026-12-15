@@ -32,7 +32,7 @@ Docker and container guidance for this repository. Use this guide only when Dock
   tracked production deployment file.
 - Use only the optional environment source selected by the manifest. Keep that private input outside source control.
 - A container can create a GitHub Pages artifact. The container does not own the public website hostname.
-- Publish the container output through `publications.github_pages.sites[]`.
+- For a Pages site, select the container's directory output in `targets.github_pages.sites[].snapshot`.
 - Keep each `caddy_route` on a hostname that differs from the GitHub Pages domain.
 
 ## Validation

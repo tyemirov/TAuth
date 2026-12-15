@@ -34,6 +34,12 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Validation: Go tests reject tenant transport fields with 400, require the service block, and send through the service address. The bridge test rewrites legacy revisions, including one that the current schema rejects, and a second run changes nothing.
   Changed files include `internal/appconfig/config.go`, `internal/controlplane/email_transport_bridge.go`, `internal/controlplane/providers.go`, `internal/tenants/config.go`, `cmd/server/main.go`, `cmd/server/console.go`, and `internal/deploymentconfig/render.go`.
 
+- [x] [B165] (P0) Match the selected manifest to the current FWD delivery contract
+  `make deploy` stopped with `manifest structure contract`. FWD v9.3.43 rejects the `publications` catalog and `publication` references. It requires an artifact for each service image and a snapshot for each GitHub Pages site.
+  Resolution: Declare the existing GHCR repository in `resources`. Bind the service image to its artifact and registry, put the Pages delivery fields in the site's `snapshot`, and move the test fixture binaries to `targets.github_releases`. Provider names, delivery bindings, CI, deadlines, and polling stay the same. The repository guides name the current catalogs.
+  Validation: The FWD v9.3.43 offline converter reported an equivalent manifest with 244 equal comparisons, and the changed manifest holds the same data as its candidate. The installed FWD v9.3.43 plan commands accepted the manifest and stopped at the clean-checkout requirement. `make test-repository-contract`, `make test-go`, and `make lint` passed.
+  Changed files include `.mprlab/deploy/resources.yml`, `.mprlab/AGENTS.DEPLOYMENT.md`, `.mprlab/AGENTS.DOCKER.md`, `.mprlab/POLICY.REPOSITORY.md`, and `tests/repository_neutrality_contract_test.go`.
+
 - [x] [B159] (P0) Declare polling for the post-CI repository read
   `make deploy` stopped after CI with `app_release.source_drift: resolve repository default branch: polling execution policy required: operation=app_lifecycle.repository_read`. Gateway reads the remote default branch under the `ci` phase policy, and the manifest declared polling for that read only through the lifecycle phase entries.
   Resolution: Declare `app_lifecycle.repository_read` polling at the application level in the selected manifest, so the `ci` phase resolves it as the release, publish, and deploy phases do.
