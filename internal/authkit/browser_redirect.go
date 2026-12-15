@@ -185,25 +185,29 @@ func loginOriginMatches(request *http.Request, expected string) bool {
 	return len(values) == 0 || len(values) == 1 && values[0] == expected
 }
 
-// Without a usable state, several concurrent starts cannot be distinguished.
-func (provider redirectProvider) recoverFailure(response http.ResponseWriter, request *http.Request, registry TenantRegistry, now time.Time, reason string) bool {
-	var candidate *http.Cookie
-	for _, cookie := range request.Cookies() {
-		if strings.HasPrefix(cookie.Name, provider.prefix()) {
-			if candidate != nil {
-				return false
+// recoverFailure spends the browser credential that the callback state names. Without
+// a usable state, several concurrent starts cannot be distinguished. A foreign page can
+// also send that callback, so a sole credential stays available for the original sign-in.
+func (provider redirectProvider) recoverFailure(response http.ResponseWriter, request *http.Request, registry TenantRegistry, now time.Time, state, reason string) bool {
+	candidates := request.CookiesNamed(provider.cookieName(state))
+	named := len(candidates) > 0
+	if !named {
+		for _, cookie := range request.Cookies() {
+			if strings.HasPrefix(cookie.Name, provider.prefix()) {
+				candidates = append(candidates, cookie)
 			}
-			candidate = cookie
 		}
 	}
-	if candidate == nil {
+	if len(candidates) != 1 {
 		return false
 	}
-	origin := provider.trustedOrigin(registry, request, candidate.Value, now)
+	origin := provider.trustedOrigin(registry, request, candidates[0].Value, now)
 	if origin == "" {
 		return false
 	}
-	provider.setCookie(response, candidate.Name, "", -1)
+	if named {
+		provider.setCookie(response, candidates[0].Name, "", -1)
+	}
 	redirectLoginError(response, request, origin, reason)
 	return true
 }

@@ -602,7 +602,6 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		lifetime := effectiveDuration(config.NonceTTL, 5*time.Minute)
 		if returnTo != "" {
-			lifetime = min(lifetime, 5*time.Minute)
 			browserSecret, browserErr = appleRedirect.signedBinding(config, returnTo, browserSecret, clock.Now().Add(lifetime))
 			if browserErr != nil {
 				contextGin.AbortWithStatus(http.StatusInternalServerError)
@@ -642,7 +641,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		request := contextGin.Request
 		invalid := func(status int, code string) {
 			recordMetric(metricAuthLoginFailure)
-			if !appleRedirect.recoverFailure(contextGin.Writer, request, registry, clock.Now(), redirectInvalid) {
+			if !appleRedirect.recoverFailure(contextGin.Writer, request, registry, clock.Now(), request.Form.Get("state"), redirectInvalid) {
 				contextGin.AbortWithStatusJSON(status, gin.H{"error": code})
 			}
 		}
@@ -653,16 +652,19 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config, statePayload, stateErr := validateAppleOAuthState(registry, state)
 		if stateErr != nil {
+			logAuthWarning("auth.login.apple.invalid_state", stateErr)
 			invalid(http.StatusUnauthorized, errorAppleStateInvalid)
 			return
 		}
 		consoleAuthorization := statePayload.Console
 		if consoleAuthorization.Purpose == "" && statePayload.ReturnTo == "" && code == "" {
+			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleCallbackInvalid})
 			return
 		}
 		cookies := request.CookiesNamed(appleBrowserCookie(state))
 		if len(cookies) != 1 || subtle.ConstantTimeCompare([]byte(hashOpaque(cookies[0].Value)), []byte(statePayload.BrowserHash)) != 1 {
+			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleStateInvalid})
 			return
 		}
@@ -670,6 +672,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		if statePayload.ReturnTo != "" && consoleAuthorization.Purpose == "" {
 			origin = appleRedirect.trustedOrigin(registry, request, cookies[0].Value, clock.Now())
 			if origin == "" || origin != loginURLOrigin(statePayload.ReturnTo) {
+				recordMetric(metricAuthLoginFailure)
 				contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleStateInvalid})
 				return
 			}
@@ -705,6 +708,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		requestContext := request.Context()
 		if err := nonces.Consume(requestContext, statePayload.TenantID, statePayload.Nonce); err != nil {
 			recordMetric(metricAuthLoginFailure)
+			logAuthWarning("auth.login.apple.invalid_nonce_token", err)
 			fail(http.StatusUnauthorized, "invalid_nonce")
 			return
 		}
@@ -725,14 +729,14 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		tokenResponse, tokenErr := exchangeAppleAuthorizationCode(requestContext, resolveAppleOAuthHTTPClient(), config.AppleOAuth, clock, code)
 		if tokenErr != nil {
 			recordMetric(metricAuthLoginFailure)
-			logAuthWarning("auth.login.apple.token", nil)
+			logAuthWarning("auth.login.apple.token", tokenErr)
 			fail(http.StatusUnauthorized, errorAppleTokenInvalid)
 			return
 		}
 		identity, identityErr := validateAppleIDToken(requestContext, resolveAppleOAuthHTTPClient(), config.AppleOAuth, tokenResponse.IDToken)
 		if identityErr != nil {
 			recordMetric(metricAuthLoginFailure)
-			logAuthWarning("auth.login.apple.id_token", nil)
+			logAuthWarning("auth.login.apple.id_token", identityErr)
 			fail(http.StatusUnauthorized, errorAppleTokenInvalid)
 			return
 		}
@@ -775,6 +779,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			if accountErr != nil {
 				recordMetric(metricAuthLoginFailure)
 				if origin != "" {
+					logAuthWarning("auth.login.apple.account_store", accountErr)
 					fail(http.StatusInternalServerError, "")
 				} else {
 					writeAccountError(contextGin, accountErr)

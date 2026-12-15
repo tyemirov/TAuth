@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,12 +14,23 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tyemirov/tauth/internal/tenants"
+	"go.uber.org/zap"
 )
 
 const (
 	googleWebAuthorizationEndpoint                 = "https://accounts.google.com/o/oauth2/v2/auth"
 	googleWebTokenEndpoint                         = "https://oauth2.googleapis.com/token"
 	googleWebSession               githubOperation = "google_web_session"
+)
+
+var (
+	errGoogleWebTokenRequest       = errors.New("google_web.token_request")
+	errGoogleWebTokenStatus        = errors.New("google_web.token_status")
+	errGoogleWebTokenResponse      = errors.New("google_web.token_response")
+	errGoogleWebValidator          = errors.New("google_web.validator")
+	errGoogleWebIDToken            = errors.New("google_web.id_token")
+	errGoogleWebIDTokenClaims      = errors.New("google_web.id_token_claims")
+	errGoogleWebUnverifiedIdentity = errors.New("google_web.unverified_identity")
 )
 
 // GoogleWebLogin completes browser sign-in with a server-side code exchange.
@@ -70,26 +82,31 @@ func (login *GoogleWebLogin) start(response http.ResponseWriter, request *http.R
 		loginError(response, http.StatusBadRequest, "invalid_origin")
 		return
 	}
+	failure := func(status int, stage string, err error) {
+		recordMetric(metricAuthLoginFailure)
+		logAuthWarning("auth.google.start", err, zap.String("tenant", tenantID), zap.String("stage", stage))
+		loginError(response, status, "store_failure")
+	}
 	now := login.sessions.clock.Now().UTC()
 	expires := now.Add(githubTransactionTTL)
 	state, _, err := generateOpaqueToken(rand.Reader, 32, "google_web.state")
 	if err != nil {
-		loginError(response, http.StatusInternalServerError, "store_failure")
+		failure(http.StatusInternalServerError, "state", err)
 		return
 	}
 	random, _, err := generateOpaqueToken(rand.Reader, 32, "google_web.browser")
 	if err != nil {
-		loginError(response, http.StatusInternalServerError, "store_failure")
+		failure(http.StatusInternalServerError, "browser", err)
 		return
 	}
 	binding, err := googleRedirect.signedBinding(config, returnTo, random, expires)
 	if err != nil {
-		loginError(response, http.StatusInternalServerError, "store_failure")
+		failure(http.StatusInternalServerError, "browser", err)
 		return
 	}
 	verifier, challenge, err := generateOpaqueToken(rand.Reader, 32, "google_web.pkce")
 	if err != nil {
-		loginError(response, http.StatusInternalServerError, "store_failure")
+		failure(http.StatusInternalServerError, "pkce", err)
 		return
 	}
 	transaction := githubTransaction{
@@ -102,7 +119,7 @@ func (login *GoogleWebLogin) start(response http.ResponseWriter, request *http.R
 		if errors.Is(err, ErrGitHubStoreFull) {
 			status = http.StatusTooManyRequests
 		}
-		loginError(response, status, "store_failure")
+		failure(status, "transaction_create", err)
 		return
 	}
 	googleRedirect.setCookie(response, googleRedirect.cookieName(state), binding, int(githubTransactionTTL.Seconds()))
@@ -129,13 +146,19 @@ func (login *GoogleWebLogin) callback(response http.ResponseWriter, request *htt
 		loginError(response, http.StatusBadRequest, "invalid_origin")
 		return
 	}
+	query, parseErr := url.ParseQuery(request.URL.RawQuery)
+	state := query.Get("state")
 	invalid := func() {
-		if !googleRedirect.recoverFailure(response, request, registry, now, redirectInvalid) {
+		recordMetric(metricAuthLoginFailure)
+		if !googleRedirect.recoverFailure(response, request, registry, now, state, redirectInvalid) {
 			loginError(response, http.StatusBadRequest, redirectInvalid)
 		}
 	}
-	query, parseErr := url.ParseQuery(request.URL.RawQuery)
-	state := query.Get("state")
+	diagnose := func(tenantID, stage, result string, err error) {
+		recordMetric(metricAuthLoginFailure)
+		logAuthWarning("auth.google.callback", err, zap.String("tenant", tenantID), zap.String("stage", stage),
+			zap.String("correlation_id", googleStateHash(state)[:16]), zap.String("result", result))
+	}
 	if len(query["state"]) != 1 || !loginOpaqueValid(state) {
 		invalid()
 		return
@@ -151,7 +174,8 @@ func (login *GoogleWebLogin) callback(response http.ResponseWriter, request *htt
 			invalid()
 			return
 		}
-		if !googleRedirect.recoverFailure(response, request, registry, now, redirectFailed) {
+		diagnose("", "transaction_claim", redirectFailed, err)
+		if !googleRedirect.recoverFailure(response, request, registry, now, state, redirectFailed) {
 			loginError(response, http.StatusInternalServerError, "store_failure")
 		}
 		return
@@ -162,36 +186,41 @@ func (login *GoogleWebLogin) callback(response http.ResponseWriter, request *htt
 	if !exists || !enabled || transaction.Operation != googleWebSession || transaction.ClientID != client || transaction.RedirectURI != callback ||
 		!config.TransportPolicy.IsHTTPS(request) || loginURLOrigin(callback) != "https://"+request.Host || !loginTenantMatches(request, transaction.TenantID) ||
 		!loginReturnToAllowed(transaction.ReturnTo, config.TenantOrigins) {
+		diagnose(transaction.TenantID, "tenant_recheck", redirectInvalid, nil)
 		loginError(response, http.StatusBadRequest, redirectInvalid)
 		return
 	}
-	failure := func(code string) {
-		recordMetric(metricAuthLoginFailure)
+	failure := func(code, stage string, err error) {
+		diagnose(transaction.TenantID, stage, code, err)
 		redirectLoginError(response, request, loginURLOrigin(transaction.ReturnTo), code)
 	}
 	issuer := query.Get("iss")
 	if parseErr != nil || !loginQueryValid(query, "state", "code", "scope", "authuser", "hd", "prompt", "iss", "error", "error_description", "error_uri") ||
 		!loginResultValid(query) || issuer != "" && issuer != googleIssuerHTTPS && issuer != googleIssuerLegacy {
-		failure(redirectInvalid)
+		failure(redirectInvalid, "callback_parameters", nil)
 		return
 	}
 	if providerError := query.Get("error"); providerError != "" {
-		failure(providerFailureCode(providerError))
+		failure(providerFailureCode(providerError), "provider_result", nil)
 		return
 	}
 	ctx := request.Context()
-	identity, ok := login.exchange(ctx, config, transaction, query.Get("code"))
-	if !ok {
-		failure(redirectFailed)
+	identity, err := login.exchange(ctx, config, transaction, query.Get("code"))
+	if err != nil {
+		failure(redirectFailed, "exchange", err)
 		return
 	}
 	if !isAllowedUser(identity.Email, config.AllowedUsers) {
-		failure(errorUserNotAllowed)
+		failure(errorUserNotAllowed, "allowed_users", nil)
 		return
 	}
 	profile, err := login.sessions.googleApplicationProfile(ctx, config, transaction.TenantID, identity)
-	if err != nil || login.sessions.writeBrowserSession(ctx, response, config, transaction.TenantID, profile) != nil {
-		failure(redirectFailed)
+	if err != nil {
+		failure(redirectFailed, "profile", err)
+		return
+	}
+	if err := login.sessions.writeBrowserSession(ctx, response, config, transaction.TenantID, profile); err != nil {
+		failure(redirectFailed, "session_write", err)
 		return
 	}
 	recordMetric(metricAuthLoginSuccess)
@@ -199,24 +228,24 @@ func (login *GoogleWebLogin) callback(response http.ResponseWriter, request *htt
 }
 
 // The token, exchange body and validator errors can contain provider credentials.
-// Expose only the validated identity or a fixed failure to the HTTP boundary.
-func (login *GoogleWebLogin) exchange(ctx context.Context, config ServerConfig, transaction githubTransaction, code string) (googleIdentity, bool) {
+// Return only the validated identity or a fixed stage error that is safe to log.
+func (login *GoogleWebLogin) exchange(ctx context.Context, config ServerConfig, transaction githubTransaction, code string) (googleIdentity, error) {
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {transaction.Verifier},
 		"client_id": {transaction.ClientID}, "client_secret": {config.GoogleWebClientSecret}, "redirect_uri": {transaction.RedirectURI},
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, googleWebTokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return googleIdentity{}, false
+		return googleIdentity{}, errGoogleWebTokenRequest
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response, err := login.client.Do(request)
 	if err != nil {
-		return googleIdentity{}, false
+		return googleIdentity{}, errGoogleWebTokenRequest
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return googleIdentity{}, false
+		return googleIdentity{}, fmt.Errorf("%w: status=%d", errGoogleWebTokenStatus, response.StatusCode)
 	}
 	const limit = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
@@ -225,19 +254,23 @@ func (login *GoogleWebLogin) exchange(ctx context.Context, config ServerConfig, 
 		Error   string `json:"error"`
 	}
 	if err != nil || len(data) > limit || json.Unmarshal(data, &token) != nil || token.IDToken == "" || token.Error != "" {
-		return googleIdentity{}, false
+		return googleIdentity{}, errGoogleWebTokenResponse
 	}
 	validator, err := resolveGoogleValidator(ctx)
 	if err != nil {
-		return googleIdentity{}, false
+		return googleIdentity{}, errGoogleWebValidator
 	}
 	payload, identity, err := validateGoogleIdentityToken(ctx, validator, token.IDToken, transaction.ClientID)
-	if err != nil || payload.Audience != transaction.ClientID || payload.Expires <= login.sessions.clock.Now().Unix() ||
-		identity.Nonce != googleWebNonce(transaction.Verifier) || identity.Sub == "" || identity.Email == "" || !identity.EmailVerified {
-		return googleIdentity{}, false
+	if err != nil {
+		return googleIdentity{}, errGoogleWebIDToken
 	}
-	if party, present := payload.Claims["azp"]; present && party != transaction.ClientID {
-		return googleIdentity{}, false
+	party, present := payload.Claims["azp"]
+	if payload.Audience != transaction.ClientID || payload.Expires <= login.sessions.clock.Now().Unix() ||
+		identity.Nonce != googleWebNonce(transaction.Verifier) || present && party != transaction.ClientID {
+		return googleIdentity{}, errGoogleWebIDTokenClaims
 	}
-	return identity, true
+	if identity.Sub == "" || identity.Email == "" || !identity.EmailVerified {
+		return googleIdentity{}, errGoogleWebUnverifiedIdentity
+	}
+	return identity, nil
 }

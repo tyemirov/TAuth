@@ -867,6 +867,7 @@ Starts a Sign in with Apple redirect for a tenant that enables `apple_oauth`.
 - **Errors**:
   - `404` with `error: "apple_login_not_configured"` when the tenant has not enabled Apple login
   - `400` with `error: "missing_tenant"` when neither `Origin`, tenant override, nor `tenant_id` can resolve a tenant
+  - `400` with `error: "invalid_request"` when the query is malformed, repeats a parameter, contains a blank `tenant_id`, or contains a parameter other than `tenant_id` and `return_to`
   - `400` with `error: "invalid_return_to"` when the destination fails validation or the signed state exceeds the limit
   - `400` with `error: "invalid_callback_origin"` when the start request with `return_to` uses a different host or an insecure connection
   - `400` with `error: "https_required"` when the tenant disallows insecure HTTP and the start request is not HTTPS
@@ -876,7 +877,7 @@ Starts a Sign in with Apple redirect for a tenant that enables `apple_oauth`.
 Completes the Sign in with Apple authorization-code flow and mints the standard session cookies.
 
 - Apple returns `state` and either `code` or `error` as form fields (`response_mode=form_post`) or query parameters. The browser must send the secure `HttpOnly`, `SameSite=None` cookie from the start request.
-- For application redirects, a callback `Origin` header must match the configured Apple authorization origin. This check also applies to error returns. A foreign request leaves the cookie and nonce available for the original sign-in. A callback can omit `Origin`.
+- For application redirects, a callback `Origin` header must match the configured Apple authorization origin. This check also applies to error returns. A callback can omit `Origin`. A foreign request, or a callback whose state does not identify the pending sign-in, leaves the cookie and nonce available for the original sign-in.
 - **Validation**:
   - the signed state must resolve to a known tenant and unexpired nonce
   - the Apple token response must contain an ID token signed by Apple

@@ -3,6 +3,7 @@ package authkit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 	"google.golang.org/api/idtoken"
 )
 
@@ -27,6 +29,7 @@ type googleWebFixture struct {
 	challenge   string
 	exchanges   int
 	exchangeErr error
+	status      int
 }
 
 func (fixture *googleWebFixture) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -44,7 +47,7 @@ func (fixture *googleWebFixture) RoundTrip(request *http.Request) (*http.Respons
 	if fixture.exchangeErr != nil {
 		return nil, fixture.exchangeErr
 	}
-	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id_token":"fixture-token","access_token":"discard-me"}`))}, nil
+	return &http.Response{StatusCode: fixture.status, Body: io.NopCloser(strings.NewReader(`{"id_token":"fixture-token","access_token":"discard-me"}`))}, nil
 }
 
 func newGoogleWebFixture(t *testing.T) *googleWebFixture {
@@ -61,7 +64,7 @@ func newGoogleWebFixture(t *testing.T) *googleWebFixture {
 	}}
 	ProvideGoogleTokenValidator(&fakeGoogleValidator{results: map[string]validatorResult{"fixture-token": {payload: token, expectedAudience: config.GoogleWebClientID}}})
 	t.Cleanup(func() { ProvideGoogleTokenValidator(nil) })
-	fixture := &googleWebFixture{router: gin.New(), config: config, sessions: sessions, token: token}
+	fixture := &googleWebFixture{router: gin.New(), config: config, sessions: sessions, token: token, status: http.StatusOK}
 	NewGoogleWebLogin(sessions, NewMemoryGitHubTransactionStore(), fixture).Mount(fixture.router)
 	return fixture
 }
@@ -319,7 +322,89 @@ func TestGoogleWebHTTPUnavailableStore(t *testing.T) {
 	state, cookie := fixture.start(t)
 	response := redirectHTTP(t, fixture.router, googleCallback+"?state="+state+"&code=fixture-code", "", "", cookie)
 	expectRedirectError(t, response, redirectFailed)
+	_, otherTab := fixture.start(t)
+	response = redirectHTTP(t, fixture.router, googleCallback+"?state="+state+"&code=fixture-code", "", "", cookie, otherTab)
+	expectRedirectError(t, response, redirectFailed)
+	if cleared := response.Cookies(); len(cleared) != 1 || cleared[0].Name != cookie.Name {
+		t.Fatal("recovery did not use the browser credential for the callback state")
+	}
 	if fixture.exchanges != 0 {
 		t.Fatal("unclaimed transaction authorized a token exchange")
 	}
+}
+
+type failingLoginTransactions struct{ GitHubTransactionStore }
+
+func (failingLoginTransactions) create(context.Context, githubTransaction) error {
+	return errors.New("transaction storage unavailable")
+}
+
+func TestGoogleWebHTTPFailureDiagnostics(t *testing.T) {
+	for _, test := range []struct {
+		name, stage, detail string
+		mutate              func(*googleWebFixture)
+	}{
+		{"transaction claim", "transaction_claim", "private transaction failure", func(f *googleWebFixture) {
+			f.router = gin.New()
+			NewGoogleWebLogin(f.sessions, unavailableLoginTransactions{NewMemoryGitHubTransactionStore()}, f).Mount(f.router)
+		}},
+		{"token transport", "exchange", "google_web.token_request", func(f *googleWebFixture) { f.exchangeErr = errors.New("private-provider-error") }},
+		{"token status", "exchange", "google_web.token_status: status=401", func(f *googleWebFixture) { f.status = http.StatusUnauthorized }},
+		{"ID token", "exchange", "google_web.id_token", func(f *googleWebFixture) { f.token.Claims["iss"] = "https://untrusted.example" }},
+		{"ID token claims", "exchange", "google_web.id_token_claims", func(f *googleWebFixture) { f.token.Claims["nonce"] = "other" }},
+		{"unverified identity", "exchange", "google_web.unverified_identity", func(f *googleWebFixture) { f.token.Claims["email_verified"] = false }},
+		{"profile", "profile", "oauth.browser_login_user_store", func(f *googleWebFixture) { f.sessions.users = githubFailingUsers{f.sessions.users} }},
+		{"session", "session_write", "oauth.browser_login_refresh", func(f *googleWebFixture) {
+			f.sessions.refreshTokens = githubFailingRefresh{f.sessions.refreshTokens}
+		}},
+		{"tenant recheck", "tenant_recheck", "", func(f *googleWebFixture) {}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			logs, metrics := observeLoginFailures(t)
+			fixture := newGoogleWebFixture(t)
+			if test.name == "transaction claim" {
+				test.mutate(fixture)
+			}
+			state, cookie := fixture.start(t)
+			if test.name != "transaction claim" {
+				test.mutate(fixture)
+			}
+			if test.stage == "tenant_recheck" {
+				delete(fixture.sessions.registry.configs, fixture.config.TenantID)
+			}
+			redirectHTTP(t, fixture.router, googleCallback+"?state="+state+"&code=fixture-code", "", "", cookie)
+			entries := logs.FilterField(zap.String("code", "auth.google.callback")).All()
+			if len(entries) != 1 || metrics.Count(metricAuthLoginFailure) != 1 {
+				t.Fatalf("diagnostics = %+v, login failures = %d", logs.All(), metrics.Count(metricAuthLoginFailure))
+			}
+			fields := entries[0].ContextMap()
+			detail, _ := fields["error"].(string)
+			if fields["stage"] != test.stage || fields["correlation_id"] != googleStateHash(state)[:16] || !strings.Contains(detail, test.detail) {
+				t.Fatalf("diagnostic fields = %+v", fields)
+			}
+			for _, private := range []string{state, cookie.Value, "fixture-code", "fixture-token", "fixture-secret", "private-provider-error", "member@example.com"} {
+				if strings.Contains(fmt.Sprint(entries), private) {
+					t.Fatal("callback diagnostic disclosed private data")
+				}
+			}
+		})
+	}
+	t.Run("transaction create", func(t *testing.T) {
+		logs, metrics := observeLoginFailures(t)
+		fixture := newGoogleWebFixture(t)
+		fixture.router = gin.New()
+		NewGoogleWebLogin(fixture.sessions, failingLoginTransactions{NewMemoryGitHubTransactionStore()}, fixture).Mount(fixture.router)
+		response := redirectHTTP(t, fixture.router, googleStart+"?tenant_id=tenant-test&return_to="+url.QueryEscape(redirectDestination), "", "")
+		entries := logs.FilterField(zap.String("code", "auth.google.start")).All()
+		if response.StatusCode != http.StatusInternalServerError || len(entries) != 1 || entries[0].ContextMap()["stage"] != "transaction_create" || metrics.Count(metricAuthLoginFailure) != 1 {
+			t.Fatalf("status = %d, diagnostics = %+v", response.StatusCode, logs.All())
+		}
+	})
+	t.Run("invalid state", func(t *testing.T) {
+		_, metrics := observeLoginFailures(t)
+		redirectHTTP(t, newGoogleWebFixture(t).router, googleCallback+"?state=untrusted&code=fixture-code", "", "")
+		if metrics.Count(metricAuthLoginFailure) != 1 {
+			t.Fatal("an invalid callback was not counted as a failed sign-in")
+		}
+	})
 }

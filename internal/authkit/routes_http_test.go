@@ -30,6 +30,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"github.com/tyemirov/tauth/pkg/sessionvalidator"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
 	"google.golang.org/api/idtoken"
 )
@@ -4436,6 +4437,32 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 	}
 	if rejectedCookies := captureAuthCookies(authCookieState{}, denied.Cookies(), config); rejectedCookies.session != "" || rejectedCookies.refresh != "" {
 		testingHandle.Fatal("rejected Apple identity received session credentials")
+	}
+
+	logs, metrics := observeLoginFailures(testingHandle)
+	unavailable, unavailableState := startAppleAuthorization(server.URL + "/auth/apple/start?return_to=" + url.QueryEscape(returnToURL))
+	unavailableCode := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, config.AppleOAuth.ClientID, "apple-subject", "apple@example.com", "Apple User", unavailable.Get("nonce"))
+	connection, err := userStore.db.DB()
+	if err != nil {
+		testingHandle.Fatal(err)
+	}
+	if err := connection.Close(); err != nil {
+		testingHandle.Fatal(err)
+	}
+	failed, err := client.PostForm(server.URL+AppleCallbackPath, url.Values{"code": {unavailableCode}, "state": {unavailableState}})
+	if err != nil {
+		testingHandle.Fatal(err)
+	}
+	defer failed.Body.Close()
+	if failed.StatusCode != http.StatusSeeOther || failed.Header.Get("Location") != "https://product.example.com/?auth_error=sign_in_failed" {
+		testingHandle.Fatalf("expected an account storage failure to return to the frontend root, got %d", failed.StatusCode)
+	}
+	entries := logs.FilterField(zap.String("code", "auth.login.apple.account_store")).All()
+	if len(entries) != 1 || entries[0].ContextMap()["error"] == nil || metrics.Count(metricAuthLoginFailure) != 1 {
+		testingHandle.Fatalf("missing account storage diagnostic: %+v", logs.All())
+	}
+	if strings.Contains(fmt.Sprint(entries), unavailableCode) {
+		testingHandle.Fatal("account storage diagnostic disclosed the authorization code")
 	}
 }
 

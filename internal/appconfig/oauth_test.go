@@ -37,6 +37,20 @@ func TestOAuthServerConfigurationContract(t *testing.T) {
 		{name: "issuer uses https", mutate: func(value *FileOAuthSettings) { value.Issuer = "http://auth.example.com" }, code: ErrorCodeOAuthInvalidIssuer},
 		{name: "endpoints are unique", mutate: func(value *FileOAuthSettings) { value.RevocationEndpoint = value.TokenEndpoint }, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "endpoints do not replace TAuth routes", mutate: func(value *FileOAuthSettings) { value.JWKSURI = value.Issuer + "/health" }, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace Google web start", mutate: func(value *FileOAuthSettings) { value.LoginEndpoint = value.Issuer + "/auth/google/start" }, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace Google web callback", mutate: func(value *FileOAuthSettings) { value.AuthorizationEndpoint = value.Issuer + "/auth/google/callback" }, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace account erasure", mutate: func(value *FileOAuthSettings) {
+			value.LoginEndpoint = value.Issuer + "/auth/account-erasure"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace Apple notifications", mutate: func(value *FileOAuthSettings) {
+			value.TokenEndpoint = value.Issuer + "/auth/apple/notifications"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace password invitation acceptances", mutate: func(value *FileOAuthSettings) {
+			value.TokenEndpoint = value.Issuer + "/auth/password/invitation-acceptances"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace password invitation previews", mutate: func(value *FileOAuthSettings) {
+			value.TokenEndpoint = value.Issuer + "/auth/password/invitation-previews"
+		}, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "endpoints do not replace console link authorization", mutate: func(value *FileOAuthSettings) {
 			value.TokenEndpoint = value.Issuer + "/auth/account/link-authorizations"
 		}, code: ErrorCodeOAuthDuplicateEndpoint},
