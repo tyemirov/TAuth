@@ -38,7 +38,7 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
-	if !slices.Equal(keys, []string{"artifacts", "environment", "lifecycle", "owner", "publications", "release", "targets"}) {
+	if !slices.Equal(keys, []string{"artifacts", "environment", "lifecycle", "owner", "release", "resources", "targets"}) {
 		t.Fatalf("selected manifest is not the current versionless contract: %v", keys)
 	}
 	environment := mappingField(t, root, "environment")
@@ -99,9 +99,8 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		}
 	}
 	artifacts := mappingField(t, root, "artifacts")
-	publications := mappingField(t, root, "publications")
-	image := identifiedManifestEntry(t, listField(t, mappingField(t, publications, "ghcr"), "images"), "id", "tauth-image")
-	if image["repository"] != "ghcr.io/tyemirov/tauth" {
+	registry := identifiedManifestEntry(t, listField(t, mappingField(t, mappingField(t, root, "resources"), "ghcr"), "repositories"), "id", "tauth-image")
+	if mappingField(t, registry, "existing")["repository"] != "ghcr.io/tyemirov/tauth" {
 		t.Fatal("ordinary service image repository changed")
 	}
 	project := identifiedManifestEntry(t, listField(t, mappingField(t, targets, "docker_compose"), "projects"), "id", "runtime")
@@ -110,8 +109,9 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		t.Fatal("TAuth must retain its one runtime service")
 	}
 	service := identifiedManifestEntry(t, services, "id", "tauth-api")
-	if mappingField(t, service, "image")["publication"] != "tauth-image" {
-		t.Fatal("TAuth runtime lost its image publication")
+	image := mappingField(t, service, "image")
+	if image["artifact"] != "tauth-image" || image["registry"] != "tauth-image" || image["binding"] != "tauth-image" {
+		t.Fatal("TAuth runtime lost its image delivery")
 	}
 	placement := mappingField(t, service, "placement")
 	if placement["group"] != "gateway" || placement["cardinality"] != "one" {
@@ -133,12 +133,22 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		}
 	}
 	site := identifiedManifestEntry(t, listField(t, mappingField(t, targets, "github_pages"), "sites"), "id", "browser-helper")
-	if site["publication"] != "browser-helper" || site["url"] != "https://tauth.mprlab.com/" {
+	if site["url"] != "https://tauth.mprlab.com/" {
 		t.Fatal("browser-helper serving destination changed")
 	}
-	publishedSite := identifiedManifestEntry(t, listField(t, mappingField(t, publications, "github_pages"), "sites"), "id", "browser-helper")
-	if publishedSite["repository"] != "tyemirov/tauth" || publishedSite["branch"] != "gh-pages" || publishedSite["domain"] != "tauth.mprlab.com" || mappingField(t, publishedSite, "marker")["path"] != "/.mprlab-release.json" {
-		t.Fatal("browser-helper publication destination changed")
+	snapshot := mappingField(t, site, "snapshot")
+	if snapshot["artifact"] != "browser-helper" || snapshot["binding"] != "browser-helper" {
+		t.Fatal("browser-helper site lost its snapshot delivery")
+	}
+	if snapshot["repository"] != "tyemirov/tauth" || snapshot["branch"] != "gh-pages" || snapshot["domain"] != "tauth.mprlab.com" || mappingField(t, snapshot, "marker")["path"] != "/.mprlab-release.json" {
+		t.Fatal("browser-helper snapshot destination changed")
+	}
+	fixtures := listField(t, mappingField(t, targets, "github_releases"), "binaries")
+	for _, id := range []string{"test-fixture-darwin-arm64", "test-fixture-linux-amd64"} {
+		fixture := identifiedManifestEntry(t, fixtures, "id", id)
+		if fixture["artifact"] != id || fixture["repository"] != "tyemirov/TAuth" {
+			t.Fatalf("test fixture release %s changed", id)
+		}
 	}
 	route := identifiedManifestEntry(t, listField(t, mappingField(t, mappingField(t, targets, "ingress"), "caddy"), "routes"), "id", "public-api")
 	routePolicy := identifiedManifestEntry(t, listField(t, route, "operations"), "name", "app-deploy")
