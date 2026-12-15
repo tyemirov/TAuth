@@ -1064,7 +1064,9 @@ paths:
         schema: {type: string}
     get:
       operationId: readTenantProviders
-      description: Read the latest configuration's effective native audiences and public Apple/email delivery settings. Keys are represented only by key_configured. Requires the read grant for a scoped bearer credential.
+      description: >-
+        Read the latest public Google web, native Google, Apple, password, and email delivery settings.
+        The response discloses credential presence through booleans. A scoped bearer credential needs the read grant.
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
@@ -1085,8 +1087,10 @@ paths:
         return 422. The service configuration owns the Pingwin address and deadlines, so
         email_delivery accepts only the API key and page URLs. Requires configure for a scoped bearer credential; activation separately
         requires activate. Provisioning-bound tenants and unrelated pending drafts return
-        409. An Apple change that leaves Apple enabled without a customer API origin returns
-        409 customer_api_configuration_required; TAuth stores the derived Apple Return URL with
+        409. Saving google_web requires the current web client ID and its write-only secret.
+        Google web redirects require an HTTPS customer API origin. An enabled Apple provider
+        requires a customer API origin. A missing required origin returns
+        409 customer_api_configuration_required. TAuth stores the derived Apple Return URL with
         each Apple change. Missing/stale If-Match returns 428/412, including no-op requests. A valid no-op
         returns the unchanged revision. Suspended tenants remain suspended. Current tenant
         validation rejects disabling Apple while retained Apple settings remain; omitted
@@ -1393,6 +1397,126 @@ paths:
           $ref: "#/components/responses/ManagementFailure"
         "500":
           $ref: "#/components/responses/ManagementFailure"
+  /auth/google/start:
+    get:
+      operationId: startGoogleWebLogin
+      summary: Start Google web sign-in over HTTPS.
+      description: >-
+        Use the registered callback host. If present, Origin must match the return URL origin.
+        TAuth binds a five-minute transaction to the browser and requests a code with PKCE S256.
+      security: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: return_to
+          in: query
+          required: true
+          description: Absolute HTTPS URL on one of this tenant's permitted frontend origins.
+          schema: {type: string, format: uri, maxLength: 4096}
+      responses:
+        "302":
+          description: The browser receives a Secure HttpOnly SameSite=Lax cookie and a Google authorization URL.
+          headers:
+            Location:
+              schema: {type: string, format: uri}
+            Cache-Control:
+              schema: {type: string, const: no-store}
+        "400": {$ref: "#/components/responses/GoogleWebFailure"}
+        "404": {$ref: "#/components/responses/GoogleWebFailure"}
+        "429": {$ref: "#/components/responses/GoogleWebFailure"}
+        "500": {$ref: "#/components/responses/GoogleWebFailure"}
+  /auth/google/callback:
+    get:
+      operationId: completeGoogleWebLogin
+      summary: Complete one Google web sign-in transaction.
+      description: >-
+        Google returns state and either code or error. TAuth requires the initiating browser
+        and checks the current tenant, client, callback, and frontend origin before code exchange.
+      security: []
+      parameters:
+        - {name: state, in: query, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, schema: {type: string}}
+        - {name: error_description, in: query, schema: {type: string}}
+        - {name: error_uri, in: query, schema: {type: string}}
+        - {name: iss, in: query, schema: {type: string, enum: ["https://accounts.google.com", "accounts.google.com"]}}
+        - {name: scope, in: query, schema: {type: string}}
+        - {name: authuser, in: query, schema: {type: string}}
+        - {name: hd, in: query, schema: {type: string}}
+        - {name: prompt, in: query, schema: {type: string}}
+      responses:
+        "303": {$ref: "#/components/responses/ProviderRedirect"}
+        "400": {$ref: "#/components/responses/GoogleWebFailure"}
+        "500": {$ref: "#/components/responses/GoogleWebFailure"}
+  /auth/apple/start:
+    get:
+      operationId: startAppleWebLogin
+      summary: Start Sign in with Apple.
+      description: >-
+        An application redirect must start on the HTTPS callback host. The return URL must
+        use a permitted HTTPS frontend origin matching any supplied Origin header. TAuth
+        rejects a signed state larger than 8,192 bytes before redirecting to Apple.
+      security: []
+      parameters:
+        - {name: tenant_id, in: query, schema: {type: string}}
+        - {name: return_to, in: query, schema: {type: string, format: uri, maxLength: 4096}}
+      responses:
+        "302": {description: The browser receives the Apple authorization URL and a secure host-only cookie.}
+        "400": {description: Invalid start parameters, host, or transport.}
+        "404": {description: Apple sign-in is unavailable for this tenant.}
+        "429": {description: No space remains for another nonce.}
+        "500": {description: TAuth could not prepare the sign-in request.}
+  /auth/apple/callback:
+    parameters:
+      - name: Origin
+        in: header
+        description: For application redirects and error recovery, a supplied Origin must match the configured Apple authorization origin.
+        schema: {type: string, format: uri}
+    get:
+      operationId: completeAppleWebLogin
+      summary: Validate Apple's response and the initiating browser cookie.
+      security: []
+      parameters:
+        - {name: state, in: query, required: true, schema: {type: string, maxLength: 8192}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, schema: {type: string}}
+        - {name: error_description, in: query, schema: {type: string}}
+        - {name: error_uri, in: query, schema: {type: string}}
+        - {name: user, in: query, schema: {type: string}}
+        - {name: id_token, in: query, schema: {type: string}}
+      responses:
+        "200": {description: Signed-in profile for a request without a return URL.}
+        "303": {$ref: "#/components/responses/ProviderRedirect"}
+        default: {description: Direct error when no application return is authorized.}
+    post:
+      operationId: completeAppleFormPost
+      summary: Validate Apple's form response and the Secure HttpOnly SameSite=None cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state]
+              oneOf:
+                - required: [code]
+                - required: [error]
+              properties:
+                state: {type: string, maxLength: 8192}
+                code: {type: string}
+                error: {type: string}
+                error_description: {type: string}
+                error_uri: {type: string}
+                user: {type: string}
+                id_token: {type: string}
+      responses:
+        "200": {description: Signed-in profile for a request without a return URL.}
+        "303": {$ref: "#/components/responses/ProviderRedirect"}
+        default: {description: Direct error when no application return is authorized.}
   /auth/github/start:
     get:
       operationId: startGitHubLogin
@@ -1861,6 +1985,28 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ManagementError"}
+    ProviderRedirect:
+      description: >-
+        Application sign-in sets session cookies and returns to the approved URL on success.
+        A verified failure destination receives only /?auth_error=cancelled, invalid_state,
+        user_not_allowed, or sign_in_failed. Apple console account actions use their own signed return.
+      headers:
+        Location:
+          schema: {type: string, format: uri}
+        Cache-Control:
+          schema: {type: string, const: no-store}
+    GoogleWebFailure:
+      description: Google web sign-in could not start or complete with a trusted destination.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                type: string
+                enum: [invalid_request, google_login_not_configured, invalid_callback_origin, invalid_return_to, invalid_origin, https_required, invalid_state, store_failure]
     GitHubFailure:
       description: A stable GitHub login error without provider credentials or response bodies.
       content:
@@ -2242,6 +2388,16 @@ components:
       type: object
       additionalProperties: false
       properties:
+        google_web:
+          type: object
+          additionalProperties: false
+          required: [client_id, client_secret]
+          description: >-
+            Enable Google web redirects or rotate the secret. Supply the current Google web
+            client ID and its secret. The tenant must have an HTTPS customer API origin.
+          properties:
+            client_id: {type: string, minLength: 1}
+            client_secret: {type: string, minLength: 1, writeOnly: true}
         google_native_clients: {type: array, items: {$ref: "#/components/schemas/NativeGoogleProvider"}}
         apple: {$ref: "#/components/schemas/AppleProviderPatch"}
         email_delivery: {$ref: "#/components/schemas/EmailDeliveryProviderPatch"}
@@ -2254,9 +2410,21 @@ components:
     TenantProviders:
       type: object
       additionalProperties: false
-      required: [revision, google_native_clients, apple, email_delivery, password]
+      required: [revision, google_web, google_native_clients, apple, email_delivery, password]
       properties:
         revision: {type: integer, minimum: 1}
+        google_web:
+          type: object
+          additionalProperties: false
+          required: [client_id, client_secret_configured, redirect_uri]
+          properties:
+            client_id: {type: string}
+            client_secret_configured: {type: boolean}
+            redirect_uri:
+              type: string
+              description: >-
+                Register `<api_base_url>/auth/google/callback` for the web client.
+                This field is empty until the tenant has an HTTPS customer API origin.
         google_native_clients: {type: array, items: {$ref: "#/components/schemas/NativeGoogleProviderView"}}
         password:
           type: object

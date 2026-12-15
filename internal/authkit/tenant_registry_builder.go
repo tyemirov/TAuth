@@ -43,6 +43,7 @@ func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSit
 		tenantServerConfig.TenantID = string(tenant.ID())
 		tenantServerConfig.TenantOrigins = tenant.Origins()
 		tenantServerConfig.GoogleWebClientID = tenant.GoogleWebClientID()
+		tenantServerConfig.GoogleWebClientSecret, tenantServerConfig.GoogleWebRedirectURI = tenant.GoogleWebRedirect()
 		tenantServerConfig.GoogleNativeClientID = tenant.GoogleNativeClientID()
 		tenantServerConfig.NativeGoogleClients = buildNativeGoogleClientConfigs(tenant.NativeGoogleClients())
 		tenantServerConfig.GitHubOAuth = tenant.GitHubOAuth()

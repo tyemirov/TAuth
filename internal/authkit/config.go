@@ -13,6 +13,8 @@ import (
 type ServerConfig struct {
 	TransportPolicy          transportsecurity.Policy
 	GoogleWebClientID        string
+	GoogleWebClientSecret    string
+	GoogleWebRedirectURI     string
 	GoogleNativeClientID     string
 	NativeGoogleClients      []NativeGoogleClientConfig
 	AppleOAuth               AppleOAuthConfig

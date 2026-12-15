@@ -50,6 +50,8 @@ type githubTransaction struct {
 func (githubTransaction) TableName() string { return "github_login_transactions" }
 
 // GitHubTransactionStore atomically consumes browser-bound login transactions.
+// Google and GitHub share capacity and the existing table. Each provider uses
+// a distinct operation and state hash namespace.
 type GitHubTransactionStore interface {
 	create(context.Context, githubTransaction) error
 	claim(context.Context, string, string, int64) (githubTransaction, error)

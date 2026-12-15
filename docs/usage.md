@@ -13,7 +13,7 @@ The [repository policy](../.mprlab/POLICY.md) defines development requirements.
 TAuth sits between identity providers and your product UI:
 
 - Verifies Google ID tokens issued by Google OAuth Web clients and optional Desktop/installed-app clients.
-- Completes Apple and GitHub authorization-code redirects and validates provider identities.
+- Completes Google, Apple, and GitHub authorization-code redirects and validates provider identities.
 - Verifies tenant-managed email/password credentials when `password_auth.enabled` is configured.
 - Manages first-party accounts when `account_management.enabled` is configured, including signup, email verification, reset, password change, provider linking, unlinking, and disablement.
 - Mints short‑lived access cookies and long‑lived refresh cookies.
@@ -679,6 +679,36 @@ Common failure cases:
 - Mismatched nonce (`401`).
 - Audience (`aud`) does not match the resolved tenant’s `google_web_client_id` (`401`).
 
+#### Google web redirect
+
+For a full-page Google sign-in, [configure a web credential](tenant-console-operations.md#google-web-redirects) and navigate to the customer API over HTTPS.
+
+```js
+const start = new URL("/auth/google/start", apiOrigin)
+start.searchParams.set("tenant_id", tenantId)
+start.searchParams.set("return_to", new URL("/app/?plan=pro", location.origin))
+location.assign(start)
+```
+
+`GET /auth/google/start` requires exactly those two parameters. The absolute HTTPS return URL must use one of the tenant's frontend origins. When the request includes an `Origin` header, it must match the return URL's origin. TAuth returns `302` to Google with the `openid email profile` scopes, a state value, a nonce, and a PKCE S256 challenge. The initiating browser receives a five-minute `Secure`, `HttpOnly`, `SameSite=Lax` cookie.
+
+Google sends the browser to `GET /auth/google/callback` with `state` and exactly one of `code` or `error`. TAuth verifies the browser, claims the transaction once, and checks the current client, callback, sign-in policy, and frontend origin. It exchanges the code directly with Google and verifies the ID token's signature, issuer, web audience, expiration, nonce, subject, and verified email. The tenant's `allowed_users` policy applies.
+
+Success sets the session and refresh cookies and returns `303 See Other` to the exact return URL. Restore the signed-in profile through `GET /auth/session`. Google Identity Services and the native Google endpoints remain available under the same sign-in policy.
+
+#### Browser sign-in errors
+
+For a Google or Apple application redirect, TAuth sends an error to the root of the verified frontend origin with `303 See Other`. The destination contains one query parameter, such as `https://app.example.com/?auth_error=cancelled`. The frontend can display a message for each code.
+
+| Code | Meaning |
+| --- | --- |
+| `cancelled` | The visitor declined or canceled the request. |
+| `invalid_state` | The callback or the browser transaction was invalid. Start sign-in again. |
+| `user_not_allowed` | The verified email is outside the tenant's allowlist. |
+| `sign_in_failed` | Provider exchange, identity verification, or session creation failed. |
+
+The error URL excludes the original path, query, fragment, provider text, and credentials. If the callback state is unusable, TAuth requires one unexpired, authenticated browser cookie for that provider and rechecks its tenant, client, callback host, and permitted frontend origin. Without a trusted destination, TAuth returns an HTTP error directly.
+
 ### 6.2a `GET /auth/google/native/config`
 
 Returns the tenant-specific Google acquisition contract. Select a configured `platform`; unfiltered discovery with mixed acquisition flows returns `400` and `error: "native_google_platform_required"`.
@@ -831,27 +861,30 @@ Verifies an Apple ID token from the native iOS sign-in sheet and mints the stand
 
 Starts a Sign in with Apple redirect for a tenant that enables `apple_oauth`.
 
-- **Query**: optional `tenant_id` when no browser `Origin` can uniquely resolve the tenant; optional `return_to` absolute URL whose origin must match the resolved tenant’s `tenant_origins`.
+- Supply `tenant_id` when the browser `Origin` cannot identify one tenant. An optional `return_to` must be an absolute HTTPS URL on a configured frontend origin. An `Origin` header, when present, must match that origin.
+- For a return to the application, start on the HTTPS host registered for the Apple callback. Keep the decoded `return_to` within 4,096 bytes. TAuth also checks that the signed state fits the 8,192-byte callback limit before redirecting to Apple.
 - **Response**: `302 Found` to Apple’s authorization endpoint.
 - **Errors**:
   - `404` with `error: "apple_login_not_configured"` when the tenant has not enabled Apple login
   - `400` with `error: "missing_tenant"` when neither `Origin`, tenant override, nor `tenant_id` can resolve a tenant
-  - `400` with `error: "invalid_return_to"` when `return_to` is not an absolute URL for the resolved tenant
+  - `400` with `error: "invalid_return_to"` when the destination fails validation or the signed state exceeds the limit
+  - `400` with `error: "invalid_callback_origin"` when the start request with `return_to` uses a different host or an insecure connection
   - `400` with `error: "https_required"` when the tenant disallows insecure HTTP and the start request is not HTTPS
 
 ### 6.2d `GET` or `POST /auth/apple/callback`
 
 Completes the Sign in with Apple authorization-code flow and mints the standard session cookies.
 
-- **Inbound fields**: Apple returns `code` and `state` as either form fields (`response_mode=form_post`) or query parameters.
+- Apple returns `state` and either `code` or `error` as form fields (`response_mode=form_post`) or query parameters. The browser must send the secure `HttpOnly`, `SameSite=None` cookie from the start request.
+- For application redirects, a callback `Origin` header must match the configured Apple authorization origin. This check also applies to error returns. A foreign request leaves the cookie and nonce available for the original sign-in. A callback can omit `Origin`.
 - **Validation**:
   - the signed state must resolve to a known tenant and unexpired nonce
   - the Apple token response must contain an ID token signed by Apple
   - issuer must be Apple and audience must match `apple_oauth.client_id`
   - the ID token `nonce` claim must match the nonce issued at `/auth/apple/start`
   - the ID token must include a verified email and pass any `allowed_users` allowlist
-- **Response**: `303 See Other` to the signed `return_to` URL after setting cookies when the flow was started by `tauth.js`; otherwise `200 OK` with the same profile payload and cookies as `POST /auth/google`.
-- **Errors**:
+- With a validated `return_to`, TAuth sets cookies and returns `303 See Other` to that URL on success. [Browser sign-in errors](#browser-sign-in-errors) return to the frontend root.
+- Without `return_to`, success returns `200 OK` with the same profile and cookies as `POST /auth/google`. Direct error responses include the following cases.
   - `400` with `error: "invalid_apple_callback"` for missing callback fields
   - `401` with `error: "invalid_state"` for invalid state
   - `401` with `error: "invalid_apple_token"` for token exchange or ID-token validation failures

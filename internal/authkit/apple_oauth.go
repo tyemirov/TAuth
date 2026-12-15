@@ -27,6 +27,7 @@ const (
 	appleOAuthResponseTypeCode  = "code"
 	appleOAuthResponseModeForm  = "form_post"
 	appleStateAudience          = "tauth.apple.oauth"
+	appleStateMaxBytes          = 8192
 	appleStateTenantIDClaim     = "tenant_id"
 	appleStateNonceClaim        = "nonce"
 	appleStateReturnToClaim     = "return_to"
@@ -214,7 +215,7 @@ func validateAppleOAuthState(registry TenantRegistry, state string) (ServerConfi
 	return config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash, Console: console}, nil
 }
 
-func appleBrowserCookie(state string) string { return "__Host-tauth_apple_" + hashOpaque(state)[:16] }
+func appleBrowserCookie(state string) string { return appleRedirect.cookieName(state) }
 
 func validateAppleOAuthReturnTo(config ServerConfig, returnTo string) (string, error) {
 	trimmedReturnTo := strings.TrimSpace(returnTo)
