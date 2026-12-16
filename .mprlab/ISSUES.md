@@ -462,6 +462,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Features
 
+- [x] [F031] Add Apple sign-in for Android apps
+  Let a native Android app complete Sign in with Apple in the system browser and receive the normal TAuth session in its own cookie jar.
+  Requirements: `apple_oauth.android_redirect_uris` lists the exact app return addresses. Discovery, start, callback, and code exchange use these addresses. The browser receives no session. The user keeps the public user ID of Apple sign-in on iOS and the website.
+  Resolution: `GET /auth/apple/native/config?platform=android` returns the app settings. `GET /auth/apple/start` accepts a registered `redirect_uri`, the app's `state`, and a PKCE S256 challenge, and keeps them in the signed Apple state. The callback returns a one-time code or an error code to the app. `POST /auth/apple/native/sessions` exchanges the code and verifier for the session. The provider grant cipher seals the code, and the nonce store makes it single-use for 60 seconds, so the database schema is unchanged. Each address needs a private-use scheme that contains a period. The tenant console has an **Android return addresses** field.
+  Validation: HTTP tests cover the shared user ID, cancellation, provider failure, account state, address and PKCE binding, replay, expiry, foreign callbacks, and storage failure. `make test-go`, `make lint`, `make test-js`, `make verify-js`, `make test-deployment-config-renderer`, and `make test-console-browser` passed. Sign-in on an Android emulator or device with Apple's production service was not tested.
+  Changed files include `internal/authkit/android_apple_login.go`, `internal/authkit/routes.go`, `internal/authkit/apple_oauth.go`, `internal/tenants/config.go`, `internal/controlplane/providers.go`, `web/app/provider-payloads.js`, `docs/openapi.yaml`, and `docs/usage.md`.
+
 - [x] [F030] Add Google web sign-in through a browser redirect.
   Let a tenant enable Google authorization code sign-in through the providers resource. Bind each request to its browser, tenant, Google web client, and approved HTTPS callback. Issue the normal session after identity verification. Give the application a fixed error code on Google and Apple sign-in failures when TAuth can verify its frontend origin.
   The `google_web` provider draft takes the current web client ID and a write-only secret. TAuth derives the callback from the HTTPS customer API origin. An ID change clears the old credential. Google web sign-in uses a single-use transaction, S256 PKCE, and a nonce. Google and Apple verify the browser and current return origin before redirecting.
