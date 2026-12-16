@@ -263,7 +263,7 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		privateKey := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-		appleCredentials := map[string]any{"enabled": true, "client_id": "com.example.web", "native_client_ids": []string{"com.example.native"}, "team_id": "TEAMID", "key_id": "KEYID", "private_key": privateKey}
+		appleCredentials := map[string]any{"enabled": true, "client_id": "com.example.web", "native_client_ids": []string{"com.example.native"}, "android_redirect_uris": []string{"com.example.native:/apple"}, "team_id": "TEAMID", "key_id": "KEYID", "private_key": privateKey}
 		// The customer API forwards the Apple callback, so Apple credentials need its origin.
 		owner.request("PATCH", providers, map[string]any{"apple": appleCredentials}, 409, "If-Match", headers.Get("ETag"))
 		owner.request("PATCH", providers, map[string]any{"apple": map[string]any{"redirect_uri": "https://apple.example.com/auth/apple/callback"}}, 400, "If-Match", headers.Get("ETag"))
@@ -283,6 +283,10 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		if saved["apple"].(map[string]any)["key_configured"] != true {
 			t.Fatal("key presence absent")
 		}
+		if !reflect.DeepEqual(saved["apple"].(map[string]any)["android_redirect_uris"], []any{"com.example.native:/apple"}) {
+			t.Fatalf("Android redirect URIs = %v", saved["apple"])
+		}
+		owner.request("PATCH", providers, map[string]any{"apple": map[string]any{"android_redirect_uris": []string{"https://app.example.com/apple"}}}, 422, "If-Match", headers.Get("ETag"))
 		// Disabling cannot silently erase omitted stored credentials under the current tenant schema.
 		owner.request("PATCH", providers, map[string]any{"apple": map[string]any{"enabled": false}}, 422, "If-Match", headers.Get("ETag"))
 		owner.request("PATCH", providers, map[string]any{}, 200, "If-Match", headers.Get("ETag"))
@@ -290,6 +294,17 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		after := providerFile(owner, id)
 		if after.AppleOAuth.RedirectURI != "http://localhost:19092"+authkit.AppleCallbackPath {
 			t.Fatalf("stored Apple callback = %q", after.AppleOAuth.RedirectURI)
+		}
+		if !reflect.DeepEqual(after.AppleOAuth.AndroidRedirectURIs, []string{"com.example.native:/apple"}) {
+			t.Fatalf("stored Android redirect URIs = %v", after.AppleOAuth.AndroidRedirectURIs)
+		}
+		android, _ := application.request("GET", "/auth/apple/native/config?platform=android", nil, 200)
+		if !reflect.DeepEqual(android["redirect_uris"], []any{"com.example.native:/apple"}) {
+			t.Fatalf("activated Android discovery = %v", android)
+		}
+		rejected, _ := application.request("POST", "/auth/apple/native/sessions", map[string]any{"code": "unknown", "code_verifier": strings.Repeat("v", 43), "redirect_uri": "com.example.native:/apple"}, 401)
+		if rejected["error"] != "invalid_authorization_code" {
+			t.Fatalf("activated Android exchange = %v", rejected)
 		}
 		if after.GoogleNativeClientID != "" {
 			t.Fatal("standalone native audience survived complete replacement")

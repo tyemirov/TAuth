@@ -207,7 +207,7 @@ func TestConsoleBrowserWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	another.AppleOAuth = tenants.FileAppleOAuth{
-		Enabled: true, ClientID: "com.example.browser", NativeClientIDs: []string{"com.example.native"},
+		Enabled: true, ClientID: "com.example.browser", NativeClientIDs: []string{"com.example.native"}, AndroidRedirectURIs: []string{"com.example.native:/apple"},
 		TeamID: "BROWSERTEAM", KeyID: "BROWSERKEY", RedirectURI: apiOrigin + "/auth/apple/callback",
 		PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKey})),
 	}
