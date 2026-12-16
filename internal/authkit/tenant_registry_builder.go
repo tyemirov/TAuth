@@ -87,6 +87,7 @@ func AppleOAuthConfigFromSettings(settings tenants.AppleOAuth) AppleOAuthConfig 
 		NotificationAudience:  settings.NotificationAudience(),
 		ClientID:              settings.ClientID(),
 		NativeClientIDs:       settings.NativeClientIDs(),
+		AndroidRedirectURIs:   settings.AndroidRedirectURIs(),
 		TeamID:                settings.TeamID(),
 		KeyID:                 settings.KeyID(),
 		PrivateKey:            settings.PrivateKey(),

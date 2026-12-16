@@ -161,18 +161,24 @@ func (provider redirectProvider) trustedOrigin(registry TenantRegistry, request 
 	if !exists || !hmac.Equal([]byte(signature), []byte(provider.mac(config, payload))) {
 		return ""
 	}
-	// Apple form_post sends the SameSite=None cookie even from a foreign site.
-	// Apply the same Origin check to a signed state and to error recovery.
-	if provider == appleRedirect && !loginOriginMatches(request, loginURLOrigin(config.AppleOAuth.AuthorizationEndpoint)) {
-		return ""
-	}
-	client, callback, enabled := provider.settings(config)
-	if !enabled || binding.Client != client || binding.Callback != callback || !config.TransportPolicy.IsHTTPS(request) ||
-		loginURLOrigin(callback) != "https://"+request.Host || !loginTenantMatches(request, binding.Tenant) ||
+	client, callback, _ := provider.settings(config)
+	if !provider.callbackTrusted(config, request) || binding.Client != client || binding.Callback != callback ||
 		!strings.HasPrefix(binding.Origin, "https://") || !slices.Contains(config.TenantOrigins, binding.Origin) {
 		return ""
 	}
 	return binding.Origin
+}
+
+// callbackTrusted checks that a provider response reached the tenant's configured HTTPS callback.
+func (provider redirectProvider) callbackTrusted(config ServerConfig, request *http.Request) bool {
+	// Apple form_post sends the SameSite=None cookie even from a foreign site.
+	// Apply the same Origin check to a signed state and to error recovery.
+	if provider == appleRedirect && !loginOriginMatches(request, loginURLOrigin(config.AppleOAuth.AuthorizationEndpoint)) {
+		return false
+	}
+	_, callback, enabled := provider.settings(config)
+	return enabled && config.TransportPolicy.IsHTTPS(request) && loginURLOrigin(callback) == "https://"+request.Host &&
+		loginTenantMatches(request, config.TenantID)
 }
 
 func loginTenantMatches(request *http.Request, tenant string) bool {

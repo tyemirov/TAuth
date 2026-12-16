@@ -87,6 +87,7 @@ type AppleOAuthConfig struct {
 	SignInDisabled        bool
 	ClientID              string
 	NativeClientIDs       []string
+	AndroidRedirectURIs   []string
 	TeamID                string
 	KeyID                 string
 	PrivateKey            string

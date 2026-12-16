@@ -96,6 +96,7 @@ type tenantPayload struct {
 	AppleOAuthEnabled          bool                        `json:"apple_oauth_enabled"`
 	AppleClientID              string                      `json:"apple_client_id,omitempty"`
 	AppleNativeClientIDs       []string                    `json:"apple_native_client_ids,omitempty"`
+	AppleAndroidRedirectURIs   []string                    `json:"apple_android_redirect_uris,omitempty"`
 	AppleTeamID                string                      `json:"apple_team_id,omitempty"`
 	AppleKeyID                 string                      `json:"apple_key_id,omitempty"`
 	ApplePrivateKeyFingerprint string                      `json:"apple_private_key_fingerprint,omitempty"`
@@ -289,6 +290,7 @@ func buildTenantPayloads(config tenants.Config, registry authkit.TenantRegistry,
 			AppleOAuthEnabled:          tenant.AppleOAuth().Enabled(),
 			AppleClientID:              tenant.AppleOAuth().ClientID(),
 			AppleNativeClientIDs:       tenant.AppleOAuth().NativeClientIDs(),
+			AppleAndroidRedirectURIs:   tenant.AppleOAuth().AndroidRedirectURIs(),
 			AppleTeamID:                tenant.AppleOAuth().TeamID(),
 			AppleKeyID:                 tenant.AppleOAuth().KeyID(),
 			AppleRedirectURI:           tenant.AppleOAuth().RedirectURI(),

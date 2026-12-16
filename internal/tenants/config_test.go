@@ -301,6 +301,7 @@ func TestLoadConfigParsesAppleOAuth(testingHandle *testing.T) {
 		Enabled:               true,
 		ClientID:              "com.example.web",
 		NativeClientIDs:       []string{" com.example.ios ", "com.example.ipados"},
+		AndroidRedirectURIs:   []string{" com.example.android:/apple ", "com.example.android://sign-in/apple"},
 		TeamID:                "TEAMID1234",
 		KeyID:                 "KEYID12345",
 		PrivateKey:            generateTestApplePrivateKeyPEM(testingHandle),
@@ -327,6 +328,9 @@ func TestLoadConfigParsesAppleOAuth(testingHandle *testing.T) {
 	}
 	if !sameStringSlices(appleConfig.NativeClientIDs(), []string{"com.example.ios", "com.example.ipados"}) {
 		testingHandle.Fatalf("unexpected native Apple client ids: %#v", appleConfig.NativeClientIDs())
+	}
+	if !sameStringSlices(appleConfig.AndroidRedirectURIs(), []string{"com.example.android:/apple", "com.example.android://sign-in/apple"}) {
+		testingHandle.Fatalf("unexpected Android redirect URIs: %#v", appleConfig.AndroidRedirectURIs())
 	}
 	if appleConfig.RedirectURI() != "https://tauth.example.com/auth/apple/callback" {
 		testingHandle.Fatalf("unexpected redirect URI: %s", appleConfig.RedirectURI())
@@ -413,6 +417,45 @@ func TestLoadConfigRejectsInvalidNativeAppleClientIDs(testingHandle *testing.T) 
 				subTest.Fatalf("expected error to contain code %s, got %v", testCase.expectedErrorCode, loadErr)
 			}
 		})
+	}
+}
+
+func TestLoadConfigRejectsInvalidAndroidRedirectURIs(testingHandle *testing.T) {
+	for _, testCase := range []struct{ name, redirectURI, reason string }{
+		{"empty", "", "private_use_scheme_required"},
+		{"website", "https://app.example.com/apple", "private_use_scheme_required"},
+		{"undotted scheme", "example:/apple", "private_use_scheme_required"},
+		{"script", "javascript:alert(1)", "private_use_scheme_required"},
+		{"scheme only", "com.example.android:", "target_required"},
+		{"query", "com.example.android:/apple?next=1", "userinfo_query_or_fragment_forbidden"},
+		{"empty query", "com.example.android:/apple?", "userinfo_query_or_fragment_forbidden"},
+		{"fragment", "com.example.android:/apple#done", "userinfo_query_or_fragment_forbidden"},
+		{"userinfo", "com.example.android://user@host/apple", "userinfo_query_or_fragment_forbidden"},
+		{"uppercase scheme", "com.Example.android:/apple", "not_canonical"},
+		{"space", "com.example.android:/ap ple", "not_canonical"},
+		{"unparsable", "com.example.android://host:port/apple", "not_canonical"},
+		{"duplicate", "com.example.android:/registered", "duplicate"},
+	} {
+		testingHandle.Run(testCase.name, func(subTest *testing.T) {
+			tenant := buildTestTenant("demo", []string{"https://demo.localhost"}, "", "app_session_demo", "app_refresh_demo", "demo-key")
+			tenant.AppleOAuth = FileAppleOAuth{
+				Enabled: true, ClientID: "com.example.web", TeamID: "TEAMID1234", KeyID: "KEYID12345",
+				AndroidRedirectURIs: []string{"com.example.android:/registered", testCase.redirectURI},
+				PrivateKey:          generateTestApplePrivateKeyPEM(subTest), RedirectURI: "https://tauth.example.com/auth/apple/callback",
+			}
+			_, loadErr := LoadConfigFromDocument(FileDocument{Tenants: []FileTenant{tenant}})
+			if !errors.Is(loadErr, ErrInvalidTenantConfig) || !containsStableCode(loadErr, errorCodeInvalidAndroidRedirectURI) || !strings.HasSuffix(loadErr.Error(), "reason="+testCase.reason) {
+				subTest.Fatalf("expected %s with reason %s, got %v", errorCodeInvalidAndroidRedirectURI, testCase.reason, loadErr)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRejectsAndroidRedirectURIsWithoutApple(testingHandle *testing.T) {
+	tenant := buildTestTenant("demo", []string{"https://demo.localhost"}, "", "app_session_demo", "app_refresh_demo", "demo-key")
+	tenant.AppleOAuth = FileAppleOAuth{AndroidRedirectURIs: []string{"com.example.android:/apple"}}
+	if _, loadErr := LoadConfigFromDocument(FileDocument{Tenants: []FileTenant{tenant}}); !containsStableCode(loadErr, errorCodeAppleOAuthDisabled) {
+		testingHandle.Fatalf("expected %s, got %v", errorCodeAppleOAuthDisabled, loadErr)
 	}
 }
 
