@@ -34,7 +34,7 @@ func validateReservedConsole(file tenants.FileTenant) error {
 		file.GoogleWebClientSecret != "" || file.GoogleWebRedirectURI != "" ||
 		!bool(file.AccountManagement.Enabled) || bool(file.GitHubOAuth.Enabled) ||
 		file.SignInPolicy != (tenants.SignInPolicy{}) || file.GoogleNativeClientID != "" || len(file.GoogleNativeClients) > 0 ||
-		len(file.AppleOAuth.NativeClientIDs) > 0 || len(file.PasswordAuth.Users) > 0 || file.AllowedUsers != nil ||
+		len(file.AppleOAuth.NativeClientIDs)+len(file.AppleOAuth.AndroidRedirectURIs) > 0 || len(file.PasswordAuth.Users) > 0 || file.AllowedUsers != nil ||
 		file.CookieDomain != "" || file.SessionCookieName != "tauth_console_session" || file.RefreshCookieName != "tauth_console_refresh" {
 		return errConsoleConfigurationInvalid
 	}

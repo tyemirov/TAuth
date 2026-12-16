@@ -4192,7 +4192,7 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 			return
 		}
 		tokenRequest = request.PostForm
-		idToken := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, "com.example.web", "apple-subject", "apple@example.com", "Apple User", expectedNonce)
+		idToken := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, "com.example.web", "apple-subject", "apple@example.com", expectedNonce)
 		if strings.HasPrefix(request.PostForm.Get("code"), "ey") {
 			idToken = request.PostForm.Get("code")
 		}
@@ -4353,7 +4353,7 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 	}
 
 	nativeNonce := issueNonceViaClient(testingHandle, client, server.URL)
-	nativeIDToken := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, "com.example.ios", "apple-subject", "apple@example.com", "Apple User", nativeNonce)
+	nativeIDToken := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, "com.example.ios", "apple-subject", "apple@example.com", nativeNonce)
 	nativeLoginPayload, nativeMarshalErr := json.Marshal(map[string]string{
 		"apple_id_token":     nativeIDToken,
 		"authorization_code": nativeIDToken,
@@ -4426,7 +4426,7 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 	}
 
 	rejected, rejectedState := startAppleAuthorization(server.URL + "/auth/apple/start?return_to=" + url.QueryEscape(returnToURL))
-	deniedCode := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, config.AppleOAuth.ClientID, "other-subject", "other@example.com", "Other user", rejected.Get("nonce"))
+	deniedCode := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, config.AppleOAuth.ClientID, "other-subject", "other@example.com", rejected.Get("nonce"))
 	denied, err := client.PostForm(server.URL+AppleCallbackPath, url.Values{"code": {deniedCode}, "state": {rejectedState}})
 	if err != nil {
 		testingHandle.Fatal(err)
@@ -4441,7 +4441,7 @@ func TestHTTPAppleOAuthStartAndCallbackMintSession(testingHandle *testing.T) {
 
 	logs, metrics := observeLoginFailures(testingHandle)
 	unavailable, unavailableState := startAppleAuthorization(server.URL + "/auth/apple/start?return_to=" + url.QueryEscape(returnToURL))
-	unavailableCode := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, config.AppleOAuth.ClientID, "apple-subject", "apple@example.com", "Apple User", unavailable.Get("nonce"))
+	unavailableCode := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, config.AppleOAuth.ClientID, "apple-subject", "apple@example.com", unavailable.Get("nonce"))
 	connection, err := userStore.db.DB()
 	if err != nil {
 		testingHandle.Fatal(err)
@@ -4533,8 +4533,7 @@ func TestHTTPNativeAppleConfigAndLoginMintSession(testingHandle *testing.T) {
 	}
 
 	nonce := issueNonceViaClient(testingHandle, client, server.URL)
-	claims := mockAppleIDTokenClaims("com.example.ios", "native-apple-subject", "native@example.com", "", nonce)
-	delete(claims, "name")
+	claims := mockAppleIDTokenClaims("com.example.ios", "native-apple-subject", "native@example.com", nonce)
 	idToken := mintMockAppleIDTokenWithClaims(testingHandle, rsaKey, appleKeyID, claims)
 	loginPayload, marshalErr := json.Marshal(map[string]interface{}{
 		"apple_id_token":     idToken,
@@ -4598,8 +4597,7 @@ func TestHTTPNativeAppleConfigAndLoginMintSession(testingHandle *testing.T) {
 	}
 
 	secondNonce := issueNonceViaClient(testingHandle, client, server.URL)
-	secondClaims := mockAppleIDTokenClaims("com.example.ios", "native-apple-subject", "native@example.com", "", secondNonce)
-	delete(secondClaims, "name")
+	secondClaims := mockAppleIDTokenClaims("com.example.ios", "native-apple-subject", "native@example.com", secondNonce)
 	secondIDToken := mintMockAppleIDTokenWithClaims(testingHandle, rsaKey, appleKeyID, secondClaims)
 	secondPayload, secondMarshalErr := json.Marshal(map[string]string{
 		"apple_id_token":     secondIDToken,
@@ -4874,7 +4872,7 @@ func TestHTTPNativeAppleLoginRejectsInvalidClaims(testingHandle *testing.T) {
 		testCase := testCases[testCaseIndex]
 		testingHandle.Run(testCase.name, func(subTest *testing.T) {
 			nonce := issueNonceViaClient(subTest, client, server.URL)
-			claims := mockAppleIDTokenClaims("com.example.ios", "native-subject", "native@example.com", "Native User", nonce)
+			claims := mockAppleIDTokenClaims("com.example.ios", "native-subject", "native@example.com", nonce)
 			if testCase.changeClaims != nil {
 				testCase.changeClaims(claims)
 			}
@@ -4969,7 +4967,7 @@ func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testi
 			defer server.Close()
 
 			nonce := issueNonceViaClient(subTest, server.Client(), strings.Replace(server.URL, "http://", "https://", 1))
-			idToken := mintMockAppleIDToken(subTest, rsaKey, appleKeyID, "com.example.ios", "policy-subject", "denied@example.com", "Denied User", nonce)
+			idToken := mintMockAppleIDToken(subTest, rsaKey, appleKeyID, "com.example.ios", "policy-subject", "denied@example.com", nonce)
 			payload, marshalErr := json.Marshal(map[string]string{
 				"apple_id_token":     idToken,
 				"authorization_code": idToken,
@@ -5031,8 +5029,7 @@ func TestHTTPNativeAppleLoginUsesAccountManagementIdentity(testingHandle *testin
 	login := func(includeFullName bool) map[string]interface{} {
 		testingHandle.Helper()
 		nonce := issueNonceViaClient(testingHandle, client, server.URL)
-		claims := mockAppleIDTokenClaims("com.example.ios", "account-apple-subject", "account@example.com", "", nonce)
-		delete(claims, "name")
+		claims := mockAppleIDTokenClaims("com.example.ios", "account-apple-subject", "account@example.com", nonce)
 		idToken := mintMockAppleIDTokenWithClaims(testingHandle, rsaKey, appleKeyID, claims)
 		payload := map[string]interface{}{
 			"apple_id_token":     idToken,
@@ -5468,7 +5465,7 @@ tenants:
 
 	tenantAHeaders := map[string]string{"X-TAuth-Tenant": "tenant-a"}
 	nonceA := issueNonceViaClientWithHeaders(testingHandle, client, server.URL, tenantAHeaders)
-	tokenA := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, "com.example.ios.a", "tenant-a-subject", "tenant-a@example.com", "Tenant A User", nonceA)
+	tokenA := mintMockAppleIDToken(testingHandle, rsaKey, appleKeyID, "com.example.ios.a", "tenant-a-subject", "tenant-a@example.com", nonceA)
 	payloadA, marshalErr := json.Marshal(map[string]string{
 		"apple_id_token":     tokenA,
 		"authorization_code": tokenA,
@@ -5651,19 +5648,18 @@ func generateTestAppleClientPrivateKeyPEM(testingHandle *testing.T) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encodedKey}))
 }
 
-func mintMockAppleIDToken(testingHandle *testing.T, privateKey *rsa.PrivateKey, keyID string, audience string, subject string, email string, displayName string, nonce string) string {
+func mintMockAppleIDToken(testingHandle *testing.T, privateKey *rsa.PrivateKey, keyID string, audience string, subject string, email string, nonce string) string {
 	testingHandle.Helper()
-	return mintMockAppleIDTokenWithClaims(testingHandle, privateKey, keyID, mockAppleIDTokenClaims(audience, subject, email, displayName, nonce))
+	return mintMockAppleIDTokenWithClaims(testingHandle, privateKey, keyID, mockAppleIDTokenClaims(audience, subject, email, nonce))
 }
 
-func mockAppleIDTokenClaims(audience string, subject string, email string, displayName string, nonce string) jwt.MapClaims {
+func mockAppleIDTokenClaims(audience string, subject string, email string, nonce string) jwt.MapClaims {
 	return jwt.MapClaims{
 		"iss":            appleIssuer,
 		"aud":            audience,
 		"sub":            subject,
 		"email":          email,
 		"email_verified": "true",
-		"name":           displayName,
 		"nonce":          nonce,
 		"iat":            time.Now().UTC().Unix(),
 		"exp":            time.Now().UTC().Add(time.Minute).Unix(),

@@ -6,14 +6,22 @@
 export const KEY_FILE_LIMIT = 8192;
 const PRIVATE_KEY =
   /^-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PRIVATE KEY-----$/;
+// Android return addresses use a private scheme based on a reversed domain name,
+// then a path or a host. TAuth checks the address again when it saves it.
+const ANDROID_SCHEME = String.raw`[a-z][a-z0-9+-]*(?:\.[a-z0-9+-]+)+`;
+const ANDROID_PATH = String.raw`\/(?:[\w.~!$&'()*+,;=:@/[\]-]|%[0-9A-Fa-f]{2})*`;
+const ANDROID_HOST = String.raw`[\w.~!$&'()*+,;=-]+(?::\d*)?`;
+const ANDROID_ADDRESS = new RegExp(
+  `^${ANDROID_SCHEME}:(?:(?!//)${ANDROID_PATH}|//(?:${ANDROID_HOST})?${ANDROID_PATH}|//${ANDROID_HOST})$`,
+);
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
 /** @typedef {{field:string,message:string,missing:boolean}} FieldProblem */
 /** @typedef {{body:Record<string,Record<string,unknown>>|null,problem:FieldProblem|null}} PatchResult */
 /** @typedef {{invitationURL:string,keyConfigured:boolean,keySetupURL:string}} StoredDelivery */
 /** @typedef {{invitationURL:string,apiKey:string}} DeliveryValues */
-/** @typedef {{configured:boolean,clientID:string,nativeClientIDs:string[],teamID:string,keyID:string,redirectURI:string,keyConfigured:boolean}} StoredApple */
-/** @typedef {{clientID:string,nativeClientIDs:string,teamID:string,keyID:string,privateKey:string}} AppleValues */
+/** @typedef {{configured:boolean,clientID:string,nativeClientIDs:string[],androidRedirectURIs:string[],teamID:string,keyID:string,redirectURI:string,keyConfigured:boolean}} StoredApple */
+/** @typedef {{clientID:string,nativeClientIDs:string,androidRedirectURIs:string,teamID:string,keyID:string,privateKey:string}} AppleValues */
 
 /** @param {string} field @param {string} message @returns {PatchResult} */
 const missing = (field, message) => ({
@@ -88,7 +96,7 @@ export function deliveryPatch(stored, values, origins, local) {
 }
 
 /** @param {string} value */
-function appIDs(value) {
+function lines(value) {
   return value
     .split("\n")
     .map((line) => line.trim())
@@ -134,11 +142,26 @@ export function applePatch(stored, values) {
     );
   if (/\s/.test(next.keyID))
     return invalid("apple-key-id", "Enter the Key ID without spaces.");
-  const nativeClientIDs = appIDs(values.nativeClientIDs);
+  const nativeClientIDs = lines(values.nativeClientIDs);
   if (nativeClientIDs.some((id) => /\s/.test(id)))
     return invalid("apple-native-clients", "Enter one App ID per line.");
   if (new Set(nativeClientIDs).size !== nativeClientIDs.length)
     return invalid("apple-native-clients", "List each App ID once.");
+  const androidRedirectURIs = lines(values.androidRedirectURIs);
+  // TAuth already accepted the stored addresses, so check only the new ones.
+  const newAddresses = androidRedirectURIs.filter(
+    (address) => !stored.androidRedirectURIs.includes(address),
+  );
+  if (newAddresses.some((address) => !ANDROID_ADDRESS.test(address)))
+    return invalid(
+      "apple-android-redirects",
+      "Enter one address per line, such as com.example.app:/apple. The scheme needs a period and cannot contain uppercase letters or underscores.",
+    );
+  if (new Set(androidRedirectURIs).size !== androidRedirectURIs.length)
+    return invalid(
+      "apple-android-redirects",
+      "List each Android return address once.",
+    );
   if (!stored.configured)
     return {
       body: {
@@ -146,6 +169,7 @@ export function applePatch(stored, values) {
           enabled: true,
           client_id: next.clientID,
           native_client_ids: nativeClientIDs,
+          android_redirect_uris: androidRedirectURIs,
           team_id: next.teamID,
           key_id: next.keyID,
           private_key: values.privateKey,
@@ -160,6 +184,8 @@ export function applePatch(stored, values) {
   if (next.keyID !== stored.keyID) change.key_id = next.keyID;
   if (nativeClientIDs.join("\n") !== stored.nativeClientIDs.join("\n"))
     change.native_client_ids = nativeClientIDs;
+  if (androidRedirectURIs.join("\n") !== stored.androidRedirectURIs.join("\n"))
+    change.android_redirect_uris = androidRedirectURIs;
   if (values.privateKey) change.private_key = values.privateKey;
   return {
     body: Object.keys(change).length ? { apple: change } : null,

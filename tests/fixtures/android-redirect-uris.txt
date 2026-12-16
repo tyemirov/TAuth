@@ -1,0 +1,29 @@
+# Android return addresses that TAuth and the console must accept or reject.
+accepted com.example.app:/apple
+accepted com.example.app:/
+accepted com.example.app:/a@b
+accepted com.example.app:/a%20b
+accepted com.example.app://sign-in
+accepted com.example.app://sign-in/apple
+accepted com.example.app://sign-in:80/apple
+accepted com.example.app:///apple
+accepted com.example.my-app:/apple
+rejected com.example.app:
+rejected com.example.app:apple
+rejected com.example.app:é
+rejected com.example.app://
+rejected com.example.app:/é
+rejected com.example.app:/a%zz
+rejected com.example.app:/a|b
+rejected com.example.app:/ap ple
+rejected com.example.app://host:port/apple
+rejected com.example.app://user@host/apple
+rejected com.example.app:/apple?next=1
+rejected com.example.app:/apple?
+rejected com.example.app:/apple#done
+rejected com.Example.app:/apple
+rejected com.example.my_app:/apple
+rejected com..app:/apple
+rejected com.example.:/apple
+rejected example:/apple
+rejected https://app.example.com/apple

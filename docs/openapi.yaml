@@ -133,6 +133,54 @@ paths:
         "403": {description: The user is not allowed.}
         "404": {description: Native Apple authentication is disabled.}
         "503": {description: The encrypted grant cannot be stored. No session is issued.}
+  /auth/apple/native/config:
+    get:
+      operationId: readNativeAppleConfiguration
+      description: Read the tenant's native Apple sign-in settings for one platform.
+      parameters:
+        - {name: X-TAuth-Tenant, in: header, required: false, schema: {type: string}}
+        - {name: platform, in: query, schema: {type: string, enum: [ios, android], default: ios}}
+      responses:
+        "200":
+          description: The sign-in settings for the selected platform. The response uses Cache-Control no-store.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/IOSAppleConfiguration"}
+                  - {$ref: "#/components/schemas/AndroidAppleConfiguration"}
+        "404": {description: Native Apple authentication is not configured for this platform.}
+  /auth/apple/native/sessions:
+    post:
+      operationId: createAndroidAppleSession
+      description: >-
+        Exchange the one-time authorization code from an Android sign-in for the normal session.
+        The code expires after 60 seconds, or after the tenant's nonce_ttl if that is shorter. It is
+        valid only for the tenant, redirect URI, and PKCE challenge of its start request. A 400 or
+        401 response does not use a valid code. After any other error, start a new sign-in.
+      parameters:
+        - {name: X-TAuth-Tenant, in: header, required: false, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, code_verifier, redirect_uri]
+              properties:
+                code: {type: string, minLength: 1, writeOnly: true}
+                code_verifier: {type: string, pattern: "^[A-Za-z0-9._~-]{43,128}$", writeOnly: true}
+                redirect_uri: {type: string, format: uri, description: The registered URI from the start request.}
+      responses:
+        "200": {description: The authenticated public user profile and session cookies.}
+        "400": {description: Error invalid_json, invalid_request, or invalid_redirect_uri.}
+        "401": {description: Error invalid_authorization_code. The code is malformed, expired, used, or bound to other values.}
+        "403": {description: The account is not active.}
+        "404": {description: Android Apple authentication is not configured, or the account no longer exists.}
+        "429": {description: No space remains for another session.}
+        "500": {description: TAuth could not create the session.}
+        "503": {description: TAuth could not verify the code.}
   /auth/apple/notifications:
     post:
       operationId: acceptAppleNotification
@@ -1457,11 +1505,18 @@ paths:
       description: >-
         An application redirect must start on the HTTPS callback host. The return URL must
         use a permitted HTTPS frontend origin matching any supplied Origin header. TAuth
-        rejects a signed state larger than 8,192 bytes before redirecting to Apple.
+        rejects a signed state larger than 8,192 bytes before redirecting to Apple. An Android
+        application sends redirect_uri, state, code_challenge, and code_challenge_method together
+        and omits return_to. TAuth sends these values to Apple only inside its signed state, which
+        is not encrypted.
       security: []
       parameters:
         - {name: tenant_id, in: query, schema: {type: string}}
         - {name: return_to, in: query, schema: {type: string, format: uri, maxLength: 4096}}
+        - {name: redirect_uri, in: query, description: One registered Android redirect URI., schema: {type: string, format: uri, maxLength: 4096}}
+        - {name: state, in: query, description: 32 random bytes from the Android application in unpadded base64url., schema: {type: string, pattern: "^[A-Za-z0-9_-]{43}$"}}
+        - {name: code_challenge, in: query, schema: {type: string, pattern: "^[A-Za-z0-9_-]{43}$"}}
+        - {name: code_challenge_method, in: query, schema: {type: string, const: S256}}
       responses:
         "302": {description: The browser receives the Apple authorization URL and a secure host-only cookie.}
         "400": {description: Invalid start parameters, host, or transport.}
@@ -1484,7 +1539,7 @@ paths:
         - {name: error, in: query, schema: {type: string}}
         - {name: error_description, in: query, schema: {type: string}}
         - {name: error_uri, in: query, schema: {type: string}}
-        - {name: user, in: query, schema: {type: string}}
+        - {name: user, in: query, description: "Unsigned JSON with name.firstName and name.lastName. TAuth reads only the name.", schema: {type: string, maxLength: 4096}}
         - {name: id_token, in: query, schema: {type: string}}
       responses:
         "200": {description: Signed-in profile for a request without a return URL.}
@@ -1511,7 +1566,7 @@ paths:
                 error: {type: string}
                 error_description: {type: string}
                 error_uri: {type: string}
-                user: {type: string}
+                user: {type: string, maxLength: 4096, description: "Unsigned JSON with name.firstName and name.lastName, which Apple sends only at the first authorization. TAuth reads only the name and ignores an unusable name."}
                 id_token: {type: string}
       responses:
         "200": {description: Signed-in profile for a request without a return URL.}
@@ -1990,6 +2045,8 @@ components:
         Application sign-in sets session cookies and returns to the approved URL on success.
         A verified failure destination receives only /?auth_error=cancelled, invalid_state,
         user_not_allowed, or sign_in_failed. Apple console account actions use their own signed return.
+        An Android Apple sign-in sets no session cookies. Its registered redirect URI receives state
+        with either a one-time code or one of the same errors.
       headers:
         Location:
           schema: {type: string, format: uri}
@@ -2362,6 +2419,34 @@ components:
         platform: {type: string, minLength: 1}
         client_id: {type: string, minLength: 1}
         redirect_uris: {type: array, items: {type: string}}
+    AndroidRedirectURI:
+      type: string
+      format: uri
+      description: >-
+        An application address that receives Android sign-in results, such as com.example.app:/apple.
+        The scheme contains a period and uses only lowercase letters, digits, periods, plus signs,
+        and hyphens. A path or a host follows the scheme. Userinfo, a query, and a fragment are not
+        permitted.
+    IOSAppleConfiguration:
+      type: object
+      additionalProperties: false
+      required: [client_id, client_ids, platform, requested_scopes, nonce_required]
+      properties:
+        client_id: {type: string}
+        client_ids: {type: array, items: {type: string}}
+        platform: {type: string, const: ios}
+        requested_scopes: {type: array, items: {type: string, enum: [email, full_name]}}
+        nonce_required: {type: boolean, const: true}
+    AndroidAppleConfiguration:
+      type: object
+      additionalProperties: false
+      required: [platform, redirect_uris, authorization_endpoint, pkce_required, code_challenge_methods_supported]
+      properties:
+        platform: {type: string, const: android}
+        redirect_uris: {type: array, items: {$ref: "#/components/schemas/AndroidRedirectURI"}}
+        authorization_endpoint: {type: string, format: uri, description: The TAuth start address on the registered Apple callback host.}
+        pkce_required: {type: boolean, const: true}
+        code_challenge_methods_supported: {type: array, items: {type: string, const: S256}}
     AppleProviderPatch:
       type: object
       additionalProperties: false
@@ -2369,6 +2454,7 @@ components:
         enabled: {type: boolean}
         client_id: {type: string}
         native_client_ids: {type: array, items: {type: string}}
+        android_redirect_uris: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/AndroidRedirectURI"}}
         team_id: {type: string}
         key_id: {type: string}
         private_key: {type: string, minLength: 1, writeOnly: true}
@@ -2436,11 +2522,12 @@ components:
         apple:
           type: object
           additionalProperties: false
-          required: [enabled, client_id, native_client_ids, team_id, key_id, redirect_uri, key_configured]
+          required: [enabled, client_id, native_client_ids, android_redirect_uris, team_id, key_id, redirect_uri, key_configured]
           properties:
             enabled: {type: boolean}
             client_id: {type: string}
             native_client_ids: {type: array, items: {type: string}}
+            android_redirect_uris: {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/AndroidRedirectURI"}}
             team_id: {type: string}
             key_id: {type: string}
             redirect_uri:

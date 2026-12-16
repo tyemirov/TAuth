@@ -40,10 +40,11 @@ are public integration surfaces.
 | GET    | `/auth/google/start` | Start Google web sign-in with a browser-bound transaction | `302` to Google |
 | GET    | `/auth/google/callback` | Claim the transaction and exchange the code for a verified Google identity | `303` to the validated frontend destination |
 | POST   | `/auth/google/native` | Verify Google ID token from the selected native acquisition flow, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }`   |
-| GET    | `/auth/apple/native/config` | Return native Apple client metadata for the resolved tenant | `200` JSON `{ client_id, client_ids, nonce_required, ... }` |
+| GET    | `/auth/apple/native/config` | Return native Apple metadata for the resolved tenant and selected `platform` | `200` JSON `{ platform, client_ids, ... }` for iOS or `{ platform, redirect_uris, ... }` for Android |
 | POST   | `/auth/apple/native` | Exchange the native authorization code, verify both ID tokens, and issue session cookies | `200` JSON `{ user_id, user_email, ... }` |
+| POST   | `/auth/apple/native/sessions` | Exchange an Android authorization code and PKCE verifier, and issue session cookies | `200` JSON `{ user_id, user_email, ... }` |
 | GET    | `/auth/apple/start` | Start a Sign in with Apple redirect for the resolved tenant | `302` to Apple authorization endpoint |
-| GET/POST | `/auth/apple/callback` | Complete Apple code exchange, validate Apple ID token, issue access + refresh cookies | `303` to the validated frontend destination or `200` with the profile for a JSON client |
+| GET/POST | `/auth/apple/callback` | Complete Apple code exchange, validate Apple ID token, issue access + refresh cookies | `303` to the validated frontend destination, `303` to the registered Android app address with a one-time code, or `200` with the profile for a JSON client |
 | POST   | `/auth/password/login` | Verify a tenant-managed email/password credential, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }`   |
 | POST   | `/auth/password/signup` | Start a first-party password signup when account management and signup are enabled | `202` JSON challenge metadata |
 | POST   | `/auth/password/verify-email` | Verify a signup challenge, activate the account, issue access + refresh cookies | `200` JSON `{ user_id, user_email, ... }` |
@@ -139,7 +140,16 @@ Native iOS apps use the system Sign in with Apple sheet:
 7. Require matching subject, audience, and nonce values in the exchanged ID token.
 8. Store the encrypted refresh token before session creation.
 
-Apple Developer groups the native App ID with the browser Services ID. This provider association keeps the Apple subject stable across the two Apple sign-in modes. TAuth then resolves both modes to the same provider identity and account.
+Android apps use the browser exchange in section 3.5 and finish in the app:
+
+1. The app sends `GET /auth/apple/start` a registered `redirect_uri`, its own `state`, and a PKCE S256 challenge. TAuth puts these values in its signed Apple state. The state is not encrypted, so Apple and the browser can read them.
+2. The callback verifies Apple's response, resolves the account, and stores the provider grant. It does not create a session in the browser.
+3. TAuth returns a one-time code to the registered app address. `androidAppleCodes` seals the internal account ID, a single-use nonce, and a 60-second expiry with the server encryption key. The code does not identify that key. The seal binds the code to the tenant, redirect URI, and PKCE challenge.
+4. The app posts the code and verifier to `/auth/apple/native/sessions`. TAuth opens the code, consumes its nonce, checks the current account state, and issues the normal cookies in the app's cookie jar.
+
+Cancellation and provider failures return an error code and the app's `state` to the same address. TAuth returns an HTTP error directly when the state, browser cookie, callback origin, or registered address is invalid.
+
+Apple Developer groups the native App ID with the browser Services ID. This provider association keeps the Apple subject stable across the Apple sign-in modes. TAuth then resolves each mode to the same provider identity and account.
 
 ### 3.5 Sign in with Apple exchange
 
@@ -153,6 +163,7 @@ Apple login is tenant-enabled with `apple_oauth.enabled: true`. It uses a provid
 6. `allowed_users` applies to the Apple email the same way it applies to Google and password login.
 7. Resolve the verified Apple subject through its stored provider binding to the persistent account.
    Keep the same public user ID in either account-management state.
+   Store the name from Apple's unsigned `user` form field. Apple sends it only at the first authorization.
 8. Store the encrypted refresh token before session cookie creation.
 9. Issue the session JWT and refresh cookie with the shared finalizer.
 
@@ -459,7 +470,7 @@ Validation rules baked into the loader:
 - `allowed_users` is optional; when provided, only the listed email addresses may authenticate for the tenant (an empty list denies all logins).
 - Behavior: `allowed_users` absent → allow all; present empty → deny all; present with entries → allow only listed emails.
 - `google_web_client_id` must be present for every tenant. `google_native_client_id` configures the desktop audience; `google_native_clients` configures platform-specific acquisition. Android requires the server/Web audience and rejects redirect URIs; iOS/desktop use authorization code with PKCE and their configured redirects. These fields enable native installed-app login via `GET /auth/google/native/config` and `POST /auth/google/native`; every configured native client ID must be unique across tenants.
-- `apple_oauth.enabled` gates the browser Apple endpoints. Optional `native_client_ids` gate the native Apple endpoints.
+- `apple_oauth.enabled` gates the browser Apple endpoints. Optional `native_client_ids` gate native Apple sign-in on iOS. Optional `android_redirect_uris` gate Apple sign-in for Android apps. Each address uses a private-use scheme that contains a period.
 - Native Apple IDs must be nonempty and unique. A native Apple ID must also be unique across tenants.
 - Enabled Apple providers require a Services ID, Team ID, Key ID, PKCS8 ECDSA private key, and HTTPS callback URI.
 - Optional endpoint overrides support local provider tests. These overrides must be absolute HTTP(S) URLs. Production overrides must use HTTPS.
@@ -620,7 +631,7 @@ Health and public discovery remain available. Explicit local HTTP uses the confi
 
 The following surface area is considered stable across releases:
 
-- Native identity endpoints: `/auth/google/native/config`, `/auth/google/native`, `/auth/apple/native/config`, and `/auth/apple/native`.
+- Native identity endpoints: `/auth/google/native/config`, `/auth/google/native`, `/auth/apple/native/config`, `/auth/apple/native`, and `/auth/apple/native/sessions`.
 - Other identity endpoints: `/auth/nonce`, `/auth/google`, and the password login, signup, verification, and reset endpoints.
 - Account and session endpoints: `/auth/account/password/change`, `/auth/account/password/link/start`, `/auth/account/password/link/verify`, `/auth/account/google/link`, `/auth/account/unlink`, `/auth/account/disable`, `/auth/session`, `/auth/refresh`, `/auth/logout`, and `/me`.
 - OAuth endpoints: `/.well-known/oauth-authorization-server` and every exact configured OAuth endpoint.

@@ -42,12 +42,13 @@ type passwordProviderView struct {
 	AccountManagementEnabled bool `json:"account_management_enabled"`
 }
 type appleProviderPatch struct {
-	Enabled         *bool     `json:"enabled"`
-	ClientID        *string   `json:"client_id"`
-	NativeClientIDs *[]string `json:"native_client_ids"`
-	TeamID          *string   `json:"team_id"`
-	KeyID           *string   `json:"key_id"`
-	PrivateKey      *string   `json:"private_key"`
+	Enabled             *bool     `json:"enabled"`
+	ClientID            *string   `json:"client_id"`
+	NativeClientIDs     *[]string `json:"native_client_ids"`
+	AndroidRedirectURIs *[]string `json:"android_redirect_uris"`
+	TeamID              *string   `json:"team_id"`
+	KeyID               *string   `json:"key_id"`
+	PrivateKey          *string   `json:"private_key"`
 }
 type emailDeliveryPatch struct {
 	APIKey                *string `json:"api_key"`
@@ -71,13 +72,14 @@ type nativeProviderView struct {
 	RedirectURIs    []string                            `json:"redirect_uris,omitempty"`
 }
 type appleProviderView struct {
-	Enabled         bool     `json:"enabled"`
-	ClientID        string   `json:"client_id"`
-	NativeClientIDs []string `json:"native_client_ids"`
-	TeamID          string   `json:"team_id"`
-	KeyID           string   `json:"key_id"`
-	RedirectURI     string   `json:"redirect_uri"`
-	KeyConfigured   bool     `json:"key_configured"`
+	Enabled             bool     `json:"enabled"`
+	ClientID            string   `json:"client_id"`
+	NativeClientIDs     []string `json:"native_client_ids"`
+	AndroidRedirectURIs []string `json:"android_redirect_uris"`
+	TeamID              string   `json:"team_id"`
+	KeyID               string   `json:"key_id"`
+	RedirectURI         string   `json:"redirect_uri"`
+	KeyConfigured       bool     `json:"key_configured"`
 }
 type providerView struct {
 	Revision            int64                 `json:"revision"`
@@ -143,8 +145,9 @@ func publicProviders(file tenants.FileTenant, revision int64, customerAPIOrigin,
 		GoogleNativeClients: clients,
 		Apple: appleProviderView{
 			Enabled: bool(apple.Enabled), ClientID: apple.ClientID,
-			NativeClientIDs: append([]string{}, apple.NativeClientIDs...),
-			TeamID:          apple.TeamID, KeyID: apple.KeyID, RedirectURI: appleRedirectURIView(apple, customerAPIOrigin),
+			NativeClientIDs:     append([]string{}, apple.NativeClientIDs...),
+			AndroidRedirectURIs: append([]string{}, apple.AndroidRedirectURIs...),
+			TeamID:              apple.TeamID, KeyID: apple.KeyID, RedirectURI: appleRedirectURIView(apple, customerAPIOrigin),
 			KeyConfigured: strings.TrimSpace(apple.PrivateKey) != "" || strings.TrimSpace(apple.PrivateKeyBase64) != "",
 		},
 		EmailDelivery: emailDeliveryView{
@@ -209,6 +212,9 @@ func providerConfigurationJSON(file tenants.FileTenant) ([]byte, error) {
 	}
 	if len(file.AppleOAuth.NativeClientIDs) == 0 {
 		file.AppleOAuth.NativeClientIDs = nil
+	}
+	if len(file.AppleOAuth.AndroidRedirectURIs) == 0 {
+		file.AppleOAuth.AndroidRedirectURIs = nil
 	}
 	return json.Marshal(file)
 }
@@ -302,6 +308,9 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id, keySetupURL stri
 		}
 		if apple.NativeClientIDs != nil {
 			file.AppleOAuth.NativeClientIDs = *apple.NativeClientIDs
+		}
+		if apple.AndroidRedirectURIs != nil {
+			file.AppleOAuth.AndroidRedirectURIs = *apple.AndroidRedirectURIs
 		}
 		if apple.PrivateKey != nil {
 			if strings.TrimSpace(*apple.PrivateKey) == "" {

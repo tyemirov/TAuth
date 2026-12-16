@@ -189,6 +189,7 @@ export function providerSettings(value) {
       configured: apple.enabled,
       clientID: text(apple.client_id),
       nativeClientIDs: texts(apple.native_client_ids),
+      androidRedirectURIs: texts(apple.android_redirect_uris),
       teamID: text(apple.team_id),
       keyID: text(apple.key_id),
       redirectURI: text(apple.redirect_uri),

@@ -86,6 +86,7 @@ type AppleOAuth struct {
 	signInDisabled        bool
 	clientID              string
 	nativeClientIDs       []string
+	androidRedirectURIs   []string
 	notificationAudience  string
 	teamID                string
 	keyID                 string
@@ -178,6 +179,7 @@ const (
 	errorCodeInvalidNativeRedirectURI    = "tenant.invalid_native_redirect_uri"
 	errorCodeDuplicateNativeGoogleID     = "tenant.duplicate_native_google_client_id"
 	errorCodeInvalidNativeAppleID        = "tenant.invalid_native_apple_client_id"
+	errorCodeInvalidAndroidRedirectURI   = "tenant.invalid_android_redirect_uri"
 	errorCodeDuplicateNativeAppleID      = "tenant.duplicate_native_apple_client_id"
 	errorCodeAppleOAuthDisabled          = "tenant.apple_oauth_disabled"
 	errorCodeInvalidAppleClientID        = "tenant.invalid_apple_client_id"
@@ -539,6 +541,7 @@ func (tenant Tenant) AppleOAuth() AppleOAuth {
 	config := tenant.appleOAuth
 	config.scopes = append([]string(nil), tenant.appleOAuth.scopes...)
 	config.nativeClientIDs = append([]string(nil), tenant.appleOAuth.nativeClientIDs...)
+	config.androidRedirectURIs = append([]string(nil), tenant.appleOAuth.androidRedirectURIs...)
 	return config
 }
 
@@ -563,6 +566,11 @@ func (settings AppleOAuth) NotificationAudience() string { return settings.notif
 // NativeClientIDs returns the accepted native Apple audiences.
 func (settings AppleOAuth) NativeClientIDs() []string {
 	return append([]string(nil), settings.nativeClientIDs...)
+}
+
+// AndroidRedirectURIs returns the application addresses that receive Android sign-in results.
+func (settings AppleOAuth) AndroidRedirectURIs() []string {
+	return append([]string(nil), settings.androidRedirectURIs...)
 }
 
 // TeamID returns the Apple Developer Team ID.
@@ -1037,6 +1045,10 @@ func parseAppleOAuth(raw FileAppleOAuth, tenantID TenantID, allowInsecureHTTP bo
 	if nativeClientIDErr != nil {
 		return AppleOAuth{}, nativeClientIDErr
 	}
+	androidRedirectURIs, androidRedirectErr := parseAppleAndroidRedirectURIs(raw.AndroidRedirectURIs, tenantID)
+	if androidRedirectErr != nil {
+		return AppleOAuth{}, androidRedirectErr
+	}
 	teamID := strings.TrimSpace(raw.TeamID)
 	if teamID == "" {
 		return AppleOAuth{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeInvalidAppleTeamID, tenantID)
@@ -1073,6 +1085,7 @@ func parseAppleOAuth(raw FileAppleOAuth, tenantID TenantID, allowInsecureHTTP bo
 		enabled:               true,
 		clientID:              clientID,
 		nativeClientIDs:       nativeClientIDs,
+		androidRedirectURIs:   androidRedirectURIs,
 		notificationAudience:  notificationAudience,
 		teamID:                teamID,
 		keyID:                 keyID,
@@ -1105,6 +1118,42 @@ func parseNativeAppleClientIDs(rawClientIDs []string, tenantID TenantID) ([]stri
 	return clientIDs, nil
 }
 
+func parseAppleAndroidRedirectURIs(rawRedirectURIs []string, tenantID TenantID) ([]string, error) {
+	redirectURIs := make([]string, 0, len(rawRedirectURIs))
+	for _, rawRedirectURI := range rawRedirectURIs {
+		redirectURI := strings.TrimSpace(rawRedirectURI)
+		if reason := appleAndroidRedirectURIProblem(redirectURI); reason != "" {
+			return nil, fmt.Errorf("%w: %s tenant=%s redirect_uri=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidAndroidRedirectURI, tenantID, redirectURI, reason)
+		}
+		if slices.Contains(redirectURIs, redirectURI) {
+			return nil, fmt.Errorf("%w: %s tenant=%s redirect_uri=%s reason=duplicate", ErrInvalidTenantConfig, errorCodeInvalidAndroidRedirectURI, tenantID, redirectURI)
+		}
+		redirectURIs = append(redirectURIs, redirectURI)
+	}
+	return redirectURIs, nil
+}
+
+// androidSchemePattern requires at least two non-empty labels. The console applies the same rule.
+var androidSchemePattern = regexp.MustCompile(`^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`)
+
+// appleAndroidRedirectURIProblem accepts only a private-use URI scheme based on a reversed
+// domain name (RFC 8252 section 7.1). TAuth compares the address exactly and owns its query.
+func appleAndroidRedirectURIProblem(redirectURI string) string {
+	parsedURI, parseErr := url.Parse(redirectURI)
+	switch {
+	case parseErr != nil || parsedURI.String() != redirectURI:
+		return "not_canonical"
+	case !androidSchemePattern.MatchString(parsedURI.Scheme):
+		return "private_use_scheme_required"
+	case parsedURI.User != nil || parsedURI.RawQuery != "" || parsedURI.ForceQuery || parsedURI.Fragment != "":
+		return "userinfo_query_or_fragment_forbidden"
+	case parsedURI.Host == "" && parsedURI.Path == "":
+		return "target_required"
+	default:
+		return ""
+	}
+}
+
 func parseApplePrivateKey(raw FileAppleOAuth, tenantID TenantID) (string, error) {
 	privateKey := strings.TrimSpace(raw.PrivateKey)
 	privateKeyBase64 := strings.Join(strings.Fields(strings.TrimSpace(raw.PrivateKeyBase64)), "")
@@ -1127,6 +1176,7 @@ func parseApplePrivateKey(raw FileAppleOAuth, tenantID TenantID) (string, error)
 func appleOAuthBlockHasFields(raw FileAppleOAuth) bool {
 	return strings.TrimSpace(raw.ClientID) != "" ||
 		len(raw.NativeClientIDs) > 0 ||
+		len(raw.AndroidRedirectURIs) > 0 ||
 		strings.TrimSpace(raw.NotificationAudience) != "" ||
 		strings.TrimSpace(raw.TeamID) != "" ||
 		strings.TrimSpace(raw.KeyID) != "" ||
@@ -1739,6 +1789,7 @@ func expandFileTenantEnv(tenant FileTenant) FileTenant {
 	tenant.AppleOAuth.NotificationAudience = os.ExpandEnv(tenant.AppleOAuth.NotificationAudience)
 	tenant.AppleOAuth.ClientID = os.ExpandEnv(tenant.AppleOAuth.ClientID)
 	tenant.AppleOAuth.NativeClientIDs = expandEnvSlice(tenant.AppleOAuth.NativeClientIDs)
+	tenant.AppleOAuth.AndroidRedirectURIs = expandEnvSlice(tenant.AppleOAuth.AndroidRedirectURIs)
 	tenant.AppleOAuth.TeamID = os.ExpandEnv(tenant.AppleOAuth.TeamID)
 	tenant.AppleOAuth.KeyID = os.ExpandEnv(tenant.AppleOAuth.KeyID)
 	tenant.AppleOAuth.PrivateKey = os.ExpandEnv(tenant.AppleOAuth.PrivateKey)
@@ -1841,6 +1892,7 @@ type FileAppleOAuth struct {
 	Enabled               yamlBool `json:"enabled" yaml:"enabled"`
 	ClientID              string   `json:"client_id" yaml:"client_id"`
 	NativeClientIDs       []string `json:"native_client_ids" yaml:"native_client_ids"`
+	AndroidRedirectURIs   []string `json:"android_redirect_uris" yaml:"android_redirect_uris"`
 	NotificationAudience  string   `json:"notification_audience" yaml:"notification_audience"`
 	TeamID                string   `json:"team_id" yaml:"team_id"`
 	KeyID                 string   `json:"key_id" yaml:"key_id"`

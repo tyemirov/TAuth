@@ -57,6 +57,7 @@ var reservedOAuthEndpointPaths = map[string]struct{}{
 	"/auth/google/native":                   {},
 	"/auth/apple/native/config":             {},
 	"/auth/apple/native":                    {},
+	"/auth/apple/native/sessions":           {},
 	"/auth/github/start":                    {},
 	"/auth/github/callback":                 {},
 	"/auth/apple/start":                     {},

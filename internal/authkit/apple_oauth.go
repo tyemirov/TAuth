@@ -22,6 +22,7 @@ const (
 	appleBrowserHashClaim = "browser_hash"
 	// AppleCallbackPath receives the Apple authorization response.
 	AppleCallbackPath           = "/auth/apple/callback"
+	appleStartPath              = "/auth/apple/start"
 	appleIssuer                 = "https://appleid.apple.com"
 	appleOAuthGrantTypeCode     = "authorization_code"
 	appleOAuthResponseTypeCode  = "code"
@@ -36,6 +37,9 @@ const (
 	appleStateChallengeClaim    = "console_challenge"
 	appleStateLinkAuthorized    = "console_link_authorized"
 	appleStateLinkProvider      = "console_link_provider"
+	appleStateAndroidRedirect   = "android_redirect_uri"
+	appleStateAndroidChallenge  = "android_code_challenge"
+	appleStateAndroidState      = "android_state"
 	appleDefaultClientSecretTTL = 5 * time.Minute
 	appleOAuthRequestTimeout    = 5 * time.Second
 )
@@ -57,6 +61,7 @@ type appleOAuthState struct {
 	ReturnTo    string
 	BrowserHash string
 	Console     consoleAppleAuthorization
+	Android     androidAppleAuthorization
 }
 
 type appleTokenResponse struct {
@@ -70,8 +75,37 @@ type appleIdentity struct {
 	Subject       string
 	Email         string
 	EmailVerified bool
-	DisplayName   string
 	Nonce         string
+}
+
+// appleCallbackUser is the JSON `user` field that Apple posts only at the first browser authorization.
+// Apple does not sign this field, so TAuth reads no email or identity from it.
+type appleCallbackUser struct {
+	Name struct {
+		FirstName string `json:"firstName"`
+		LastName  string `json:"lastName"`
+	} `json:"name"`
+}
+
+// appleCallbackDisplayName returns an empty name when Apple sends no name.
+func appleCallbackDisplayName(field string) (string, error) {
+	if field == "" {
+		return "", nil
+	}
+	var user appleCallbackUser
+	if err := json.Unmarshal([]byte(field), &user); err != nil {
+		return "", fmt.Errorf("auth.login.apple.user: %w", err)
+	}
+	fullName := nativeAppleFullNameInbound{GivenName: user.Name.FirstName, FamilyName: user.Name.LastName}
+	joined := fullName.displayName()
+	if joined == "" {
+		return "", nil
+	}
+	name, err := NewAccountDisplayName(joined)
+	if err != nil {
+		return "", fmt.Errorf("auth.login.apple.user: %w", err)
+	}
+	return name.value, nil
 }
 
 type appleJWKS struct {
@@ -121,10 +155,6 @@ func buildAppleAuthorizationRedirect(config AppleOAuthConfig, state string, nonc
 	return authorizationURL.String(), nil
 }
 
-func createAppleOAuthState(clock Clock, config ServerConfig, tenantID string, nonce string, returnTo string, browserHash string) (string, error) {
-	return signAppleOAuthState(clock, config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash})
-}
-
 func signAppleOAuthState(clock Clock, config ServerConfig, state appleOAuthState) (string, error) {
 	now := clock.Now().UTC()
 	lifetime := effectiveDuration(config.NonceTTL, 5*time.Minute)
@@ -150,6 +180,11 @@ func signAppleOAuthState(clock Clock, config ServerConfig, state appleOAuthState
 		claims[appleStateChallengeClaim] = console.ChallengeID
 		claims[appleStateLinkAuthorized] = console.LinkAuthorized
 		claims[appleStateLinkProvider] = console.LinkProvider
+	}
+	if android := state.Android; android.requested() {
+		claims[appleStateAndroidRedirect] = android.RedirectURI
+		claims[appleStateAndroidChallenge] = android.CodeChallenge
+		claims[appleStateAndroidState] = android.State
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signedToken, signErr := token.SignedString(config.AppJWTSigningKey)
@@ -212,7 +247,15 @@ func validateAppleOAuthState(registry TenantRegistry, state string) (ServerConfi
 			return ServerConfig{}, appleOAuthState{}, fmt.Errorf("%w: invalid_console_authorization", errAppleOAuthInvalidState)
 		}
 	}
-	return config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash, Console: console}, nil
+	android := androidAppleAuthorization{
+		RedirectURI:   readStringMapClaim(verifiedClaims, appleStateAndroidRedirect),
+		CodeChallenge: readStringMapClaim(verifiedClaims, appleStateAndroidChallenge),
+		State:         readStringMapClaim(verifiedClaims, appleStateAndroidState),
+	}
+	if android.requested() && (returnTo != "" || !android.valuesValid() || !android.registered(config)) {
+		return ServerConfig{}, appleOAuthState{}, fmt.Errorf("%w: invalid_android_authorization", errAppleOAuthInvalidState)
+	}
+	return config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash, Console: console, Android: android}, nil
 }
 
 func appleBrowserCookie(state string) string { return appleRedirect.cookieName(state) }
@@ -356,7 +399,6 @@ func validateAppleIDTokenForAudiences(ctx context.Context, client *http.Client, 
 			Subject:       readStringMapClaim(claims, "sub"),
 			Email:         strings.ToLower(readStringMapClaim(claims, "email")),
 			EmailVerified: readBoolishMapClaim(claims, "email_verified"),
-			DisplayName:   readStringMapClaim(claims, "name"),
 			Nonce:         readStringMapClaim(claims, "nonce"),
 		}, nil
 	}

@@ -181,6 +181,7 @@ type nativeGitHubOAuth struct {
 type appleOAuthResource struct {
 	ClientID             string            `json:"client_id"`
 	NativeClientIDs      []string          `json:"native_client_ids,omitempty"`
+	AndroidRedirectURIs  []string          `json:"android_redirect_uris,omitempty"`
 	NotificationAudience string            `json:"notification_audience,omitempty"`
 	TeamID               string            `json:"team_id"`
 	KeyID                string            `json:"key_id"`
@@ -362,6 +363,7 @@ type nativeAppleOAuth struct {
 	Enabled              bool     `yaml:"enabled"`
 	ClientID             string   `yaml:"client_id"`
 	NativeClientIDs      []string `yaml:"native_client_ids,omitempty"`
+	AndroidRedirectURIs  []string `yaml:"android_redirect_uris,omitempty"`
 	NotificationAudience string   `yaml:"notification_audience,omitempty"`
 	TeamID               string   `yaml:"team_id"`
 	KeyID                string   `yaml:"key_id"`
@@ -599,6 +601,7 @@ func buildTenant(item contribution) (nativeTenant, error) {
 			Enabled:              true,
 			ClientID:             resource.Tenant.AppleOAuth.ClientID,
 			NativeClientIDs:      resource.Tenant.AppleOAuth.NativeClientIDs,
+			AndroidRedirectURIs:  resource.Tenant.AppleOAuth.AndroidRedirectURIs,
 			NotificationAudience: resource.Tenant.AppleOAuth.NotificationAudience,
 			TeamID:               resource.Tenant.AppleOAuth.TeamID,
 			KeyID:                resource.Tenant.AppleOAuth.KeyID,

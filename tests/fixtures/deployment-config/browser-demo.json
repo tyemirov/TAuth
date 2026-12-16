@@ -78,6 +78,7 @@
           "apple_oauth": {
             "client_id": "com.example.browser-demo.web",
             "native_client_ids": ["com.example.browser-demo.ios"],
+            "android_redirect_uris": ["com.example.browser-demo:/apple"],
             "team_id": "FIXTURE123",
             "key_id": "KEYFIXTURE",
             "private_key": {

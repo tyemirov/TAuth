@@ -61,6 +61,7 @@ tenants:
       enabled: true
       client_id: "com.example.web"
       native_client_ids: ["com.example.ios"]
+      android_redirect_uris: ["com.example.android:/apple"]
       team_id: "TEAMID1234"
       key_id: "KEYID12345"
       private_key: |
@@ -118,6 +119,7 @@ type testTenantPayload struct {
 	AppleOAuthEnabled          bool                            `json:"apple_oauth_enabled"`
 	AppleClientID              string                          `json:"apple_client_id"`
 	AppleNativeClientIDs       []string                        `json:"apple_native_client_ids"`
+	AppleAndroidRedirectURIs   []string                        `json:"apple_android_redirect_uris"`
 	AppleTeamID                string                          `json:"apple_team_id"`
 	AppleKeyID                 string                          `json:"apple_key_id"`
 	ApplePrivateKeyFingerprint string                          `json:"apple_private_key_fingerprint"`
@@ -214,6 +216,9 @@ func TestBuildRedactedReportRedactsOrigins(testingHandle *testing.T) {
 	}
 	if len(tenant.AppleNativeClientIDs) != 1 || tenant.AppleNativeClientIDs[0] != "com.example.ios" {
 		testingHandle.Fatalf("unexpected Apple native client ids: %#v", tenant.AppleNativeClientIDs)
+	}
+	if len(tenant.AppleAndroidRedirectURIs) != 1 || tenant.AppleAndroidRedirectURIs[0] != "com.example.android:/apple" {
+		testingHandle.Fatalf("unexpected Apple Android redirect URIs: %#v", tenant.AppleAndroidRedirectURIs)
 	}
 	if tenant.ApplePrivateKeyFingerprint == "" || len(tenant.AppleScopes) != 3 {
 		testingHandle.Fatalf("expected Apple private key fingerprint and default scopes")

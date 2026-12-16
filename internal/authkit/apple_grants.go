@@ -24,9 +24,13 @@ const (
 )
 
 // ProviderGrantCipher protects provider grants with the canonical server encryption key.
+// A sealed provider grant names that key and stays in the database.
+// A sealed authorization code goes to a client, so it must not identify the key.
 type ProviderGrantCipher interface {
 	SealProviderGrant(string, []byte) ([]byte, error)
 	OpenProviderGrant(string, []byte) ([]byte, error)
+	SealAuthorizationCode(string, []byte) ([]byte, error)
+	OpenAuthorizationCode(string, []byte) ([]byte, error)
 }
 
 // SetProviderGrantCipher selects the immutable cipher before the store serves requests.

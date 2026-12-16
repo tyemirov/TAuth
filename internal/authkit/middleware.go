@@ -100,7 +100,7 @@ func RequireCredentialTransport(registry TenantRegistry) gin.HandlerFunc {
 			return
 		}
 		tenantID, resolved := resolveTenantIDRequired(ctx, registry)
-		if ctx.FullPath() == "/auth/apple/start" {
+		if ctx.FullPath() == appleStartPath {
 			tenantID, resolved = resolveAppleStartTenantID(ctx, registry)
 		}
 		if resolved {

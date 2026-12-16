@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,6 +117,7 @@ func appleNotificationDeploymentFixture(t *testing.T, resourceKind string, apple
 	tenant := desired["tenant"].(map[string]any)
 	apple := tenant["apple_oauth"].(map[string]any)
 	delete(apple, "native_client_ids")
+	delete(apple, "android_redirect_uris")
 	delete(tenant, "google_native_clients")
 	for name, value := range appleSettings {
 		apple[name] = value
@@ -141,4 +143,26 @@ func appleNotificationDeploymentFixture(t *testing.T, resourceKind string, apple
 		t.Fatal(err)
 	}
 	return requestPayload, contributionPayload
+}
+
+func TestConsoleRendererAndroidAppleRedirectURIs(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		settings map[string]any
+		expected []string
+	}{
+		{"omitted", map[string]any{}, nil},
+		{"configured", map[string]any{"android_redirect_uris": []string{"com.example.android:/apple"}}, []string{"com.example.android:/apple"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			_, contribution := appleNotificationDeploymentFixture(t, "tauth_tenant", scenario.settings)
+			projection, err := deploymentconfig.ResolveContribution(contribution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actual := projection.Tenant.AppleOAuth.AndroidRedirectURIs; !slices.Equal(actual, scenario.expected) {
+				t.Fatalf("Android redirect URIs = %v, want %v", actual, scenario.expected)
+			}
+		})
+	}
 }

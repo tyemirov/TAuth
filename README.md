@@ -15,7 +15,7 @@ Owners manage Apps and tenants through a web console.
 | Capability | Current contract |
 | --- | --- |
 | Browser login | Google Identity Services popup or [Google redirect](docs/usage.md#google-web-redirect), Apple redirect, GitHub redirect or popup, and tenant-managed passwords. |
-| Native login | Google authorization code with PKCE on iOS/desktop; Credential Manager on Android. Native Apple sign-in on iOS. These paths return TAuth cookies. |
+| Native login | Google authorization code with PKCE on iOS/desktop; Credential Manager on Android. Native Apple sign-in on iOS. Apple browser sign-in with PKCE on Android. These paths return TAuth cookies. |
 | Application sessions | Short-lived HttpOnly session cookies, rotating refresh cookies, session restoration, and logout. |
 | Account lifecycle | Password signup, email verification, recovery, password changes, identity links, display-name changes, disablement, and erasure. |
 | Tenant isolation | Separate accounts, provider bindings, origins, keys, cookie names, sessions, and account policies. |

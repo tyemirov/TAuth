@@ -138,6 +138,9 @@ func (store *Store) integrationView(ctx context.Context, owner, id string) (reso
 	}
 	if methods.Apple {
 		view.AuthRoutes = append(view.AuthRoutes, "GET /auth/apple/start", "GET "+authkit.AppleCallbackPath, "POST "+authkit.AppleCallbackPath)
+		if len(file.AppleOAuth.AndroidRedirectURIs) > 0 {
+			view.AuthRoutes = append(view.AuthRoutes, "GET "+authkit.NativeAppleConfigPath, "POST "+authkit.AndroidAppleSessionsPath)
+		}
 	}
 	if methods.GitHub {
 		view.AuthRoutes = append(view.AuthRoutes, "GET "+tenants.GitHubStartPath, "GET "+tenants.GitHubCallbackPath)

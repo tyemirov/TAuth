@@ -3,7 +3,9 @@ package controlplane_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"path/filepath"
 	"testing"
 
@@ -47,5 +49,31 @@ func TestCanonicalProviderGrantCipherBoundary(t *testing.T) {
 	defer other.Close()
 	if _, err := other.OpenProviderGrant(binding, ciphertext); err == nil {
 		t.Fatal("provider ciphertext accepted another canonical key")
+	}
+
+	// A client receives an authorization code, so the code must not identify the server key.
+	codeBinding := `["apple_android_code","tenant-a","com.example.app:/apple","challenge"]`
+	code, err := store.SealAuthorizationCode(codeBinding, []byte("private-account"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDigest := sha256.Sum256(bytes.Repeat([]byte{7}, 32))
+	for _, private := range [][]byte{[]byte("private-account"), keyDigest[:], []byte(hex.EncodeToString(keyDigest[:])), []byte("key_id")} {
+		if bytes.Contains(code, private) {
+			t.Fatalf("authorization code disclosed %q", private)
+		}
+	}
+	opened, err := store.OpenAuthorizationCode(codeBinding, code)
+	if err != nil || string(opened) != "private-account" {
+		t.Fatalf("authorization code = %q %v", opened, err)
+	}
+	if _, err := store.OpenAuthorizationCode(`["apple_android_code","tenant-b","com.example.app:/apple","challenge"]`, code); err == nil {
+		t.Fatal("authorization code accepted a foreign binding")
+	}
+	if _, err := other.OpenAuthorizationCode(codeBinding, code); err == nil {
+		t.Fatal("authorization code accepted another canonical key")
+	}
+	if _, err := store.OpenProviderGrant(codeBinding, code); err == nil {
+		t.Fatal("authorization code opened as a stored provider grant")
 	}
 }

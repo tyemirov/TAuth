@@ -279,6 +279,7 @@ func TestConsoleReservedProviderRoutes(t *testing.T) {
 		for _, route := range []struct{ method, path string }{
 			{http.MethodGet, "/auth/apple/native/config"},
 			{http.MethodPost, "/auth/apple/native"},
+			{http.MethodPost, "/auth/apple/native/sessions"},
 			{http.MethodPost, "/auth/account/disable"},
 			{http.MethodPost, "/auth/account/erasures"},
 			{http.MethodPatch, "/auth/account"},

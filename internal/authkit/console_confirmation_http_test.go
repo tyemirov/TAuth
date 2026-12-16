@@ -239,7 +239,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 		t.Helper()
 		form := url.Values{"state": {location.Query().Get("state")}}
 		if providerError == "" {
-			form.Set("code", mintMockAppleIDToken(t, key, "fixture-key", config.AppleOAuth.ClientID, subject, "other@example.com", "", location.Query().Get("nonce")))
+			form.Set("code", mintMockAppleIDToken(t, key, "fixture-key", config.AppleOAuth.ClientID, subject, "other@example.com", location.Query().Get("nonce")))
 		} else {
 			form.Set("error", providerError)
 		}

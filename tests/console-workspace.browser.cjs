@@ -2453,6 +2453,10 @@ test(
       await page.$eval("#apple-native-clients", (node) => node.value),
       "com.example.native",
     );
+    assert.equal(
+      await page.$eval("#apple-android-redirects", (node) => node.value),
+      "com.example.native:/apple",
+    );
     assert.match(
       await page.$eval("#apple-key-state", (node) => node.textContent),
       /private key is saved/,
@@ -2939,6 +2943,7 @@ test(
       false,
     );
     await waitForText("apple-credentials-status", "Enter the Team ID");
+    await commit("#apple-android-redirects", "com.example.provider:/apple");
     await commit("#apple-team-id", "PROVIDERTM");
     await waitForText(
       "apple-credentials-status",
@@ -2962,6 +2967,7 @@ test(
         enabled: true,
         client_id: "com.example.provider",
         native_client_ids: [],
+        android_redirect_uris: ["com.example.provider:/apple"],
         team_id: "PROVIDERTM",
         key_id: "PROVIDER01",
         private_key: appleKey.trim(),

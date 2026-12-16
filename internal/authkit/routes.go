@@ -527,7 +527,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		contextGin.JSON(http.StatusOK, response)
 	})
 
-	router.GET("/auth/apple/native/config", func(contextGin *gin.Context) {
+	router.GET(NativeAppleConfigPath, func(contextGin *gin.Context) {
 		tenantID, resolved := resolveTenantIDRequired(contextGin, registry)
 		if !resolved {
 			logAuthError("auth.tenant.missing", errMissingTenantContext)
@@ -536,11 +536,20 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config := registry.Config(tenantID)
 		clientIDs := append([]string(nil), config.AppleOAuth.NativeClientIDs...)
-		if !config.AppleOAuth.signInEnabled() || len(clientIDs) == 0 {
+		platform := strings.ToLower(strings.TrimSpace(contextGin.Query("platform")))
+		if platform == "" {
+			platform = nativeApplePlatform
+		}
+		android := platform == androidApplePlatform && len(config.AppleOAuth.AndroidRedirectURIs) > 0
+		if !config.AppleOAuth.signInEnabled() || !android && (platform != nativeApplePlatform || len(clientIDs) == 0) {
 			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorNativeAppleLoginNotConfigured})
 			return
 		}
 		contextGin.Header("Cache-Control", "no-store")
+		if android {
+			writeAndroidAppleConfig(contextGin, config)
+			return
+		}
 		contextGin.JSON(http.StatusOK, nativeAppleConfigResponse{
 			ClientID:        clientIDs[0],
 			ClientIDs:       clientIDs,
@@ -550,10 +559,15 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		})
 	})
 
-	router.GET("/auth/apple/start", func(contextGin *gin.Context) {
+	androidCodes := androidAppleCodes{accounts: accountStore, nonces: nonces, clock: clock}
+	mountAndroidAppleSessions(router, registry, users, refreshTokens, androidCodes)
+
+	router.GET(appleStartPath, func(contextGin *gin.Context) {
 		loginPrivateHeaders(contextGin.Writer)
 		query, queryErr := url.ParseQuery(contextGin.Request.URL.RawQuery)
-		if queryErr != nil || !loginQueryValid(query, "tenant_id", "return_to") || query.Has("tenant_id") && strings.TrimSpace(query.Get("tenant_id")) == "" {
+		android, androidValid := parseAndroidAppleAuthorization(query)
+		if queryErr != nil || !androidValid || !loginQueryValid(query, "tenant_id", "return_to", androidRedirectURIField, androidStateField, androidChallengeField, androidChallengeMethodField) ||
+			query.Has("tenant_id") && strings.TrimSpace(query.Get("tenant_id")) == "" {
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 			return
 		}
@@ -578,7 +592,13 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleReturnToInvalid})
 			return
 		}
-		if returnTo != "" && (!config.TransportPolicy.IsHTTPS(contextGin.Request) || loginURLOrigin(config.AppleOAuth.RedirectURI) != "https://"+contextGin.Request.Host) {
+		if android.requested() && !android.registered(config) {
+			recordMetric(metricAuthLoginFailure)
+			logAuthWarning("auth.login.apple.invalid_redirect_uri", nil)
+			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAndroidRedirectURIInvalid})
+			return
+		}
+		if (returnTo != "" || android.requested()) && (!config.TransportPolicy.IsHTTPS(contextGin.Request) || loginURLOrigin(config.AppleOAuth.RedirectURI) != "https://"+contextGin.Request.Host) {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_callback_origin"})
 			return
@@ -609,7 +629,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			}
 			browserHash = hashOpaque(browserSecret)
 		}
-		stateToken, stateErr := createAppleOAuthState(clock, config, tenantID, nonceToken, returnTo, browserHash)
+		stateToken, stateErr := signAppleOAuthState(clock, config, appleOAuthState{TenantID: tenantID, Nonce: nonceToken, ReturnTo: returnTo, BrowserHash: browserHash, Android: android})
 		if stateErr != nil {
 			recordMetric(metricAuthLoginFailure)
 			logAuthError("auth.login.apple.state", stateErr)
@@ -657,7 +677,8 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			return
 		}
 		consoleAuthorization := statePayload.Console
-		if consoleAuthorization.Purpose == "" && statePayload.ReturnTo == "" && code == "" {
+		android := statePayload.Android
+		if consoleAuthorization.Purpose == "" && statePayload.ReturnTo == "" && !android.requested() && code == "" {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleCallbackInvalid})
 			return
@@ -677,13 +698,26 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				return
 			}
 		}
+		if android.requested() && !appleRedirect.callbackTrusted(config, request) {
+			recordMetric(metricAuthLoginFailure)
+			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleStateInvalid})
+			return
+		}
 		appleRedirect.setCookie(contextGin.Writer, cookies[0].Name, "", -1)
+		redirects := origin != "" || android.requested()
+		redirectError := func(reason string) {
+			if android.requested() {
+				android.returnResult(contextGin, androidResultError, reason)
+				return
+			}
+			redirectLoginError(contextGin.Writer, request, origin, reason)
+		}
 		fail := func(status int, code string) {
 			if consoleAuthorization.Purpose != "" {
 				redirectConsoleApple(contextGin, consoleAuthorization, consoleAppleFailed)
 				return
 			}
-			if origin != "" {
+			if redirects {
 				reason := redirectFailed
 				switch code {
 				case errorUserNotAllowed:
@@ -691,7 +725,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				case "invalid_nonce":
 					reason = redirectInvalid
 				}
-				redirectLoginError(contextGin.Writer, request, origin, reason)
+				redirectError(reason)
 				return
 			}
 			if code == "" {
@@ -722,7 +756,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				}
 				redirectConsoleApple(contextGin, consoleAuthorization, status)
 			} else {
-				redirectLoginError(contextGin.Writer, request, origin, reason)
+				redirectError(reason)
 			}
 			return
 		}
@@ -769,16 +803,21 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				fail(http.StatusInternalServerError, "")
 				return
 			}
+			// An unusable name must not stop a verified sign-in.
+			displayName, nameErr := appleCallbackDisplayName(request.Form.Get("user"))
+			if nameErr != nil {
+				logAuthWarning("auth.login.apple.user_name", nameErr)
+			}
 			providerIdentity := AccountProviderIdentity{
 				Provider:    accountProviderApple,
 				Subject:     identity.Subject,
 				UserEmail:   identity.Email,
-				DisplayName: identity.DisplayName,
+				DisplayName: displayName,
 			}
 			accountProfile, accountErr := accountStore.UpsertProviderAccount(contextGin.Request.Context(), statePayload.TenantID, providerIdentity)
 			if accountErr != nil {
 				recordMetric(metricAuthLoginFailure)
-				if origin != "" {
+				if redirects {
 					logAuthWarning("auth.login.apple.account_store", accountErr)
 					fail(http.StatusInternalServerError, "")
 				} else {
@@ -789,6 +828,18 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			if err := persistAppleLoginGrant(requestContext, accountStore, statePayload.TenantID, accountProfile.AccountID, identity, tokenResponse); err != nil {
 				logAuthError("auth.apple.grant_store", err)
 				fail(http.StatusServiceUnavailable, "")
+				return
+			}
+			if android.requested() {
+				// The browser must not receive the session. The application exchanges this code for it.
+				authorizationCode, codeErr := androidCodes.issue(requestContext, statePayload.TenantID, accountProfile.AccountID, android)
+				if codeErr != nil {
+					recordMetric(metricAuthLoginFailure)
+					logAuthError("auth.login.apple.android.code", codeErr)
+					fail(http.StatusInternalServerError, "")
+					return
+				}
+				android.returnResult(contextGin, androidResultCode, authorizationCode)
 				return
 			}
 			responsePayload, finalizeErr := finalizeAccountLoginPayload(contextGin, users, refreshTokens, clock, config, statePayload.TenantID, accountProfile)
@@ -892,8 +943,6 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": errorUserNotAllowed})
 			return
 		}
-		identity.DisplayName = inbound.FullName.displayName()
-
 		{
 			if accountStore == nil {
 				recordMetric(metricAuthLoginFailure)
@@ -905,7 +954,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				Provider:    accountProviderApple,
 				Subject:     identity.Subject,
 				UserEmail:   identity.Email,
-				DisplayName: identity.DisplayName,
+				DisplayName: inbound.FullName.displayName(),
 			}
 			accountProfile, accountErr := accountStore.UpsertProviderAccount(contextGin.Request.Context(), tenantID, providerIdentity)
 			if accountErr != nil {
