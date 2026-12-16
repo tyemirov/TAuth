@@ -207,15 +207,15 @@
                   class="configuration-group provider-group"
                   aria-labelledby="google-title"
                 >
-                  <label class="check provider-switch">
+                  <label class="check provider-switch provider-toggle">
                     <input
                       id="google-sign-in"
                       type="checkbox"
                       role="switch"
-                      aria-labelledby="google-title"
+                      aria-labelledby="google-switch-label google-title"
                       disabled
                     />
-                    Allow sign-in
+                    <span id="google-switch-label">Allow sign-in</span>
                   </label>
                   <details id="google-settings">
                     <summary><h3 id="google-title">Google sign-in</h3></summary>
@@ -247,9 +247,9 @@
                         id="password-sign-in"
                         type="checkbox"
                         role="switch"
-                        aria-labelledby="password-title"
+                        aria-labelledby="password-switch-label password-title"
                       />
-                      Allow sign-in
+                      <span id="password-switch-label">Allow sign-in</span>
                     </label>
                   </div>
                 </section>
@@ -258,17 +258,22 @@
                 class="configuration-group provider-group"
                 aria-labelledby="apple-title"
               >
-                <fieldset class="configuration-edits">
+                <p
+                  id="apple-settings-status"
+                  class="field-hint"
+                  role="status"
+                ></p>
+                <fieldset class="configuration-edits provider-toggle">
                   <label class="check provider-switch">
                     <input
                       id="apple-sign-in"
                       type="checkbox"
                       role="switch"
-                      aria-labelledby="apple-title"
+                      aria-labelledby="apple-switch-label apple-title"
                       aria-describedby="apple-settings-status"
                       disabled
                     />
-                    Allow sign-in
+                    <span id="apple-switch-label">Allow sign-in</span>
                   </label>
                 </fieldset>
                 <details id="apple-settings">
@@ -370,11 +375,6 @@
                     role="alert"
                   ></p>
                 </details>
-                <p
-                  id="apple-settings-status"
-                  class="field-hint"
-                  role="status"
-                ></p>
               </section>
               <fieldset class="configuration-edits">
                 <details

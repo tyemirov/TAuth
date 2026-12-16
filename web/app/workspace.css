@@ -657,26 +657,20 @@ pre {
 .provider-switch {
   min-height: 28px;
 }
-/* The switch shares the title row but stays outside the summary, so using it
-   does not toggle the details. */
+/* The switch floats beside the title but stays outside the summary, so using it
+   does not toggle the details. The summary box ends before the switch, and it
+   moves below the switch when the title does not fit. */
 .provider-group {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flow-root;
 }
-.provider-group > * {
-  grid-column: 1 / -1;
-}
-.provider-group > :first-child {
-  grid-area: 1 / 2;
-  align-self: start;
-  z-index: 1;
-}
-.provider-group > details {
-  grid-row: 1;
-  min-width: 0;
+.provider-toggle {
+  float: right;
+  margin-left: 0.75rem;
 }
 .provider-group summary {
-  line-height: 28px;
+  min-width: max-content;
+  overflow: hidden;
+  line-height: max(28px, 1.45em);
 }
 .provider-group h3 {
   display: inline;
@@ -736,7 +730,7 @@ input[role="switch"] {
   display: none;
 }
 #apple-settings-status {
-  margin: 0.35rem 0 0;
+  margin: 0 0 0.35rem;
 }
 #apple-settings-status:empty {
   display: none;
