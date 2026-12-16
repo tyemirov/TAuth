@@ -5,6 +5,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B169] (P1) Save console provider settings behind a compressing proxy
+  On December 16, 2026, the production console could not save an Android return address for a tenant. The form showed "Apple credentials are not saved yet. Retrying…" and each `PATCH` to the provider resource returned 412. The production Caddy site compresses responses longer than 512 bytes and adds the encoding name to the `ETag`. The console received `"configuration-1-zstd"`, sent it in `If-Match`, and TAuth expected `"configuration-1"`. Every management write that uses the ETag of a response that long had the same defect.
+  Requirements: Management clients must receive the exact `ETag` that TAuth sends. Stale revisions must still return 412.
+  Resolution: All `/api/management` responses use `Cache-Control: no-store, no-transform`, so a proxy does not compress them or change their `ETag`.
+  Validation: `TestManagementRevisionsPassThroughCompressingProxy` sends management requests through a proxy that compresses responses as Caddy does. It failed before the fix with `"configuration-1-gzip"` and passes after it. The pinned production Caddy image (v2.11.2) changed the `ETag` of a `no-store` response and kept the `ETag` of a `no-store, no-transform` response. The full `cmd/server` and `internal/controlplane` tests, `make test-console-browser`, and `make lint` passed. The fix was not tested in production.
+  Changed files: `internal/controlplane/http.go`, `internal/controlplane/management_http.go`, `cmd/server/management_proxy_test.go`, the management tests in `cmd/server/`, `docs/openapi.yaml`, and `docs/tenant-console-operations.md`.
+
 - [x] [B168] (P1) Store the user's name from the first Apple browser sign-in
   The F031 code review found that a person who first signs in with Apple on the website or Android gets an account that shows the email address as the name. Apple sends the name once, in the `user` form field of the callback. `bindAppleCallbackInbound` accepted that field, but TAuth did not read it. The callback took the name only from an ID token claim that Apple does not send. The tests passed because their ID tokens contained a `name` claim.
   Requirements: Read `name.firstName` and `name.lastName` from `user` for application sign-in. Limit the length of the stored name. Keep the stored name when a later authorization omits it. Malformed JSON or an unusable name must not stop a valid sign-in. Do not use the field for email or identity, because Apple does not sign it.
@@ -147,6 +154,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files: `internal/authkit` stores, `structured_subquery.go`, and their tests; the `internal/controlplane` models, `store.go`, `schema_order_test.go`, and deleted `schema.go`, `email_transport_bridge.go`, and `retention_audit.go`; `cmd/server/main.go`, `console.go`, and `management_test.go`; deleted `cmd/retentionaudit`; `deployment/migrations`; `Makefile`; `.mprlab/deploy/resources.yml`; `.mprlab/TENANT-CONSOLE.md`; `.mprlab/TERMINOLOGY.md`; `ARCHITECTURE.md`; and `docs/deployment.md`, `docs/application-subjects.md`, `docs/account-lifecycle.md`, and `docs/tenant-console-operations.md`.
 
 ## Improvements
+
+- [x] [I236] Put the password policy under Email and password
+  The Configuration form shows **Password policy** as a separate section after **Apple sign-in**, away from the sign-in method that uses it.
+  Requirements: **Email and password** is a disclosure heading like **Google sign-in** and **Apple sign-in**, and it contains the password policy. Its **Allow sign-in** switch stays visible in the title row and does not expand or collapse the section.
+  Resolution: The password policy fields moved into the **Email and password** details. The separate section and the unused `.provider-heading` styles are gone. The fields, their automatic saves, and the `password_policy` API are unchanged.
+  Validation: `make test-console-browser` passed. It covers the title opening and closing the policy fields, the switch position at desktop and 390-pixel widths and with enlarged text, the switch name, and automatic saves of the policy. A render at 900 and 390 pixels shows the fields under **Email and password**.
+  Changed files: `web/app/index.html`, `web/app/workspace.css`, `tests/console-workspace.browser.cjs`, and `docs/tenant-console-operations.md`.
 
 - [x] [I235] Make the tenant console provider titles expandable
   The Google and Apple sections show a title and then a separate credentials disclosure that holds everything in the section.
