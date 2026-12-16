@@ -62,7 +62,7 @@ func TestConsoleIntegrationAndKeyExport(t *testing.T) {
 		bearer.request("POST", path+"/key-exports", makeBody(), 403, "Authorization", "Bearer "+credential["token"].(string), "If-Match", activeHeaders.Get("ETag"), "Idempotency-Key", "bearer-export")
 		exported, exportHeaders := owner.request("POST", path+"/key-exports", makeBody(), 201, "If-Match", activeHeaders.Get("ETag"), "Idempotency-Key", "fresh-export")
 		key, ok := exported["session_key_base64"].(string)
-		if !ok || len(key) < 32 || exportHeaders.Get("Cache-Control") != "no-store" {
+		if !ok || len(key) < 32 || exportHeaders.Get("Cache-Control") != "no-store, no-transform" {
 			t.Fatal("export contract missing")
 		}
 		receipt, _ := owner.request("GET", exportHeaders.Get("Location"), nil, 200)

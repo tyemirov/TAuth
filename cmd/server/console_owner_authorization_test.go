@@ -266,7 +266,7 @@ func TestConsoleLinkedPasswordKeyExport(t *testing.T) {
 		export := func(id, receipt string, status int) map[string]any {
 			t.Helper()
 			result, headers := owner.request("POST", path+"/key-exports", map[string]any{"reauthentication_id": id}, status, "If-Match", etag, "Idempotency-Key", receipt)
-			if headers.Get("Cache-Control") != "no-store" {
+			if headers.Get("Cache-Control") != "no-store, no-transform" {
 				t.Fatal("key export response is cacheable")
 			}
 			return result
