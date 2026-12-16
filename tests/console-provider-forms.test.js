@@ -14,11 +14,11 @@ const unconfiguredDelivery = { invitationURL: '', keyConfigured: false, keySetup
 const configuredDelivery = { invitationURL: 'https://app.example.test/invite', keyConfigured: true, keySetupURL: 'https://pingwin.example.test/' };
 const deliveryValues = (overrides = {}) => ({ invitationURL: 'https://app.example.test/invite', apiKey: '', ...overrides });
 const returnURL = 'https://api.example.test/auth/apple/callback';
-const unconfiguredApple = { configured: false, clientID: '', nativeClientIDs: [], teamID: '', keyID: '', redirectURI: returnURL, keyConfigured: false };
-const configuredApple = { configured: true, clientID: 'com.example.web', nativeClientIDs: ['com.example.ios'], teamID: 'TEAM123456', keyID: 'KEY1234567', redirectURI: returnURL, keyConfigured: true };
+const unconfiguredApple = { configured: false, clientID: '', nativeClientIDs: [], androidRedirectURIs: [], teamID: '', keyID: '', redirectURI: returnURL, keyConfigured: false };
+const configuredApple = { configured: true, clientID: 'com.example.web', nativeClientIDs: ['com.example.ios'], androidRedirectURIs: ['com.example.app:/apple'], teamID: 'TEAM123456', keyID: 'KEY1234567', redirectURI: returnURL, keyConfigured: true };
 const key = '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----\n';
 const appleValues = (overrides = {}) => ({
-  clientID: 'com.example.web', nativeClientIDs: 'com.example.ios', teamID: 'TEAM123456', keyID: 'KEY1234567',
+  clientID: 'com.example.web', nativeClientIDs: 'com.example.ios', androidRedirectURIs: 'com.example.app:/apple', teamID: 'TEAM123456', keyID: 'KEY1234567',
   privateKey: '', ...overrides,
 });
 const noNulls = (value) => !JSON.stringify(value).includes('null');
@@ -71,7 +71,7 @@ test('the first Apple save enables Apple and sends every credential', async () =
   const result = applePatch(unconfiguredApple, appleValues({ nativeClientIDs: 'com.example.ios\n\ncom.example.mac\n', privateKey: key }));
   assert.equal(result.problem, null);
   assert.deepEqual(result.body, { apple: {
-    enabled: true, client_id: 'com.example.web', native_client_ids: ['com.example.ios', 'com.example.mac'],
+    enabled: true, client_id: 'com.example.web', native_client_ids: ['com.example.ios', 'com.example.mac'], android_redirect_uris: ['com.example.app:/apple'],
     team_id: 'TEAM123456', key_id: 'KEY1234567', private_key: key,
   } });
   assert.deepEqual(applePatch(unconfiguredApple, appleValues({ nativeClientIDs: '', privateKey: key })).body.apple.native_client_ids, []);
@@ -84,6 +84,14 @@ test('Apple changes send only changed fields and a replacement key', async () =>
   assert.deepEqual(applePatch(configuredApple, appleValues({ privateKey: key, keyID: 'NEXTKEY123' })).body, { apple: { key_id: 'NEXTKEY123', private_key: key } });
   assert.deepEqual(applePatch(configuredApple, appleValues({ nativeClientIDs: '' })).body, { apple: { native_client_ids: [] } });
   assert.equal(applePatch(configuredApple, appleValues({ nativeClientIDs: 'com.example.ios\ncom.example.ios' })).problem.field, 'apple-native-clients');
+  assert.deepEqual(applePatch(configuredApple, appleValues({ androidRedirectURIs: 'com.example.app:/apple\n\n com.example.next://sign-in/apple ' })).body,
+    { apple: { android_redirect_uris: ['com.example.app:/apple', 'com.example.next://sign-in/apple'] } });
+  assert.deepEqual(applePatch(configuredApple, appleValues({ androidRedirectURIs: '' })).body, { apple: { android_redirect_uris: [] } });
+  for (const address of ['https://app.example.com/apple', 'example:/apple', 'com.example.app:', 'com.example.app:/apple?next=1', 'com.example.app:/apple#done', 'com.example.app://user@host/apple', 'com.Example.app:/apple', 'com.example.app:/ap ple', 'com.example.app:/apple\ncom.example.app:/apple']) {
+    const { body, problem } = applePatch(configuredApple, appleValues({ androidRedirectURIs: address }));
+    assert.equal(body, null, address);
+    assert.equal(problem.field, 'apple-android-redirects', address);
+  }
   // TAuth derives the Return URL, so no Apple change sends it.
   assert.ok(!JSON.stringify(applePatch(configuredApple, appleValues({ clientID: 'com.example.next', privateKey: key })).body).includes('redirect_uri'));
 });
