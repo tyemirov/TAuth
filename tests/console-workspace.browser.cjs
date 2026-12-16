@@ -10,20 +10,34 @@ const os = require("node:os");
 
 const { googleScript } = require("./fixtures/console-google.cjs");
 
+// Chrome can drop a page's DevTools session when a navigation puts a page in
+// the back-forward cache. Puppeteer then waits for events that never arrive.
+const BACK_FORWARD_CACHE_OFF = "--disable-features=BackForwardCache";
+
+/**
+ * @param {import("node:test").TestContext} t
+ * @param {string[]} [extraArgs]
+ */
+async function launchConsoleBrowser(t, extraArgs = []) {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: [
+      "--no-sandbox",
+      "--no-proxy-server",
+      "--ignore-certificate-errors",
+      "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
+      ...extraArgs,
+    ],
+  });
+  t.after(() => browser.close());
+  return browser;
+}
+
 test(
   "owner invitation view sends, retries, and clears tenant-scoped state",
   { timeout: 30000 },
   async (t) => {
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--no-proxy-server",
-        "--ignore-certificate-errors",
-        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
-      ],
-    });
-    t.after(() => browser.close());
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -199,19 +213,93 @@ test(
 );
 
 test(
+  "browser Back restores the current palette from the back-forward cache",
+  { timeout: 30000 },
+  async (t) => {
+    const browser = await launchConsoleBrowser(t);
+    const restoredKey = "fixture.palette.restored";
+    const otherPageURL = process.env.TAUTH_CONSOLE_URL + "?palette-other-page";
+    const openConsole = async () => {
+      const page = await browser.newPage();
+      await page.setRequestInterception(true);
+      page.on("request", (request) => {
+        if (request.url().startsWith("https://accounts.google.com/")) {
+          void request.respond({
+            status: 200,
+            contentType: "text/javascript",
+            body: googleScript,
+          });
+        } else if (request.url() === otherPageURL) {
+          void request.respond({
+            status: 200,
+            contentType: "text/html",
+            body: `<script>
+              addEventListener("load", () => setTimeout(() => {
+                localStorage.setItem("tauth.console.palette", "forest-dark");
+                history.back();
+              }));
+            </script>`,
+          });
+        } else void request.continue();
+      });
+      await page.goto(process.env.TAUTH_CONSOLE_URL);
+      await page.waitForSelector(
+        'mpr-footer [data-mpr-theme-toggle="control"]',
+      );
+      return page;
+    };
+    // The observer never navigates, so it keeps its DevTools session while the
+    // restored page reports through localStorage.
+    const observer = await openConsole();
+    const page = await openConsole();
+    await page.evaluate(
+      (restoredKey, otherPageURL) => {
+        const root = document.documentElement;
+        if (root.dataset.tauthPalette !== "default") {
+          throw new Error("The console must open with the default palette");
+        }
+        window.addEventListener("pageshow", (event) => {
+          const report = () => {
+            if (root.dataset.tauthPalette !== "forest") {
+              setTimeout(report, 20);
+              return;
+            }
+            localStorage.setItem(
+              restoredKey,
+              JSON.stringify({
+                fromCache: event.persisted,
+                theme: root.dataset.mprTheme,
+                picker: document.querySelector(
+                  'mpr-footer [data-mpr-theme-toggle="control"]',
+                ).dataset.squareMode,
+              }),
+            );
+          };
+          report();
+        });
+        setTimeout(() => location.assign(otherPageURL));
+      },
+      restoredKey,
+      otherPageURL,
+    );
+    const restored = await observer.waitForFunction(
+      (key) => localStorage.getItem(key),
+      { polling: 50, timeout: 5000 },
+      restoredKey,
+    );
+    assert.deepEqual(JSON.parse(await restored.jsonValue()), {
+      fromCache: true,
+      theme: "dark",
+      picker: "forest-dark",
+    });
+  },
+);
+
+test(
   "owner workspace uses the real management service",
   { timeout: 60000 },
   async (t) => {
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--no-proxy-server",
-        "--ignore-certificate-errors",
-        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
-      ],
-    });
-    t.after(() => browser.close());
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -485,29 +573,6 @@ test(
     assert.equal(
       await page.$eval(paletteControl, (node) => node.dataset.squareMode),
       "default-light",
-    );
-    await page.evaluate(() => {
-      window.addEventListener("pageshow", (event) => {
-        window.paletteRestoredFromCache = event.persisted;
-      });
-    });
-    await page.goto(process.env.TAUTH_CONSOLE_URL + "?palette-other-page");
-    await page.waitForSelector(paletteControl);
-    await page.focus(paletteControl);
-    await page.keyboard.press("ArrowRight");
-    await page.goBack();
-    await page.waitForSelector(paletteControl);
-    assert.equal(
-      await page.evaluate(() => window.paletteRestoredFromCache),
-      true,
-    );
-    await page.waitForFunction(
-      () => document.documentElement.dataset.tauthPalette === "sunrise",
-      { timeout: 3000 },
-    );
-    assert.equal(
-      await page.$eval(paletteControl, (node) => node.dataset.squareMode),
-      "sunrise-light",
     );
     for (const event of ["focus", "pageshow", "visibilitychange"]) {
       await page.bringToFront();
@@ -1044,16 +1109,7 @@ test(
   "owner workspace creates an App and tenant and isolates a second owner",
   { timeout: 60000 },
   async (t) => {
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--no-proxy-server",
-        "--ignore-certificate-errors",
-        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
-      ],
-    });
-    t.after(() => browser.close());
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -2148,16 +2204,7 @@ test(
   "tenant sign-in switches and invitation setup follow the active tenant",
   { timeout: 30000 },
   async (t) => {
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--no-proxy-server",
-        "--ignore-certificate-errors",
-        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
-      ],
-    });
-    t.after(() => browser.close());
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
     const page = await browser.newPage();
     const tenantID = "another-app-browser";
     const endpoint = `${process.env.TAUTH_CONSOLE_API}/api/management/tenants/${tenantID}/configuration`;
@@ -2526,16 +2573,7 @@ test(
   "tenant owners save Apple credentials and invitation delivery from console forms",
   { timeout: 60000 },
   async (t) => {
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--no-proxy-server",
-        "--ignore-certificate-errors",
-        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
-      ],
-    });
-    t.after(() => browser.close());
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
     const keyDirectory = fs.mkdtempSync(
       path.join(os.tmpdir(), "tauth-apple-key-"),
     );
@@ -3053,16 +3091,7 @@ test(
   "tenant password policy persists automatically and clears without affecting another tenant",
   { timeout: 30000 },
   async (t) => {
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--no-proxy-server",
-        "--ignore-certificate-errors",
-        "--host-resolver-rules=MAP *.tauth.test 127.0.0.1, MAP *.customer.test 127.0.0.1",
-      ],
-    });
-    t.after(() => browser.close());
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
     const page = await browser.newPage();
     const errors = [];
     let configurationWrites = 0;
