@@ -22,6 +22,10 @@ import (
 
 const consolePrincipalContextKey = "management.console-principal"
 
+// managementCacheControl also forbids proxy compression. A proxy that compresses a response
+// changes its ETag, and TAuth rejects the changed value in If-Match with 412.
+const managementCacheControl = "no-store, no-transform"
+
 type consolePrincipal struct {
 	subject string
 	config  authkit.ServerConfig
@@ -110,7 +114,7 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 		return err
 	}
 	handler := func(ctx *gin.Context) {
-		ctx.Header("Cache-Control", "no-store")
+		ctx.Header("Cache-Control", managementCacheControl)
 
 		mutation := ctx.Request.Method != "GET" && ctx.Request.Method != "HEAD" && ctx.Request.Method != "OPTIONS"
 		var owner Owner

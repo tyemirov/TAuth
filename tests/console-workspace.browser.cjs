@@ -2366,6 +2366,12 @@ test(
     const switchLabel = (id) => `.provider-switch:has(#${id})`;
     const providers = [
       ["google-settings", "google-sign-in", "google-client", "Google sign-in"],
+      [
+        "password-settings",
+        "password-sign-in",
+        "password-minimum-length",
+        "Email and password",
+      ],
       ["apple-settings", "apple-sign-in", "apple-client-id", "Apple sign-in"],
     ];
     // A box check reports collapsed fields as visible; checkVisibility does not.
@@ -3262,7 +3268,7 @@ test(
         document.getElementById("tenant-id").textContent === "imported-browser",
     );
     await page.click('[data-section="configuration"]');
-    await page.$eval("#password-policy-settings", (node) => {
+    await page.$eval("#password-settings", (node) => {
       node.open = true;
     });
     assert.equal(

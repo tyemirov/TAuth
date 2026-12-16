@@ -260,8 +260,8 @@ account_management:
 				if response.StatusCode != status {
 					t.Fatalf("%s %s: got %d, want %d: %s", method, path, response.StatusCode, status, data)
 				}
-				if strings.HasPrefix(path, "/api/management") && response.Header.Get("Cache-Control") != "no-store" {
-					t.Fatal("management response is cacheable")
+				if strings.HasPrefix(path, "/api/management") && response.Header.Get("Cache-Control") != "no-store, no-transform" {
+					t.Fatal("management response permits caching or proxy changes")
 				}
 				var result map[string]any
 				if len(data) > 0 {

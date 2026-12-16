@@ -237,21 +237,54 @@
                   </details>
                 </section>
                 <section
-                  class="configuration-group"
+                  class="configuration-group provider-group"
                   aria-labelledby="password-title"
                 >
-                  <div class="provider-heading">
-                    <h3 id="password-title">Email and password</h3>
-                    <label class="check provider-switch">
+                  <label class="check provider-switch provider-toggle">
+                    <input
+                      id="password-sign-in"
+                      type="checkbox"
+                      role="switch"
+                      aria-labelledby="password-switch-label password-title"
+                    />
+                    <span id="password-switch-label">Allow sign-in</span>
+                  </label>
+                  <details id="password-settings">
+                    <summary>
+                      <h3 id="password-title">Email and password</h3>
+                    </summary>
+                    <h4 id="password-policy-title">Password policy</h4>
+                    <div
+                      class="policy-row"
+                      role="group"
+                      aria-labelledby="password-policy-title"
+                    >
+                      <label for="password-minimum-length"
+                        >Minimum characters</label
+                      >
                       <input
-                        id="password-sign-in"
-                        type="checkbox"
-                        role="switch"
-                        aria-labelledby="password-switch-label password-title"
+                        id="password-minimum-length"
+                        type="number"
+                        inputmode="numeric"
+                        min="0"
+                        max="1024"
+                        step="1"
+                        aria-describedby="password-policy-help"
                       />
-                      <span id="password-switch-label">Allow sign-in</span>
-                    </label>
-                  </div>
+                      <label class="check"
+                        ><input
+                          id="password-character-mix"
+                          type="checkbox"
+                        />Require uppercase, lowercase, a number, and a
+                        symbol</label
+                      >
+                    </div>
+                    <p id="password-policy-help">
+                      Leave the minimum blank and character requirements
+                      unchecked to accept any nonempty password. Changes apply
+                      when a password is created or changed.
+                    </p>
+                  </details>
                 </section>
               </fieldset>
               <section
@@ -393,38 +426,6 @@
                 </details>
               </section>
               <fieldset class="configuration-edits">
-                <details
-                  id="password-policy-settings"
-                  class="configuration-group"
-                >
-                  <summary>Password policy</summary>
-                  <div class="policy-row">
-                    <label for="password-minimum-length"
-                      >Minimum characters</label
-                    >
-                    <input
-                      id="password-minimum-length"
-                      type="number"
-                      inputmode="numeric"
-                      min="0"
-                      max="1024"
-                      step="1"
-                      aria-describedby="password-policy-help"
-                    />
-                    <label class="check"
-                      ><input
-                        id="password-character-mix"
-                        type="checkbox"
-                      />Require uppercase, lowercase, a number, and a
-                      symbol</label
-                    >
-                  </div>
-                  <p id="password-policy-help">
-                    Leave the minimum blank and character requirements unchecked
-                    to accept any nonempty password. Changes apply when a
-                    password is created or changed.
-                  </p>
-                </details>
                 <details id="session-settings" class="configuration-group">
                   <summary>Session settings</summary>
                   <div class="lifetime-fields">

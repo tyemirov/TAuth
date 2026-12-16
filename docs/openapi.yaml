@@ -5,7 +5,8 @@ info:
   description: >-
     OAuth authorization and owner-scoped tenant management. Management collections
     use ascending ID order, limit from 1 through 100 (default 50), and cursor from
-    the previous next_cursor. All management responses use no-store. Cookie
+    the previous next_cursor. All management responses use Cache-Control no-store,
+    no-transform, so a proxy cannot cache them or change their ETag. Cookie
     mutations require the exact console Origin and X-TAuth-CSRF value 1.
     Missing preconditions return 428. Stale preconditions return 412. Changed
     idempotency payloads return 409. Invalid activation returns a typed error
@@ -714,7 +715,7 @@ paths:
                 revision: {type: integer, minimum: 1}
       responses:
         "201":
-          description: Recorded result for fixed HTTPS probes of the verified active API destination. Responses use no-store.
+          description: Recorded result for fixed HTTPS probes of the verified active API destination. Responses use no-store, no-transform.
           headers:
             Location: {schema: {type: string}}
           content:
@@ -826,7 +827,7 @@ paths:
         "200":
           description: The addressed resource.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -856,7 +857,7 @@ paths:
         "200":
           description: The addressed resource.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -879,9 +880,9 @@ paths:
       security: [{ConsoleSession: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Individual App reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Individual App reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -902,9 +903,9 @@ paths:
             schema: {$ref: "#/components/schemas/AppCreate"}
       responses:
         "201":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Individual App reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Individual App reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -924,9 +925,9 @@ paths:
       security: [{ConsoleSession: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Individual App reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Individual App reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -947,9 +948,9 @@ paths:
             schema: {$ref: "#/components/schemas/AppPatch"}
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Individual App reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Individual App reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -973,9 +974,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -996,9 +997,9 @@ paths:
             schema: {$ref: "#/components/schemas/TenantCreate"}
       responses:
         "201":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1018,9 +1019,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1041,9 +1042,9 @@ paths:
             schema: {$ref: "#/components/schemas/TenantPatch"}
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1063,9 +1064,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1093,9 +1094,9 @@ paths:
             schema: {$ref: "#/components/schemas/TenantConfigurationInput"}
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1118,9 +1119,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: Provider settings with Cache-Control no-store and the current configuration ETag.
+          description: Provider settings with Cache-Control no-store, no-transform and the current configuration ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             ETag: {schema: {type: string}}
           content:
             application/json:
@@ -1156,7 +1157,7 @@ paths:
         "200":
           description: The saved draft or unchanged no-op representation. No keys are returned.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             ETag: {schema: {type: string}}
           content:
             application/json:
@@ -1181,9 +1182,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1204,9 +1205,9 @@ paths:
             schema: {$ref: "#/components/schemas/OriginProofInput"}
       responses:
         "201":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1238,9 +1239,9 @@ paths:
             schema: {$ref: "#/components/schemas/EmptyInput"}
       responses:
         "201":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1267,9 +1268,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1292,9 +1293,9 @@ paths:
             schema: {$ref: "#/components/schemas/ActivationInput"}
       responses:
         "201":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1318,9 +1319,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1347,9 +1348,9 @@ paths:
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       responses:
         "200":
-          description: The resource or cursor page. Responses have Cache-Control no-store. Creation includes Location. Tenant and configuration reads include ETag.
+          description: The resource or cursor page. Responses have Cache-Control no-store, no-transform. Creation includes Location. Tenant and configuration reads include ETag.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
             Location: {schema: {type: string}}
             ETag: {schema: {type: string}}
           content:
@@ -1376,9 +1377,9 @@ paths:
           schema: {type: string, maxLength: 128}
       responses:
         "200":
-          description: Account directory page. Responses have Cache-Control no-store.
+          description: Account directory page. Responses have Cache-Control no-store, no-transform.
           headers:
-            Cache-Control: {schema: {type: string, const: no-store}}
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
           content:
             application/json:
               schema:
@@ -1433,7 +1434,7 @@ paths:
             Location:
               schema: {type: string, const: /api/management/owner-account}
             Cache-Control:
-              schema: {type: string, const: no-store}
+              schema: {type: string, const: "no-store, no-transform"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/OwnerAccount"}
@@ -2028,7 +2029,7 @@ components:
       description: The current owner account.
       headers:
         Cache-Control:
-          schema: {type: string, const: no-store}
+          schema: {type: string, const: "no-store, no-transform"}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/OwnerAccount"}
@@ -2036,7 +2037,7 @@ components:
       description: The management request failed.
       headers:
         Cache-Control:
-          schema: {type: string, const: no-store}
+          schema: {type: string, const: "no-store, no-transform"}
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ManagementError"}
