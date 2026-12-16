@@ -142,9 +142,9 @@ Native iOS apps use the system Sign in with Apple sheet:
 
 Android apps use the browser exchange in section 3.5 and finish in the app:
 
-1. The app sends `GET /auth/apple/start` a registered `redirect_uri`, its own `state`, and a PKCE S256 challenge. TAuth puts these values in its signed Apple state. Apple does not receive them as parameters.
+1. The app sends `GET /auth/apple/start` a registered `redirect_uri`, its own `state`, and a PKCE S256 challenge. TAuth puts these values in its signed Apple state. The state is not encrypted, so Apple and the browser can read them.
 2. The callback verifies Apple's response, resolves the account, and stores the provider grant. It does not create a session in the browser.
-3. TAuth returns a one-time code to the registered app address. `androidAppleCodes` seals the internal account ID, a single-use nonce, and a 60-second expiry with the provider grant cipher. The seal binds the code to the tenant, redirect URI, and PKCE challenge.
+3. TAuth returns a one-time code to the registered app address. `androidAppleCodes` seals the internal account ID, a single-use nonce, and a 60-second expiry with the server encryption key. The code does not identify that key. The seal binds the code to the tenant, redirect URI, and PKCE challenge.
 4. The app posts the code and verifier to `/auth/apple/native/sessions`. TAuth opens the code, consumes its nonce, checks the current account state, and issues the normal cookies in the app's cookie jar.
 
 Cancellation and provider failures return an error code and the app's `state` to the same address. TAuth returns an HTTP error directly when the state, browser cookie, callback origin, or registered address is invalid.
@@ -163,6 +163,7 @@ Apple login is tenant-enabled with `apple_oauth.enabled: true`. It uses a provid
 6. `allowed_users` applies to the Apple email the same way it applies to Google and password login.
 7. Resolve the verified Apple subject through its stored provider binding to the persistent account.
    Keep the same public user ID in either account-management state.
+   Store the name from Apple's unsigned `user` form field. Apple sends it only at the first authorization.
 8. Store the encrypted refresh token before session cookie creation.
 9. Issue the session JWT and refresh cookie with the shared finalizer.
 
