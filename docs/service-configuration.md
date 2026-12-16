@@ -86,6 +86,7 @@ A configured user removed from `password_auth.users` cannot authenticate after r
 Browser Apple login requires `apple_oauth.enabled`, a Services ID, Team ID, Key ID, private key, and callback URI.
 The private key uses PKCS8 ECDSA format.
 Native Apple clients use `native_client_ids`.
+Android apps use `android_redirect_uris`.
 
 Account management requires the complete `email_delivery` block for email challenges.
 Persistent identity is independent of `account_management.enabled`.
@@ -268,6 +269,7 @@ Rules enforced at the tenant configuration boundary:
 - `google_native_client_id` and `google_native_clients` enable the native Google endpoints. Each native Google client ID must be unique across tenants.
 - `google_native_clients[].acquisition_flow` defaults to `authorization_code` for all platforms, including Android. Explicit `google_credential_manager` requires Android and rejects `redirect_uris`; its `client_id` is the server/Web OAuth audience, which can match this tenant’s `google_web_client_id`. Configure the Android package and signing certificate separately in Google. Discovery returns the effective `acquisition_flow` at the response and client levels.
 - `apple_oauth.enabled` configures Apple for browser sign-in and provider lifecycle operations. `apple_oauth.native_client_ids` adds native Apple sign-in. Each native Apple client ID must be unique across tenants.
+- `apple_oauth.android_redirect_uris` adds Apple sign-in for Android apps. List each exact app return address, such as `com.example.app:/apple`. The scheme must contain a period. TAuth rejects web addresses, userinfo, queries, fragments, and duplicates.
 - Enabled Apple providers require a Services ID, Team ID, and Key ID. They also require a PKCS8 ECDSA private key and an HTTPS callback URI.
 - Durations use Go's `time.ParseDuration` syntax, for example `15m` or `720h`. Zero or negative values are invalid.
 - `cookie_domain` can be blank for host-only cookies. A specified value must be a valid registrable domain, for example `.example.com`.

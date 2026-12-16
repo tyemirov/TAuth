@@ -404,6 +404,8 @@ apple_oauth:
   client_id: "com.example.web"
   native_client_ids:
     - "com.example.app"
+  android_redirect_uris:
+    - "com.example.app:/apple"
   team_id: "APPLETEAMID"
   key_id: "APPLEKEYID"
   private_key: "${APPLE_PRIVATE_KEY_PEM}"
@@ -487,6 +489,62 @@ TAuth stores the encrypted refresh grant before it issues a session.
 It consumes the nonce once and applies the tenant allowlist and account-management policy.
 
 Apple returns `credential.fullName` only during the first authorization. Send all available components so TAuth can store the display name.
+
+Android has no system control for Sign in with Apple. An Android app opens TAuth's browser flow and receives a one-time code. Apple sees the same web sign-in as for a website. The app and TAuth use PKCE to connect the browser result to the app that started it.
+
+Register each app return address in `android_redirect_uris`. Use the app's package name as the URI scheme, for example `com.example.app:/apple`. The scheme must contain a period. Set `enable_tenant_header_override: true` for the app's direct requests.
+
+1. Call `GET /auth/apple/native/config?platform=android` with `X-TAuth-Tenant`.
+2. Create a PKCE verifier and a `state` value. Encode 32 random bytes for each value as base64url without padding.
+3. Open `authorization_endpoint` in a system browser tab. Send `tenant_id`, `redirect_uri`, `state`, `code_challenge`, and `code_challenge_method=S256`.
+4. When the app receives its return address, compare `state` with the value from step 2. Ignore the result if the values differ.
+5. If the address contains `error`, show the matching [sign-in error](#browser-sign-in-errors).
+6. Post `code`, `code_verifier`, and `redirect_uri` to `/auth/apple/native/sessions` within 60 seconds.
+7. Keep the returned TAuth cookies in the native cookie jar.
+
+An Expo Android client uses `expo-web-browser` for steps 3 and 4:
+
+```ts
+import * as WebBrowser from "expo-web-browser";
+
+const query = new URLSearchParams({
+  tenant_id: tenantId,
+  redirect_uri: redirectUri,
+  state,
+  code_challenge: codeChallenge,
+  code_challenge_method: "S256",
+});
+const result = await WebBrowser.openAuthSessionAsync(
+  `${config.authorization_endpoint}?${query}`,
+  redirectUri,
+);
+if (result.type !== "success") {
+  return;
+}
+const returned = new URL(result.url).searchParams;
+if (returned.get("state") !== state) {
+  throw new Error("The sign-in result belongs to another request");
+}
+if (returned.has("error")) {
+  throw new Error(`TAuth did not complete Apple login: ${returned.get("error")}`);
+}
+
+const response = await fetch(`${tauthBaseUrl}/auth/apple/native/sessions`, {
+  method: "POST",
+  credentials: "include",
+  headers: {
+    "Content-Type": "application/json",
+    "X-TAuth-Tenant": tenantId,
+  },
+  body: JSON.stringify({
+    code: returned.get("code"),
+    code_verifier: codeVerifier,
+    redirect_uri: redirectUri,
+  }),
+});
+```
+
+TAuth does not set session cookies in the browser during an Android sign-in. An Android user gets the same public user ID as on iOS and the website when the App ID and the Services ID are grouped at Apple.
 
 ### 5.5 Email/password accounts
 
@@ -797,7 +855,7 @@ Verifies a Google ID token obtained through the discovered native acquisition fl
 
 ### 6.2b.1 `GET /auth/apple/native/config`
 
-Returns the native Apple metadata for the resolved tenant.
+Returns the native Apple metadata for the resolved tenant. Select `?platform=ios` or `?platform=android`. The default is `ios`.
 
 - **Server config**: set `enable_tenant_header_override: true` for native clients.
 - **Headers**: send `X-TAuth-Tenant` when the request does not include a browser `Origin`.
@@ -814,8 +872,20 @@ Returns the native Apple metadata for the resolved tenant.
   }
   ```
 
+  With `platform=android`:
+
+  ```json
+  {
+    "platform": "android",
+    "redirect_uris": ["com.example.app:/apple"],
+    "authorization_endpoint": "https://auth.example.com/auth/apple/start",
+    "pkce_required": true,
+    "code_challenge_methods_supported": ["S256"]
+  }
+  ```
+
 - **Errors**:
-  - `404` with `error: "native_apple_login_not_configured"` when the tenant has no native Apple clients
+  - `404` with `error: "native_apple_login_not_configured"` when the tenant has no settings for the platform
   - tenant-resolution failures when no `Origin` or `X-TAuth-Tenant` can resolve a tenant
 
 ### 6.2b.2 `POST /auth/apple/native`
@@ -857,19 +927,51 @@ Verifies an Apple ID token from the native iOS sign-in sheet and mints the stand
   - `401` with `error: "invalid_apple_token"` or `error: "invalid_nonce"` for failed verification
   - `403` with `error: "user_not_allowed"` when `allowed_users` rejects the Apple email
 
+### 6.2b.3 `POST /auth/apple/native/sessions`
+
+Exchanges the one-time code from an Android sign-in for the standard session cookies.
+
+- **Headers**: send `X-TAuth-Tenant` when the request does not include a browser `Origin`.
+- **Request body**:
+
+  ```json
+  {
+    "code": "<code_from_the_return_address>",
+    "code_verifier": "<pkce_verifier>",
+    "redirect_uri": "com.example.app:/apple"
+  }
+  ```
+
+- **Validation**:
+  - the code must be unused and less than 60 seconds old
+  - the tenant, `redirect_uri`, and PKCE challenge must match the start request
+  - the account must be active
+
+- **Response**: `200 OK` with the same profile payload and cookies as other login endpoints
+- **Errors**:
+  - `400` with `error: "invalid_json"` for a malformed body or an unknown field
+  - `400` with `error: "invalid_request"` for a missing code or a malformed verifier
+  - `400` with `error: "invalid_redirect_uri"` when the tenant does not register the address
+  - `401` with `error: "invalid_authorization_code"` for a malformed, expired, used, or mismatched code
+  - `403` with `error: "account_not_active"` or `error: "account_disabled"` for an inactive account
+  - `404` with `error: "native_apple_login_not_configured"` when the tenant has no Android redirect URIs
+  - `503` when TAuth cannot verify the code
+
 ### 6.2c `GET /auth/apple/start`
 
 Starts a Sign in with Apple redirect for a tenant that enables `apple_oauth`.
 
 - Supply `tenant_id` when the browser `Origin` cannot identify one tenant. An optional `return_to` must be an absolute HTTPS URL on a configured frontend origin. An `Origin` header, when present, must match that origin.
 - For a return to the application, start on the HTTPS host registered for the Apple callback. Keep the decoded `return_to` within 4,096 bytes. TAuth also checks that the signed state fits the 8,192-byte callback limit before redirecting to Apple.
+- An Android app sends `redirect_uri`, `state`, `code_challenge`, and `code_challenge_method=S256` together and omits `return_to`. The `redirect_uri` must exactly match an entry in `android_redirect_uris`. The app must start on the HTTPS callback host. TAuth keeps these values in its signed state and does not send them to Apple.
 - **Response**: `302 Found` to Apple’s authorization endpoint.
 - **Errors**:
   - `404` with `error: "apple_login_not_configured"` when the tenant has not enabled Apple login
   - `400` with `error: "missing_tenant"` when neither `Origin`, tenant override, nor `tenant_id` can resolve a tenant
-  - `400` with `error: "invalid_request"` when the query is malformed, repeats a parameter, contains a blank `tenant_id`, or contains a parameter other than `tenant_id` and `return_to`
+  - `400` with `error: "invalid_request"` when the query is malformed, repeats a parameter, contains a blank `tenant_id`, contains an unknown parameter, or has incomplete or malformed Android values
+  - `400` with `error: "invalid_redirect_uri"` when the tenant does not register the Android address
   - `400` with `error: "invalid_return_to"` when the destination fails validation or the signed state exceeds the limit
-  - `400` with `error: "invalid_callback_origin"` when the start request with `return_to` uses a different host or an insecure connection
+  - `400` with `error: "invalid_callback_origin"` when the start request with `return_to` or `redirect_uri` uses a different host or an insecure connection
   - `400` with `error: "https_required"` when the tenant disallows insecure HTTP and the start request is not HTTPS
 
 ### 6.2d `GET` or `POST /auth/apple/callback`
@@ -885,7 +987,8 @@ Completes the Sign in with Apple authorization-code flow and mints the standard 
   - the ID token `nonce` claim must match the nonce issued at `/auth/apple/start`
   - the ID token must include a verified email and pass any `allowed_users` allowlist
 - With a validated `return_to`, TAuth sets cookies and returns `303 See Other` to that URL on success. [Browser sign-in errors](#browser-sign-in-errors) return to the frontend root.
-- Without `return_to`, success returns `200 OK` with the same profile and cookies as `POST /auth/google`. Direct error responses include the following cases.
+- For an Android start, TAuth sets no session cookies. It returns `303 See Other` to the registered `redirect_uri` with `state` and either a one-time `code` or an `error` from the [sign-in error list](#browser-sign-in-errors). The callback must reach the registered HTTPS host, and any `Origin` must match the Apple authorization origin. If the state, browser cookie, or address is invalid, TAuth returns an HTTP error directly.
+- Without `return_to` or an Android address, success returns `200 OK` with the same profile and cookies as `POST /auth/google`. Direct error responses include the following cases.
   - `400` with `error: "invalid_apple_callback"` for missing callback fields
   - `401` with `error: "invalid_state"` for invalid state
   - `401` with `error: "invalid_apple_token"` for token exchange or ID-token validation failures
@@ -1236,7 +1339,8 @@ Use this checklist when integrating:
 - **403 from `/auth/google` with `user_not_allowed`** – The email is not listed under the tenant’s `allowed_users` allowlist (or the list is empty).
 - **404 from `/auth/apple/start` with `apple_login_not_configured`** – Add an enabled `apple_oauth` block to the resolved tenant.
 - **401 from `/auth/apple/callback` with `invalid_state` or `invalid_apple_token`** – Confirm the callback URL matches the Apple Services ID, the tenant has the correct Services ID client, Team ID, Key ID, and private key, and the user completed the original `/auth/apple/start` redirect without reusing an old URL.
-- **404 from `/auth/apple/native/config` with `native_apple_login_not_configured`** – Add the iOS App ID to `apple_oauth.native_client_ids` for the resolved tenant.
+- **404 from `/auth/apple/native/config` with `native_apple_login_not_configured`** – Add the iOS App ID to `apple_oauth.native_client_ids` for the resolved tenant. For `platform=android`, add the app return address to `apple_oauth.android_redirect_uris`.
+- **401 from `/auth/apple/native/sessions` with `invalid_authorization_code`** – Start sign-in again. Send the code once, within 60 seconds, with the original verifier and redirect URI.
 - **401 from `/auth/apple/native` with `invalid_apple_token` or `invalid_nonce`** – Confirm that the iOS App ID audience is configured. Send a fresh TAuth nonce in the Apple request and TAuth exchange.
 - **Google rejects the client or TAuth rejects the token** – Confirm:
   - The OAuth client type is **Web**.
