@@ -2381,7 +2381,8 @@ test(
       page.evaluate(
         (detailsID, toggleID) => {
           const bounds = (node) => node.getBoundingClientRect();
-          const title = bounds(document.querySelector(`#${detailsID} h3`));
+          const summary = document.querySelector(`#${detailsID} > summary`);
+          const title = bounds(summary.querySelector("h3"));
           const control = bounds(
             document.getElementById(toggleID).closest("label"),
           );
@@ -2389,7 +2390,8 @@ test(
             offset: Math.abs(
               (title.top + title.bottom - control.top - control.bottom) / 2,
             ),
-            gap: control.left - title.right,
+            gap: control.left - bounds(summary).right,
+            below: title.top - control.bottom,
             right: control.right,
           };
         },
@@ -2413,12 +2415,34 @@ test(
           await waitForShown(toggle, true);
           const row = await titleRow(details, toggle);
           assert.ok(row.offset <= 1, `${title} row offset ${row.offset}`);
-          assert.ok(row.gap > 0, `${title} overlaps its switch`);
+          assert.ok(row.gap >= 0, `${title} overlaps its switch`);
           assert.ok(row.right <= viewport.width);
         }
       }
+      // Enlarged text moves the title below the switch instead of under it.
+      const setTextSize = (size) =>
+        page.evaluate((value) => {
+          document.documentElement.style.fontSize = value;
+        }, size);
+      await setTextSize("30px");
+      const enlarged = await titleRow(details, toggle);
+      assert.ok(
+        enlarged.gap >= 0 || enlarged.below >= 0,
+        `${title} overlaps its switch with enlarged text`,
+      );
+      await setTextSize("");
       await page.setViewport(desktop);
     }
+    // The expander and the switch are separate controls with separate names.
+    for (const [name, id] of [
+      ["Allow sign-in Google sign-in", "google-sign-in"],
+      ["Allow sign-in Email and password", "password-sign-in"],
+      ["Allow sign-in Apple sign-in", "apple-sign-in"],
+    ])
+      assert.equal(
+        await page.$eval(`::-p-aria(${name})`, (node) => node.id),
+        id,
+      );
     await page.click("#apple-settings > summary");
     await page.waitForFunction(
       () =>
@@ -2595,12 +2619,27 @@ test(
       policy: { google: false, apple: false, password: true },
       providers: ["password"],
     });
-    // A load failure stays visible while the Apple details are collapsed.
+    // A load failure stays next to the Apple title in both states.
     failProviderReads = true;
     await page.reload();
     await waitForText("apple-settings-status", "could not load");
     assert.equal(await isOpen("apple-settings"), false);
-    await waitForShown("apple-settings-status", true);
+    for (const open of [false, true]) {
+      if (open) await page.click("#apple-settings > summary");
+      await waitForShown("apple-client-id", open);
+      await waitForShown("apple-settings-status", true);
+      const distance = await page.evaluate(() => {
+        const bounds = (id) =>
+          document.getElementById(id).getBoundingClientRect();
+        return (
+          bounds("apple-title").top - bounds("apple-settings-status").bottom
+        );
+      });
+      assert.ok(
+        distance >= 0 && distance < 20,
+        `Load failure is ${distance}px above the Apple title`,
+      );
+    }
     failProviderReads = false;
     await page.reload();
     await page.waitForSelector("#apple-sign-in:not([disabled])", {
