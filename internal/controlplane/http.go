@@ -40,7 +40,7 @@ func Mount(router *gin.Engine, store *Store, config authkit.ServerConfig, sessio
 		})
 	})
 	handler := func(ctx *gin.Context) {
-		ctx.Header("Cache-Control", "no-store")
+		ctx.Header("Cache-Control", managementCacheControl)
 		fail := func(status int, code string) {
 			ctx.AbortWithStatusJSON(status, gin.H{"code": code, "message": code, "request_id": newID()})
 		}
@@ -146,7 +146,7 @@ func Mount(router *gin.Engine, store *Store, config authkit.ServerConfig, sessio
 	router.HEAD(AccountsPath, handler)
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		router.Handle(method, AccountsPath, func(ctx *gin.Context) {
-			ctx.Header("Cache-Control", "no-store")
+			ctx.Header("Cache-Control", managementCacheControl)
 			ctx.Header("Allow", "GET, HEAD, OPTIONS")
 			ctx.AbortWithStatus(http.StatusMethodNotAllowed)
 		})
@@ -156,7 +156,7 @@ func Mount(router *gin.Engine, store *Store, config authkit.ServerConfig, sessio
 	router.PUT(OwnerPath, handler)
 	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodDelete} {
 		router.Handle(method, OwnerPath, func(ctx *gin.Context) {
-			ctx.Header("Cache-Control", "no-store")
+			ctx.Header("Cache-Control", managementCacheControl)
 			ctx.Header("Allow", "GET, HEAD, PUT, OPTIONS")
 			ctx.AbortWithStatusJSON(http.StatusMethodNotAllowed, gin.H{"code": "management.method_not_allowed", "message": "Method is not allowed.", "request_id": newID()})
 		})
