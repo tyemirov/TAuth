@@ -641,15 +641,6 @@ pre {
 .provider-group > details[open] > summary {
   margin-bottom: 0.55rem;
 }
-.provider-heading {
-  display: flex;
-  min-height: 28px;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.75rem;
-}
-.provider-heading h3,
 .provider-group h3,
 .provider-switch {
   margin: 0;
@@ -704,6 +695,9 @@ input[role="switch"] {
 }
 .policy-row label {
   margin: 0;
+}
+#password-policy-title {
+  margin-top: 0;
 }
 #password-minimum-length {
   width: 5.5rem;
