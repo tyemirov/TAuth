@@ -183,7 +183,7 @@ admin:
 
 `PUT /api/management/owner-account` returns `201` for creation and `200` for an identical retry.
 `GET /api/management/owner-account` returns the current owner or `404` before provision.
-Both resources use `Cache-Control: no-store`.
+Both resources use `Cache-Control: no-store, no-transform`.
 Owner deletion fails while owned tenants exist.
 
 ## Acceptance records
@@ -217,7 +217,7 @@ F010 adds owner resources under `/api/management/tenants`.
 The [OpenAPI document](openapi.yaml) defines the request and response fields.
 All cookie requests require the exact console Origin. Mutations also require `X-TAuth-CSRF: 1`.
 Send JSON with `Content-Type: application/json`.
-Responses use `Cache-Control: no-store`. CORS exposes `ETag` and `Location`.
+Responses use `Cache-Control: no-store, no-transform`. A proxy that compresses a response changes its `ETag`, and TAuth rejects the changed value with `412`. The `no-transform` directive prevents that compression. CORS exposes `ETag` and `Location`.
 
 Create an App with `POST /api/management/apps` and its `name`.
 Create an active tenant with `app_id`, `name`, `application_origin`, and `google_web_client_id`.
@@ -254,7 +254,7 @@ Session lifetimes range from one minute through one hour. Refresh lifetimes cann
 
 ### Password policy
 
-Select a tenant, open **Configuration**, and expand **Password policy**. The console automatically saves valid edits in a configuration revision.
+Select a tenant, open **Configuration**, and expand **Email and password**. The console automatically saves valid edits in a configuration revision.
 The `password_policy` object accepts `minimum_length` from zero through 1024 Unicode code points and an optional `require_character_mix` flag for uppercase, lowercase, a digit, and punctuation or a symbol.
 An empty policy accepts any nonempty password exactly as entered. Omit `password_policy` from Configuration PUT to preserve it, or send `{}` to remove its requirements.
 The console owns this setting. TAuth preserves it when a provisioning contribution changes other configuration. A contribution containing a policy is invalid.
@@ -479,7 +479,7 @@ The service authorizes each selected tenant before its details appear.
 
 Configuration shows **Application** and each sign-in method in separate rows. The Application row contains frontend origins, the customer API origin, and local development settings.
 The **Google sign-in**, **Email and password**, and **Apple sign-in** rows each show their **Allow sign-in** switch. Expand **Google sign-in** for the web client ID and the authorized JavaScript origins. Expand **Apple sign-in** for the Apple form, which shows whether a private key is saved. **Invitations** contains delivery setup, invitation sending, and the invitation list.
-Google sign-in, Apple sign-in, password policy, session settings, and browser and backend integration stay collapsed until selected. A session validation error expands its settings.
+Google sign-in, email and password, Apple sign-in, session settings, and browser and backend integration stay collapsed until selected. A session validation error expands its settings.
 Browser and backend integration contains code examples, session-key export, and setup checks.
 Valid Configuration edits apply automatically unless the tenant is suspended.
 App and tenant names persist automatically. The name is the only inline metadata input.
@@ -554,7 +554,7 @@ An expired or consumed transaction, different owner or tenant, or changed active
 
 Provisioning credentials cannot create or read authentication transactions or key exports.
 
-The first successful export response contains `session_key_base64` and uses `Cache-Control: no-store`.
+The first successful export response contains `session_key_base64` and uses `Cache-Control: no-store, no-transform`.
 The resource Location, audit event, and idempotent retry contain metadata only.
 If the first response is lost, start a new authentication transaction.
 The workspace clears the displayed key on dismissal, expiry, tenant change, page exit, or logout.
