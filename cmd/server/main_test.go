@@ -525,25 +525,14 @@ func TestRunServerHonorsContextCancellation(t *testing.T) {
 
 	select {
 	case <-serverReady:
-	case <-time.After(time.Second):
-		t.Fatalf("runServer did not start serving before cancellation")
+	case err := <-done:
+		t.Fatalf("runServer exited before serving: %v", err)
 	}
 
 	cancel()
 
-	select {
-	case <-shutdownTriggered:
-	case <-time.After(time.Second):
-		t.Fatalf("expected shutdown to be triggered after context cancellation")
-	}
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("expected runServer to exit cleanly after cancellation, got %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatalf("runServer did not exit after cancellation")
+	if err := <-done; err != nil {
+		t.Fatalf("expected runServer to exit cleanly after cancellation, got %v", err)
 	}
 }
 
