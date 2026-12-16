@@ -6,8 +6,14 @@
 export const KEY_FILE_LIMIT = 8192;
 const PRIVATE_KEY =
   /^-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PRIVATE KEY-----$/;
-// Android return addresses use a private scheme based on a reversed domain name.
-const ANDROID_ADDRESS = /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+:[^\s?#@]+$/;
+// Android return addresses use a private scheme based on a reversed domain name,
+// then a path or a host. TAuth checks the address again when it saves it.
+const ANDROID_SCHEME = String.raw`[a-z][a-z0-9+-]*(?:\.[a-z0-9+-]+)+`;
+const ANDROID_PATH = String.raw`\/(?:[\w.~!$&'()*+,;=:@/[\]-]|%[0-9A-Fa-f]{2})*`;
+const ANDROID_HOST = String.raw`[\w.~!$&'()*+,;=-]+(?::\d*)?`;
+const ANDROID_ADDRESS = new RegExp(
+  `^${ANDROID_SCHEME}:(?:(?!//)${ANDROID_PATH}|//(?:${ANDROID_HOST})?${ANDROID_PATH}|//${ANDROID_HOST})$`,
+);
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
 /** @typedef {{field:string,message:string,missing:boolean}} FieldProblem */
@@ -142,10 +148,14 @@ export function applePatch(stored, values) {
   if (new Set(nativeClientIDs).size !== nativeClientIDs.length)
     return invalid("apple-native-clients", "List each App ID once.");
   const androidRedirectURIs = lines(values.androidRedirectURIs);
-  if (androidRedirectURIs.some((address) => !ANDROID_ADDRESS.test(address)))
+  // TAuth already accepted the stored addresses, so check only the new ones.
+  const newAddresses = androidRedirectURIs.filter(
+    (address) => !stored.androidRedirectURIs.includes(address),
+  );
+  if (newAddresses.some((address) => !ANDROID_ADDRESS.test(address)))
     return invalid(
       "apple-android-redirects",
-      "Enter one address per line with a scheme that contains a period, such as com.example.app:/apple.",
+      "Enter one address per line, such as com.example.app:/apple. The scheme needs a period and cannot contain uppercase letters or underscores.",
     );
   if (new Set(androidRedirectURIs).size !== androidRedirectURIs.length)
     return invalid(
