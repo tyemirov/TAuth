@@ -85,5 +85,6 @@ cookie for each transaction. The callback requires this cookie with the signed
 state and clears it after validation.
 
 An Android Apple sign-in returns a one-time code that expires after 60 seconds.
-Each pending code uses one nonce record. Nonces have a limit of 1,000 per tenant
-and 10,000 globally. Without space, the sign-in returns `sign_in_failed`.
+A shorter tenant `nonce_ttl` ends the code sooner. Each code uses one nonce record.
+An unused record remains until `nonce_ttl` ends, which is 5 minutes by default.
+Nonces have a limit of 1,000 per tenant and 10,000 globally. Without space, the sign-in returns `sign_in_failed`.

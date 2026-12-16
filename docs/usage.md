@@ -492,7 +492,7 @@ Apple returns `credential.fullName` only during the first authorization. Send al
 
 Android has no system control for Sign in with Apple. An Android app opens TAuth's browser flow and receives a one-time code. Apple sees the same web sign-in as for a website. The app and TAuth use PKCE to connect the browser result to the app that started it.
 
-Register each app return address in `android_redirect_uris`. Use the app's package name as the URI scheme, for example `com.example.app:/apple`. The scheme must contain a period. Set `enable_tenant_header_override: true` for the app's direct requests.
+Register each app return address in `android_redirect_uris`. Base the URI scheme on the app's package name, for example `com.example.app:/apple`. The scheme must contain a period. It can use only lowercase letters, digits, periods, plus signs, and hyphens. If the package name contains an uppercase letter or an underscore, choose a different scheme. For example, use `com.example.my-app:/apple` for the package `com.example.my_app`. Set `enable_tenant_header_override: true` for the app's direct requests.
 
 1. Call `GET /auth/apple/native/config?platform=android` with `X-TAuth-Tenant`.
 2. Create a PKCE verifier and a `state` value. Encode 32 random bytes for each value as base64url without padding.
@@ -542,6 +542,9 @@ const response = await fetch(`${tauthBaseUrl}/auth/apple/native/sessions`, {
     redirect_uri: redirectUri,
   }),
 });
+if (!response.ok) {
+  throw new Error(`TAuth rejected the Android sign-in: ${response.status}`);
+}
 ```
 
 TAuth does not set session cookies in the browser during an Android sign-in. An Android user gets the same public user ID as on iOS and the website when the App ID and the Services ID are grouped at Apple.
@@ -943,7 +946,7 @@ Exchanges the one-time code from an Android sign-in for the standard session coo
   ```
 
 - **Validation**:
-  - the code must be unused and less than 60 seconds old
+  - the code must be unused and less than 60 seconds old, or younger than the tenant's `nonce_ttl` if that is shorter
   - the tenant, `redirect_uri`, and PKCE challenge must match the start request
   - the account must be active
 
@@ -955,7 +958,12 @@ Exchanges the one-time code from an Android sign-in for the standard session coo
   - `401` with `error: "invalid_authorization_code"` for a malformed, expired, used, or mismatched code
   - `403` with `error: "account_not_active"` or `error: "account_disabled"` for an inactive account
   - `404` with `error: "native_apple_login_not_configured"` when the tenant has no Android redirect URIs
+  - `404` with `error: "account_not_found"` when the account no longer exists
+  - `429` with `error: "transient_capacity"` when no space remains for another session
+  - `500` when TAuth cannot create the session
   - `503` when TAuth cannot verify the code
+
+A `400` or `401` response does not use a valid code. After any other error, start a new sign-in.
 
 ### 6.2c `GET /auth/apple/start`
 
@@ -963,7 +971,7 @@ Starts a Sign in with Apple redirect for a tenant that enables `apple_oauth`.
 
 - Supply `tenant_id` when the browser `Origin` cannot identify one tenant. An optional `return_to` must be an absolute HTTPS URL on a configured frontend origin. An `Origin` header, when present, must match that origin.
 - For a return to the application, start on the HTTPS host registered for the Apple callback. Keep the decoded `return_to` within 4,096 bytes. TAuth also checks that the signed state fits the 8,192-byte callback limit before redirecting to Apple.
-- An Android app sends `redirect_uri`, `state`, `code_challenge`, and `code_challenge_method=S256` together and omits `return_to`. The `redirect_uri` must exactly match an entry in `android_redirect_uris`. The app must start on the HTTPS callback host. TAuth keeps these values in its signed state and does not send them to Apple.
+- An Android app sends `redirect_uri`, `state`, `code_challenge`, and `code_challenge_method=S256` together and omits `return_to`. The `redirect_uri` must exactly match an entry in `android_redirect_uris`. The app must start on the HTTPS callback host. TAuth sends these values to Apple only inside its signed state. The state is not encrypted, so Apple and the browser can read them.
 - **Response**: `302 Found` to Apple’s authorization endpoint.
 - **Errors**:
   - `404` with `error: "apple_login_not_configured"` when the tenant has not enabled Apple login
@@ -986,6 +994,7 @@ Completes the Sign in with Apple authorization-code flow and mints the standard 
   - issuer must be Apple and audience must match `apple_oauth.client_id`
   - the ID token `nonce` claim must match the nonce issued at `/auth/apple/start`
   - the ID token must include a verified email and pass any `allowed_users` allowlist
+- **Name persistence**: Apple sends the person's name only at the first authorization, in the `user` form field. TAuth stores the first and last name for a website or Android sign-in and keeps them when a later sign-in omits the name. Apple does not sign this field, so TAuth uses no email or identity from it. TAuth ignores malformed JSON, a name longer than 200 characters, and a name with control characters. The sign-in continues without a new name.
 - With a validated `return_to`, TAuth sets cookies and returns `303 See Other` to that URL on success. [Browser sign-in errors](#browser-sign-in-errors) return to the frontend root.
 - For an Android start, TAuth sets no session cookies. It returns `303 See Other` to the registered `redirect_uri` with `state` and either a one-time `code` or an `error` from the [sign-in error list](#browser-sign-in-errors). The callback must reach the registered HTTPS host, and any `Origin` must match the Apple authorization origin. If the state, browser cookie, or address is invalid, TAuth returns an HTTP error directly.
 - Without `return_to` or an Android address, success returns `200 OK` with the same profile and cookies as `POST /auth/google`. Direct error responses include the following cases.

@@ -155,8 +155,9 @@ paths:
       operationId: createAndroidAppleSession
       description: >-
         Exchange the one-time authorization code from an Android sign-in for the normal session.
-        The code expires after 60 seconds. It is valid only for the tenant, redirect URI, and PKCE
-        challenge of its start request. A rejected request leaves an unused code valid.
+        The code expires after 60 seconds, or after the tenant's nonce_ttl if that is shorter. It is
+        valid only for the tenant, redirect URI, and PKCE challenge of its start request. A 400 or
+        401 response does not use a valid code. After any other error, start a new sign-in.
       parameters:
         - {name: X-TAuth-Tenant, in: header, required: false, schema: {type: string}}
       requestBody:
@@ -176,8 +177,9 @@ paths:
         "400": {description: Error invalid_json, invalid_request, or invalid_redirect_uri.}
         "401": {description: Error invalid_authorization_code. The code is malformed, expired, used, or bound to other values.}
         "403": {description: The account is not active.}
-        "404": {description: Android Apple authentication is not configured.}
+        "404": {description: Android Apple authentication is not configured, or the account no longer exists.}
         "429": {description: No space remains for another session.}
+        "500": {description: TAuth could not create the session.}
         "503": {description: TAuth could not verify the code.}
   /auth/apple/notifications:
     post:
@@ -1505,7 +1507,8 @@ paths:
         use a permitted HTTPS frontend origin matching any supplied Origin header. TAuth
         rejects a signed state larger than 8,192 bytes before redirecting to Apple. An Android
         application sends redirect_uri, state, code_challenge, and code_challenge_method together
-        and omits return_to. TAuth keeps these values and does not send them to Apple.
+        and omits return_to. TAuth sends these values to Apple only inside its signed state, which
+        is not encrypted.
       security: []
       parameters:
         - {name: tenant_id, in: query, schema: {type: string}}
@@ -1536,7 +1539,7 @@ paths:
         - {name: error, in: query, schema: {type: string}}
         - {name: error_description, in: query, schema: {type: string}}
         - {name: error_uri, in: query, schema: {type: string}}
-        - {name: user, in: query, schema: {type: string}}
+        - {name: user, in: query, description: "Unsigned JSON with name.firstName and name.lastName. TAuth reads only the name.", schema: {type: string, maxLength: 4096}}
         - {name: id_token, in: query, schema: {type: string}}
       responses:
         "200": {description: Signed-in profile for a request without a return URL.}
@@ -1563,7 +1566,7 @@ paths:
                 error: {type: string}
                 error_description: {type: string}
                 error_uri: {type: string}
-                user: {type: string}
+                user: {type: string, maxLength: 4096, description: "Unsigned JSON with name.firstName and name.lastName, which Apple sends only at the first authorization. TAuth reads only the name and ignores an unusable name."}
                 id_token: {type: string}
       responses:
         "200": {description: Signed-in profile for a request without a return URL.}
@@ -2420,8 +2423,10 @@ components:
       type: string
       format: uri
       description: >-
-        An application address that receives Android sign-in results. The scheme contains a period,
-        such as com.example.app:/apple. Userinfo, a query, and a fragment are not permitted.
+        An application address that receives Android sign-in results, such as com.example.app:/apple.
+        The scheme contains a period and uses only lowercase letters, digits, periods, plus signs,
+        and hyphens. A path or a host follows the scheme. Userinfo, a query, and a fragment are not
+        permitted.
     IOSAppleConfiguration:
       type: object
       additionalProperties: false
