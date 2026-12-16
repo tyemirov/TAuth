@@ -130,6 +130,7 @@ const apple = {
     "apple-team-id",
     "apple-key-id",
     "apple-native-clients",
+    "apple-android-redirects",
   ],
   dirty: new Set(),
   block: "",
@@ -154,6 +155,7 @@ const apple = {
       teamID: fields["apple-team-id"],
       keyID: fields["apple-key-id"],
       nativeClientIDs: fields["apple-native-clients"],
+      androidRedirectURIs: fields["apple-android-redirects"],
       privateKey: secret,
     }),
   stored: (current) => ({
@@ -161,6 +163,7 @@ const apple = {
     "apple-team-id": current.apple.teamID,
     "apple-key-id": current.apple.keyID,
     "apple-native-clients": current.apple.nativeClientIDs.join("\n"),
+    "apple-android-redirects": current.apple.androidRedirectURIs.join("\n"),
   }),
   fill: (current) => {
     fillFields(apple, current);
