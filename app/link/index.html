@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-mpr-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Link email sign-in · TAuth</title>
+    <link rel="stylesheet" href="../vendor/mpr-ui.css" />
+    <link rel="stylesheet" href="../workspace.css" />
+    <script src="/tauth.js"></script>
+    <script type="module" src="../owner-challenge.js"></script>
+  </head>
+  <body>
+    <mpr-header id="console-header" hidden></mpr-header>
+    <main class="challenge-page">
+      <section
+        class="challenge-panel"
+        aria-labelledby="challenge-title"
+        data-challenge="password-link-verify"
+      >
+        <h1 id="challenge-title">Link email sign-in</h1>
+        <p>Use the same console account that requested this link.</p>
+        <p id="challenge-status" role="status"></p>
+        <div id="challenge-control"></div>
+        <p><a href="/app/">Back to tenant console</a></p>
+      </section>
+    </main>
+  </body>
+</html>
