@@ -527,7 +527,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		contextGin.JSON(http.StatusOK, response)
 	})
 
-	router.GET("/auth/apple/native/config", func(contextGin *gin.Context) {
+	router.GET(NativeAppleConfigPath, func(contextGin *gin.Context) {
 		tenantID, resolved := resolveTenantIDRequired(contextGin, registry)
 		if !resolved {
 			logAuthError("auth.tenant.missing", errMissingTenantContext)
@@ -536,7 +536,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		config := registry.Config(tenantID)
 		clientIDs := append([]string(nil), config.AppleOAuth.NativeClientIDs...)
-		platform := contextGin.DefaultQuery("platform", nativeApplePlatform)
+		platform := strings.ToLower(strings.TrimSpace(contextGin.Query("platform")))
+		if platform == "" {
+			platform = nativeApplePlatform
+		}
 		android := platform == androidApplePlatform && len(config.AppleOAuth.AndroidRedirectURIs) > 0
 		if !config.AppleOAuth.signInEnabled() || !android && (platform != nativeApplePlatform || len(clientIDs) == 0) {
 			contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorNativeAppleLoginNotConfigured})
@@ -800,11 +803,16 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				fail(http.StatusInternalServerError, "")
 				return
 			}
+			// An unusable name must not stop a verified sign-in.
+			displayName, nameErr := appleCallbackDisplayName(request.Form.Get("user"))
+			if nameErr != nil {
+				logAuthWarning("auth.login.apple.user_name", nameErr)
+			}
 			providerIdentity := AccountProviderIdentity{
 				Provider:    accountProviderApple,
 				Subject:     identity.Subject,
 				UserEmail:   identity.Email,
-				DisplayName: identity.DisplayName,
+				DisplayName: displayName,
 			}
 			accountProfile, accountErr := accountStore.UpsertProviderAccount(contextGin.Request.Context(), statePayload.TenantID, providerIdentity)
 			if accountErr != nil {
@@ -935,8 +943,6 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": errorUserNotAllowed})
 			return
 		}
-		identity.DisplayName = inbound.FullName.displayName()
-
 		{
 			if accountStore == nil {
 				recordMetric(metricAuthLoginFailure)
@@ -948,7 +954,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				Provider:    accountProviderApple,
 				Subject:     identity.Subject,
 				UserEmail:   identity.Email,
-				DisplayName: identity.DisplayName,
+				DisplayName: inbound.FullName.displayName(),
 			}
 			accountProfile, accountErr := accountStore.UpsertProviderAccount(contextGin.Request.Context(), tenantID, providerIdentity)
 			if accountErr != nil {

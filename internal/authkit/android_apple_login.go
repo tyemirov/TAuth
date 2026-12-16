@@ -16,8 +16,12 @@ import (
 )
 
 const (
-	androidApplePlatform     = "android"
-	androidAppleSessionsPath = "/auth/apple/native/sessions"
+	// NativeAppleConfigPath returns the Apple sign-in settings for one native platform.
+	NativeAppleConfigPath = "/auth/apple/native/config"
+	// AndroidAppleSessionsPath exchanges an Android authorization code for a session.
+	AndroidAppleSessionsPath = "/auth/apple/native/sessions"
+
+	androidApplePlatform = "android"
 	// androidAppleCodeLifetime covers only the return from the browser to the application.
 	androidAppleCodeLifetime = time.Minute
 
@@ -39,7 +43,7 @@ var (
 )
 
 // androidAppleAuthorization is the application half of one Android login transaction.
-// Apple never receives these values. TAuth keeps them in its signed Apple state.
+// TAuth keeps these values in its signed Apple state. Apple and the browser can read that state.
 type androidAppleAuthorization struct {
 	RedirectURI   string
 	CodeChallenge string
@@ -120,7 +124,7 @@ func (codes androidAppleCodes) issue(ctx context.Context, tenantID, accountID st
 		return "", fmt.Errorf("auth.apple.android_code_issue: %w", err)
 	}
 	encoded, _ := json.Marshal(androidAppleCode{AccountID: accountID, Nonce: nonce, ExpiresUnix: codes.clock.Now().Add(androidAppleCodeLifetime).Unix()})
-	sealed, err := cipher.SealProviderGrant(androidAppleCodeBinding(tenantID, authorization.RedirectURI, authorization.CodeChallenge), encoded)
+	sealed, err := cipher.SealAuthorizationCode(androidAppleCodeBinding(tenantID, authorization.RedirectURI, authorization.CodeChallenge), encoded)
 	if err != nil {
 		return "", fmt.Errorf("auth.apple.android_code_seal: %w", err)
 	}
@@ -137,10 +141,13 @@ func (codes androidAppleCodes) redeem(ctx context.Context, tenantID string, exch
 	if err != nil {
 		return "", fmt.Errorf("%w: encoding", errAndroidAppleCodeInvalid)
 	}
-	encoded, err := cipher.OpenProviderGrant(androidAppleCodeBinding(tenantID, exchange.RedirectURI, hashOpaque(exchange.CodeVerifier)), sealed)
+	encoded, err := cipher.OpenAuthorizationCode(androidAppleCodeBinding(tenantID, exchange.RedirectURI, hashOpaque(exchange.CodeVerifier)), sealed)
+	if err != nil {
+		return "", fmt.Errorf("%w: open: %w", errAndroidAppleCodeInvalid, err)
+	}
 	var code androidAppleCode
-	if err != nil || json.Unmarshal(encoded, &code) != nil {
-		return "", fmt.Errorf("%w: binding", errAndroidAppleCodeInvalid)
+	if err := json.Unmarshal(encoded, &code); err != nil {
+		return "", fmt.Errorf("%w: content: %w", errAndroidAppleCodeInvalid, err)
 	}
 	if code.ExpiresUnix <= codes.clock.Now().Unix() {
 		return "", fmt.Errorf("%w: expired", errAndroidAppleCodeInvalid)
@@ -181,7 +188,7 @@ func writeAndroidAppleConfig(ctx *gin.Context, config ServerConfig) {
 // mountAndroidAppleSessions exchanges an authorization code and its PKCE verifier for the
 // session cookies that the other sign-in methods create.
 func mountAndroidAppleSessions(router gin.IRouter, registry TenantRegistry, users UserStore, refreshTokens RefreshTokenStore, codes androidAppleCodes) {
-	router.POST(androidAppleSessionsPath, func(ctx *gin.Context) {
+	router.POST(AndroidAppleSessionsPath, func(ctx *gin.Context) {
 		loginPrivateHeaders(ctx.Writer)
 		tenantID, resolved := resolveTenantIDRequired(ctx, registry)
 		if !resolved {

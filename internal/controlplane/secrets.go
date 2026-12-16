@@ -81,3 +81,13 @@ func (store *Store) OpenProviderGrant(binding string, value []byte) ([]byte, err
 	}
 	return store.unseal(envelope.Ciphertext, binding+store.keyID)
 }
+
+// SealAuthorizationCode encrypts a short-lived code for a client. The result does not identify the server key.
+func (store *Store) SealAuthorizationCode(binding string, value []byte) ([]byte, error) {
+	return store.seal(value, binding), nil
+}
+
+// OpenAuthorizationCode verifies the binding before it decrypts a code from a client.
+func (store *Store) OpenAuthorizationCode(binding string, value []byte) ([]byte, error) {
+	return store.unseal(value, binding)
+}

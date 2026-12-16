@@ -140,7 +140,7 @@ func (fixture *androidAppleFixture) finish(t *testing.T, sent url.Values, result
 
 func (fixture *androidAppleFixture) appleCode(t *testing.T, audience, nonce string) string {
 	t.Helper()
-	return mintMockAppleIDToken(t, fixture.key, "apple-key", audience, androidSubject, androidEmail, "Apple Parent", nonce)
+	return mintMockAppleIDToken(t, fixture.key, "apple-key", audience, androidSubject, androidEmail, nonce)
 }
 
 // expectAndroidReturn checks the application redirect and returns its query.
@@ -162,7 +162,7 @@ func expectAndroidReturn(t *testing.T, response *http.Response, result string) u
 func (fixture *androidAppleFixture) authorizationCode(t *testing.T) string {
 	t.Helper()
 	sent, cookie := fixture.start(t)
-	response := fixture.finish(t, sent, url.Values{"code": {fixture.appleCode(t, "com.example.shop.web", sent.Get("nonce"))}}, cookie)
+	response := fixture.finish(t, sent, url.Values{"code": {fixture.appleCode(t, "com.example.shop.web", sent.Get("nonce"))}, "user": {`{"name":{"firstName":"Apple","lastName":"Parent"}}`}}, cookie)
 	return expectAndroidReturn(t, response, "code").Get("code")
 }
 
@@ -238,7 +238,47 @@ func TestAndroidAppleLoginCreatesTheSameAccountSession(t *testing.T) {
 	}
 }
 
-func TestAndroidAppleCodeHidesAccountData(t *testing.T) {
+// Apple posts the name once, outside its signed ID token.
+func TestAppleBrowserSignInKeepsTheFirstName(t *testing.T) {
+	signIns := map[string]func(*testing.T, *androidAppleFixture, url.Values){
+		"Android": func(t *testing.T, fixture *androidAppleFixture, result url.Values) {
+			sent, cookie := fixture.start(t)
+			result.Set("code", fixture.appleCode(t, "com.example.shop.web", sent.Get("nonce")))
+			expectAndroidReturn(t, fixture.finish(t, sent, result, cookie), "code")
+		},
+		"website": func(t *testing.T, fixture *androidAppleFixture, result url.Values) {
+			sent, cookie := redirectStart(t, fixture.router, "apple")
+			result.Set("code", fixture.appleCode(t, "com.example.shop.web", sent.Get("nonce")))
+			if response := fixture.finish(t, sent, result, cookie); response.Header.Get("Location") != redirectDestination {
+				t.Fatalf("website login = %d %q", response.StatusCode, response.Header.Get("Location"))
+			}
+		},
+	}
+	for name, signIn := range signIns {
+		t.Run(name, func(t *testing.T) {
+			fixture := newAndroidAppleFixture(t)
+			expectName := func(user, want string) {
+				t.Helper()
+				result := url.Values{}
+				if user != "" {
+					result.Set("user", user)
+				}
+				signIn(t, fixture, result)
+				account, found, err := fixture.users.AuthenticateProviderAccount(context.Background(), "tenant-test", AccountProviderIdentity{Provider: accountProviderApple, Subject: androidSubject, UserEmail: androidEmail})
+				if err != nil || !found || account.DisplayName != want || account.UserEmail != androidEmail {
+					t.Fatalf("account after user %q = %+v %v %v, want name %q", user, account, found, err, want)
+				}
+			}
+			expectName(`{"name":{"firstName":" Ada ","lastName":"Lovelace"},"email":"unsigned@example.com"}`, "Ada Lovelace")
+			for _, unusable := range []string{"", "{}", "not-json", `{"name":"Grace"}`, `{"name":{"firstName":" "}}`, `{"name":{"firstName":"Grace\u0000"}}`, `{"name":{"firstName":"` + strings.Repeat("a", accountDisplayNameLimit+1) + `"}}`} {
+				expectName(unusable, "Ada Lovelace")
+			}
+			expectName(`{"name":{"lastName":"Byron"}}`, "Byron")
+		})
+	}
+}
+
+func TestAndroidAppleCodeHidesPrivateData(t *testing.T) {
 	fixture := newAndroidAppleFixture(t)
 	code := fixture.authorizationCode(t)
 	sealed, err := base64.RawURLEncoding.DecodeString(code)
@@ -249,9 +289,9 @@ func TestAndroidAppleCodeHidesAccountData(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("account = %v %v", found, err)
 	}
-	for _, private := range []string{account.AccountID, account.UserID, androidEmail, androidSubject} {
+	for _, private := range []string{account.AccountID, account.UserID, androidEmail, androidSubject, testGrantKeyID} {
 		if strings.Contains(code+string(sealed), private) {
-			t.Fatal("the authorization code disclosed account data")
+			t.Fatal("the authorization code disclosed account data or the server key ID")
 		}
 	}
 }
@@ -445,6 +485,10 @@ func TestAndroidAppleStorageFailures(t *testing.T) {
 	if _, err := (androidAppleCodes{accounts: fixture.users, nonces: fixture.nonces, clock: fixture.clock}).issue(context.Background(), "tenant-test", "account", androidAppleAuthorization{}); !errors.Is(err, errUnavailableGrantCipher) {
 		t.Fatalf("issue with a failed cipher = %v", err)
 	}
+	// The client sees an invalid code, and the operator's log keeps the cause.
+	if _, err := (androidAppleCodes{accounts: fixture.users, nonces: fixture.nonces, clock: fixture.clock}).redeem(context.Background(), "tenant-test", androidAppleExchange{Code: code, CodeVerifier: androidVerifier, RedirectURI: androidRedirect}); !errors.Is(err, errAndroidAppleCodeInvalid) || !errors.Is(err, errUnavailableGrantCipher) {
+		t.Fatalf("redeem with a failed cipher = %v", err)
+	}
 	fixture.users.SetProviderGrantCipher(nil)
 	fixture.expectExchange(t, androidExchange(code), http.StatusServiceUnavailable, "")
 	if _, err := (androidAppleCodes{accounts: fixture.users}).issue(context.Background(), "tenant-test", "account", androidAppleAuthorization{}); !errors.Is(err, errAndroidAppleCodeCipher) {
@@ -467,6 +511,14 @@ func (unavailableGrantCipher) OpenProviderGrant(string, []byte) ([]byte, error) 
 	return nil, errUnavailableGrantCipher
 }
 
+func (unavailableGrantCipher) SealAuthorizationCode(string, []byte) ([]byte, error) {
+	return nil, errUnavailableGrantCipher
+}
+
+func (unavailableGrantCipher) OpenAuthorizationCode(string, []byte) ([]byte, error) {
+	return nil, errUnavailableGrantCipher
+}
+
 func TestAndroidAppleDiscovery(t *testing.T) {
 	fixture := newAndroidAppleFixture(t)
 	discover := func(platform string) (int, map[string]any) {
@@ -485,7 +537,10 @@ func TestAndroidAppleDiscovery(t *testing.T) {
 	if encoded, want := mustJSON(t, android), mustJSON(t, expected); status != http.StatusOK || encoded != want {
 		t.Fatalf("Android discovery = %d %s, want %s", status, encoded, want)
 	}
-	for _, platform := range []string{"", "?platform=ios"} {
+	if status, mixedCase := discover("?platform=Android"); status != http.StatusOK || mixedCase["platform"] != "android" {
+		t.Fatalf("mixed-case Android discovery = %d %v", status, mixedCase)
+	}
+	for _, platform := range []string{"", "?platform=", "?platform=ios", "?platform=iOS"} {
 		if status, ios := discover(platform); status != http.StatusOK || ios["platform"] != "ios" || ios["client_id"] != "com.example.shop.ios" {
 			t.Fatalf("iOS discovery %q = %d %v", platform, status, ios)
 		}

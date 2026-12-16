@@ -51,7 +51,7 @@ func TestApplicationSubjectAppleHTTP(t *testing.T) {
 	client.Jar, _ = cookiejar.New(nil)
 	login := func(email string, includeName bool) string {
 		nonce := issueNonceViaClient(t, client, server.URL)
-		token := mintMockAppleIDToken(t, key, "apple-subject-key", "com.example.ios", "stable-apple", email, "", nonce)
+		token := mintMockAppleIDToken(t, key, "apple-subject-key", "com.example.ios", "stable-apple", email, nonce)
 		body := map[string]any{"apple_id_token": token, "authorization_code": token, "nonce_token": nonce}
 		if includeName {
 			body["full_name"] = map[string]string{"given_name": "Apple", "family_name": "Parent"}

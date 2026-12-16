@@ -1133,6 +1133,9 @@ func parseAppleAndroidRedirectURIs(rawRedirectURIs []string, tenantID TenantID) 
 	return redirectURIs, nil
 }
 
+// androidSchemePattern requires at least two non-empty labels. The console applies the same rule.
+var androidSchemePattern = regexp.MustCompile(`^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`)
+
 // appleAndroidRedirectURIProblem accepts only a private-use URI scheme based on a reversed
 // domain name (RFC 8252 section 7.1). TAuth compares the address exactly and owns its query.
 func appleAndroidRedirectURIProblem(redirectURI string) string {
@@ -1140,11 +1143,11 @@ func appleAndroidRedirectURIProblem(redirectURI string) string {
 	switch {
 	case parseErr != nil || parsedURI.String() != redirectURI:
 		return "not_canonical"
-	case !strings.Contains(parsedURI.Scheme, "."):
+	case !androidSchemePattern.MatchString(parsedURI.Scheme):
 		return "private_use_scheme_required"
 	case parsedURI.User != nil || parsedURI.RawQuery != "" || parsedURI.ForceQuery || parsedURI.Fragment != "":
 		return "userinfo_query_or_fragment_forbidden"
-	case parsedURI.Host == "" && parsedURI.Path == "" && parsedURI.Opaque == "":
+	case parsedURI.Host == "" && parsedURI.Path == "":
 		return "target_required"
 	default:
 		return ""

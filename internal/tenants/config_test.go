@@ -426,7 +426,9 @@ func TestLoadConfigRejectsInvalidAndroidRedirectURIs(testingHandle *testing.T) {
 		{"website", "https://app.example.com/apple", "private_use_scheme_required"},
 		{"undotted scheme", "example:/apple", "private_use_scheme_required"},
 		{"script", "javascript:alert(1)", "private_use_scheme_required"},
+		{"empty scheme label", "com..android:/apple", "private_use_scheme_required"},
 		{"scheme only", "com.example.android:", "target_required"},
+		{"no slash", "com.example.android:apple", "target_required"},
 		{"query", "com.example.android:/apple?next=1", "userinfo_query_or_fragment_forbidden"},
 		{"empty query", "com.example.android:/apple?", "userinfo_query_or_fragment_forbidden"},
 		{"fragment", "com.example.android:/apple#done", "userinfo_query_or_fragment_forbidden"},
@@ -448,6 +450,32 @@ func TestLoadConfigRejectsInvalidAndroidRedirectURIs(testingHandle *testing.T) {
 				subTest.Fatalf("expected %s with reason %s, got %v", errorCodeInvalidAndroidRedirectURI, testCase.reason, loadErr)
 			}
 		})
+	}
+}
+
+// The console checks the same fixture, so both sides accept the same addresses.
+func TestAndroidRedirectURIContractFixture(testingHandle *testing.T) {
+	payload, readErr := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "android-redirect-uris.txt"))
+	if readErr != nil {
+		testingHandle.Fatal(readErr)
+	}
+	checked := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSpace(string(payload)), "\n") {
+		verdict, redirectURI, _ := strings.Cut(line, " ")
+		if verdict == "#" {
+			continue
+		}
+		checked[verdict]++
+		_, parseErr := parseAppleAndroidRedirectURIs([]string{redirectURI}, "demo")
+		if verdict == "accepted" && parseErr != nil {
+			testingHandle.Errorf("rejected %q: %v", redirectURI, parseErr)
+		}
+		if verdict == "rejected" && (parseErr == nil || !containsStableCode(parseErr, errorCodeInvalidAndroidRedirectURI)) {
+			testingHandle.Errorf("accepted %q: %v", redirectURI, parseErr)
+		}
+	}
+	if len(checked) != 2 || checked["accepted"] == 0 || checked["rejected"] == 0 {
+		testingHandle.Fatalf("Android redirect URI fixture verdicts = %v", checked)
 	}
 }
 

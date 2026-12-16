@@ -21,6 +21,9 @@ import (
 	"time"
 )
 
+// testGrantKeyID stands for the readable key ID in a stored production grant.
+const testGrantKeyID = "test-grant-key-id"
+
 type testProviderGrantCipher struct{ cipher cipher.AEAD }
 
 func newTestProviderGrantCipher(t *testing.T) testProviderGrantCipher {
@@ -36,13 +39,24 @@ func newTestProviderGrantCipher(t *testing.T) testProviderGrantCipher {
 	return testProviderGrantCipher{aead}
 }
 func (box testProviderGrantCipher) SealProviderGrant(binding string, value []byte) ([]byte, error) {
+	sealed, err := box.SealAuthorizationCode(binding, value)
+	return append([]byte(testGrantKeyID), sealed...), err
+}
+func (box testProviderGrantCipher) OpenProviderGrant(binding string, value []byte) ([]byte, error) {
+	sealed, found := bytes.CutPrefix(value, []byte(testGrantKeyID))
+	if !found {
+		return nil, fmt.Errorf("invalid key ID")
+	}
+	return box.OpenAuthorizationCode(binding, sealed)
+}
+func (box testProviderGrantCipher) SealAuthorizationCode(binding string, value []byte) ([]byte, error) {
 	nonce := make([]byte, box.cipher.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
 	return box.cipher.Seal(nonce, nonce, value, []byte(binding)), nil
 }
-func (box testProviderGrantCipher) OpenProviderGrant(binding string, value []byte) ([]byte, error) {
+func (box testProviderGrantCipher) OpenAuthorizationCode(binding string, value []byte) ([]byte, error) {
 	if len(value) < box.cipher.NonceSize() {
 		return nil, fmt.Errorf("invalid ciphertext")
 	}
@@ -146,7 +160,7 @@ func TestAppleGrantCaptureAndErasureRestartHTTP(t *testing.T) {
 			}
 			idToken := request.PostForm.Get("code")
 			if exchangeMismatch.Load() {
-				idToken = mintMockAppleIDToken(t, key, "grant-key", "com.example.ios", "different-subject", "parent@example.com", "", "nonce")
+				idToken = mintMockAppleIDToken(t, key, "grant-key", "com.example.ios", "different-subject", "parent@example.com", "nonce")
 			}
 			refresh := "captured-sensitive-refresh"
 			if missingRefresh.Load() {
@@ -200,7 +214,7 @@ func TestAppleGrantCaptureAndErasureRestartHTTP(t *testing.T) {
 	login := func() (*http.Response, map[string]any) {
 		t.Helper()
 		nonce := issueNonceViaClient(t, browser, server.URL)
-		nativeToken = mintMockAppleIDToken(t, key, "grant-key", "com.example.ios", "grant-subject", "parent@example.com", "Parent", nonce)
+		nativeToken = mintMockAppleIDToken(t, key, "grant-key", "com.example.ios", "grant-subject", "parent@example.com", nonce)
 		payload, _ := json.Marshal(map[string]string{"apple_id_token": nativeToken, "authorization_code": nativeToken, "nonce_token": nonce})
 		response, err := browser.Post(server.URL+"/auth/apple/native", "application/json", bytes.NewReader(payload))
 		if err != nil {

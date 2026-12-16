@@ -75,8 +75,37 @@ type appleIdentity struct {
 	Subject       string
 	Email         string
 	EmailVerified bool
-	DisplayName   string
 	Nonce         string
+}
+
+// appleCallbackUser is the JSON `user` field that Apple posts only at the first browser authorization.
+// Apple does not sign this field, so TAuth reads no email or identity from it.
+type appleCallbackUser struct {
+	Name struct {
+		FirstName string `json:"firstName"`
+		LastName  string `json:"lastName"`
+	} `json:"name"`
+}
+
+// appleCallbackDisplayName returns an empty name when Apple sends no name.
+func appleCallbackDisplayName(field string) (string, error) {
+	if field == "" {
+		return "", nil
+	}
+	var user appleCallbackUser
+	if err := json.Unmarshal([]byte(field), &user); err != nil {
+		return "", fmt.Errorf("auth.login.apple.user: %w", err)
+	}
+	fullName := nativeAppleFullNameInbound{GivenName: user.Name.FirstName, FamilyName: user.Name.LastName}
+	joined := fullName.displayName()
+	if joined == "" {
+		return "", nil
+	}
+	name, err := NewAccountDisplayName(joined)
+	if err != nil {
+		return "", fmt.Errorf("auth.login.apple.user: %w", err)
+	}
+	return name.value, nil
 }
 
 type appleJWKS struct {
@@ -370,7 +399,6 @@ func validateAppleIDTokenForAudiences(ctx context.Context, client *http.Client, 
 			Subject:       readStringMapClaim(claims, "sub"),
 			Email:         strings.ToLower(readStringMapClaim(claims, "email")),
 			EmailVerified: readBoolishMapClaim(claims, "email_verified"),
-			DisplayName:   readStringMapClaim(claims, "name"),
 			Nonce:         readStringMapClaim(claims, "nonce"),
 		}, nil
 	}
