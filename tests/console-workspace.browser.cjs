@@ -2209,6 +2209,7 @@ test(
     const tenantID = "another-app-browser";
     const endpoint = `${process.env.TAUTH_CONSOLE_API}/api/management/tenants/${tenantID}/configuration`;
     let captureWrite;
+    let failProviderReads = false;
     await page.setRequestInterception(true);
     page.on("request", (request) => {
       if (request.url().startsWith("https://accounts.google.com/")) {
@@ -2216,6 +2217,25 @@ test(
           status: 200,
           contentType: "text/javascript",
           body: googleScript,
+        });
+      } else if (
+        failProviderReads &&
+        request.method() === "GET" &&
+        request.url() === `${endpoint}/providers`
+      ) {
+        void request.respond({
+          status: 403,
+          contentType: "application/json",
+          headers: {
+            "access-control-allow-origin": new URL(
+              process.env.TAUTH_CONSOLE_URL,
+            ).origin,
+            "access-control-allow-credentials": "true",
+          },
+          body: JSON.stringify({
+            code: "management.forbidden",
+            message: "Provider settings are unavailable",
+          }),
         });
       } else if (
         captureWrite &&
@@ -2341,6 +2361,88 @@ test(
     await page.waitForSelector("#apple-sign-in:not([disabled])", {
       visible: true,
     });
+    // Each provider title is the heading of its own collapsed details.
+    const isOpen = (id) => page.$eval(`#${id}`, (node) => node.open);
+    const switchLabel = (id) => `.provider-switch:has(#${id})`;
+    const providers = [
+      ["google-settings", "google-sign-in", "google-client", "Google sign-in"],
+      ["apple-settings", "apple-sign-in", "apple-client-id", "Apple sign-in"],
+    ];
+    // A box check reports collapsed fields as visible; checkVisibility does not.
+    const waitForShown = (id, shown) =>
+      page.waitForFunction(
+        (node, expected) =>
+          document.getElementById(node).checkVisibility() === expected,
+        {},
+        id,
+        shown,
+      );
+    const titleRow = (details, toggle) =>
+      page.evaluate(
+        (detailsID, toggleID) => {
+          const bounds = (node) => node.getBoundingClientRect();
+          const summary = document.querySelector(`#${detailsID} > summary`);
+          const title = bounds(summary.querySelector("h3"));
+          const control = bounds(
+            document.getElementById(toggleID).closest("label"),
+          );
+          return {
+            offset: Math.abs(
+              (title.top + title.bottom - control.top - control.bottom) / 2,
+            ),
+            gap: control.left - bounds(summary).right,
+            below: title.top - control.bottom,
+            right: control.right,
+          };
+        },
+        details,
+        toggle,
+      );
+    const desktop = page.viewport();
+    for (const [details, toggle, input, title] of providers) {
+      const summary = `#${details} > summary`;
+      assert.equal(
+        await page.$eval(summary, (node) => node.textContent.trim()),
+        title,
+      );
+      assert.equal(await isOpen(details), false);
+      await waitForShown(input, false);
+      for (const viewport of [desktop, { width: 390, height: 844 }]) {
+        await page.setViewport(viewport);
+        for (const open of [true, false]) {
+          await page.click(`${summary} h3`);
+          await waitForShown(input, open);
+          await waitForShown(toggle, true);
+          const row = await titleRow(details, toggle);
+          assert.ok(row.offset <= 1, `${title} row offset ${row.offset}`);
+          assert.ok(row.gap >= 0, `${title} overlaps its switch`);
+          assert.ok(row.right <= viewport.width);
+        }
+      }
+      // Enlarged text moves the title below the switch instead of under it.
+      const setTextSize = (size) =>
+        page.evaluate((value) => {
+          document.documentElement.style.fontSize = value;
+        }, size);
+      await setTextSize("30px");
+      const enlarged = await titleRow(details, toggle);
+      assert.ok(
+        enlarged.gap >= 0 || enlarged.below >= 0,
+        `${title} overlaps its switch with enlarged text`,
+      );
+      await setTextSize("");
+      await page.setViewport(desktop);
+    }
+    // The expander and the switch are separate controls with separate names.
+    for (const [name, id] of [
+      ["Allow sign-in Google sign-in", "google-sign-in"],
+      ["Allow sign-in Email and password", "password-sign-in"],
+      ["Allow sign-in Apple sign-in", "apple-sign-in"],
+    ])
+      assert.equal(
+        await page.$eval(`::-p-aria(${name})`, (node) => node.id),
+        id,
+      );
     await page.click("#apple-settings > summary");
     await page.waitForFunction(
       () =>
@@ -2511,11 +2613,34 @@ test(
     }, endpoint);
     await staleWrite.continue();
     assert.equal(concurrentStatus, 200);
+    assert.equal(await isOpen("apple-settings"), true);
     await waitUntilStored();
     assert.deepEqual(await readPolicy(), {
       policy: { google: false, apple: false, password: true },
       providers: ["password"],
     });
+    // A load failure stays next to the Apple title in both states.
+    failProviderReads = true;
+    await page.reload();
+    await waitForText("apple-settings-status", "could not load");
+    assert.equal(await isOpen("apple-settings"), false);
+    for (const open of [false, true]) {
+      if (open) await page.click("#apple-settings > summary");
+      await waitForShown("apple-client-id", open);
+      await waitForShown("apple-settings-status", true);
+      const distance = await page.evaluate(() => {
+        const bounds = (id) =>
+          document.getElementById(id).getBoundingClientRect();
+        return (
+          bounds("apple-title").top - bounds("apple-settings-status").bottom
+        );
+      });
+      assert.ok(
+        distance >= 0 && distance < 20,
+        `Load failure is ${distance}px above the Apple title`,
+      );
+    }
+    failProviderReads = false;
     await page.reload();
     await page.waitForSelector("#apple-sign-in:not([disabled])", {
       visible: true,
@@ -2528,11 +2653,14 @@ test(
       await page.$eval("#apple-sign-in", (node) => node.checked),
       false,
     );
-    await page.click("#apple-sign-in");
+    // The switch label changes sign-in without expanding the provider details.
+    await page.click(switchLabel("apple-sign-in"));
     await waitUntilStored();
     assert.ok((await readPolicy()).providers.includes("apple"));
-    await page.click("#google-sign-in");
+    assert.equal(await isOpen("apple-settings"), false);
+    await page.click(switchLabel("google-sign-in"));
     await waitUntilStored();
+    assert.equal(await isOpen("google-settings"), false);
     const restored = await readPolicy();
     assert.ok(restored.providers.includes("google"));
     assert.deepEqual(restored.policy, { password: true });

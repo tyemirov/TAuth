@@ -204,24 +204,21 @@
                   </div>
                 </section>
                 <section
-                  class="configuration-group"
+                  class="configuration-group provider-group"
                   aria-labelledby="google-title"
                 >
-                  <div class="provider-heading">
-                    <h3 id="google-title">Google sign-in</h3>
-                    <label class="check provider-switch">
-                      <input
-                        id="google-sign-in"
-                        type="checkbox"
-                        role="switch"
-                        aria-labelledby="google-title"
-                        disabled
-                      />
-                      Allow sign-in
-                    </label>
-                  </div>
+                  <label class="check provider-switch provider-toggle">
+                    <input
+                      id="google-sign-in"
+                      type="checkbox"
+                      role="switch"
+                      aria-labelledby="google-switch-label google-title"
+                      disabled
+                    />
+                    <span id="google-switch-label">Allow sign-in</span>
+                  </label>
                   <details id="google-settings">
-                    <summary>Google credentials</summary>
+                    <summary><h3 id="google-title">Google sign-in</h3></summary>
                     <div class="setting-fields">
                       <div>
                         <label for="google-client">Google web client ID</label>
@@ -250,38 +247,37 @@
                         id="password-sign-in"
                         type="checkbox"
                         role="switch"
-                        aria-labelledby="password-title"
+                        aria-labelledby="password-switch-label password-title"
                       />
-                      Allow sign-in
+                      <span id="password-switch-label">Allow sign-in</span>
                     </label>
                   </div>
                 </section>
               </fieldset>
               <section
-                class="configuration-group"
+                class="configuration-group provider-group"
                 aria-labelledby="apple-title"
               >
-                <fieldset class="configuration-edits provider-heading">
-                  <h3 id="apple-title">Apple sign-in</h3>
-                  <label class="check provider-switch">
-                    <input
-                      id="apple-sign-in"
-                      type="checkbox"
-                      role="switch"
-                      aria-labelledby="apple-title"
-                      aria-describedby="apple-settings-status"
-                      disabled
-                    />
-                    Allow sign-in
-                  </label>
-                </fieldset>
                 <p
                   id="apple-settings-status"
                   class="field-hint"
                   role="status"
                 ></p>
+                <fieldset class="configuration-edits provider-toggle">
+                  <label class="check provider-switch">
+                    <input
+                      id="apple-sign-in"
+                      type="checkbox"
+                      role="switch"
+                      aria-labelledby="apple-switch-label apple-title"
+                      aria-describedby="apple-settings-status"
+                      disabled
+                    />
+                    <span id="apple-switch-label">Allow sign-in</span>
+                  </label>
+                </fieldset>
                 <details id="apple-settings">
-                  <summary>Apple credentials</summary>
+                  <summary><h3 id="apple-title">Apple sign-in</h3></summary>
                   <fieldset
                     id="apple-credentials"
                     class="provider-form"

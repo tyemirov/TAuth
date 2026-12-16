@@ -637,7 +637,8 @@ pre {
   cursor: pointer;
   font-weight: 600;
 }
-.configuration-group[open] summary {
+.configuration-group[open] summary,
+.provider-group > details[open] > summary {
   margin-bottom: 0.55rem;
 }
 .provider-heading {
@@ -649,8 +650,31 @@ pre {
   gap: 0.35rem 0.75rem;
 }
 .provider-heading h3,
+.provider-group h3,
 .provider-switch {
   margin: 0;
+}
+.provider-switch {
+  min-height: 28px;
+}
+/* The switch floats beside the title but stays outside the summary, so using it
+   does not toggle the details. The summary box ends before the switch, and it
+   moves below the switch when the title does not fit. */
+.provider-group {
+  display: flow-root;
+}
+.provider-toggle {
+  float: right;
+  margin-left: 0.75rem;
+}
+.provider-group summary {
+  min-width: max-content;
+  overflow: hidden;
+  line-height: max(28px, 1.45em);
+}
+.provider-group h3 {
+  display: inline;
+  line-height: inherit;
 }
 input[role="switch"] {
   accent-color: var(--accent);

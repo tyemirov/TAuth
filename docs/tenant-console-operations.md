@@ -274,7 +274,7 @@ Configuration reads include a sparse `sign_in_policy` object and the effective `
 
 ### Apple credentials
 
-In Configuration, expand **Apple credentials** under **Apple sign-in**. Enter the Services ID and the Team ID, and choose the `.p8` private key file that Apple provided. The console reads the Key ID from a file named `AuthKey_<KEYID>.p8`, because each Apple key has its own Key ID. For a file with another name, enter the Key ID. Optionally list native App IDs, one per line.
+In Configuration, expand **Apple sign-in**. Enter the Services ID and the Team ID, and choose the `.p8` private key file that Apple provided. The console reads the Key ID from a file named `AuthKey_<KEYID>.p8`, because each Apple key has its own Key ID. For a file with another name, enter the Key ID. Optionally list native App IDs, one per line.
 
 TAuth derives the Return URL from the customer API origin as `<customer API origin>/auth/apple/callback`, because the customer API forwards that route to TAuth. The form shows the Return URL with a copy button; register it for the Services ID at Apple. Apple credentials require a customer API origin. With Apple enabled, a change of the customer API origin changes the Return URL immediately, so register the new Return URL at Apple. Other configuration edits keep the stored Return URL. If a stored Return URL differs from the derived one, the form shows the URL that the next Apple credential save stores; register it at Apple first. A provisioning contribution keeps the Return URL that it supplies for a bound tenant.
 
@@ -477,9 +477,9 @@ Anonymous bootstrap preserves bookmarked App, tenant, and section destinations t
 Sign-out clears the destination from an established session.
 The service authorizes each selected tenant before its details appear.
 
-Configuration groups **Application** and **Google sign-in** in separate rows. The Application row contains frontend origins, the customer API origin, and local development settings.
-The **Email and password** and **Apple sign-in** rows include sign-in switches. **Apple credentials** contains the Apple form and shows whether a private key is saved. **Invitations** contains delivery setup, invitation sending, and the invitation list.
-Session settings and browser and backend integration stay collapsed until selected. A session validation error expands its settings.
+Configuration shows **Application** and each sign-in method in separate rows. The Application row contains frontend origins, the customer API origin, and local development settings.
+The **Google sign-in**, **Email and password**, and **Apple sign-in** rows each show their **Allow sign-in** switch. Expand **Google sign-in** for the web client ID and the authorized JavaScript origins. Expand **Apple sign-in** for the Apple form, which shows whether a private key is saved. **Invitations** contains delivery setup, invitation sending, and the invitation list.
+Google sign-in, Apple sign-in, password policy, session settings, and browser and backend integration stay collapsed until selected. A session validation error expands its settings.
 Browser and backend integration contains code examples, session-key export, and setup checks.
 Valid Configuration edits apply automatically unless the tenant is suspended.
 App and tenant names persist automatically. The name is the only inline metadata input.
