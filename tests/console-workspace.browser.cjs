@@ -2209,6 +2209,7 @@ test(
     const tenantID = "another-app-browser";
     const endpoint = `${process.env.TAUTH_CONSOLE_API}/api/management/tenants/${tenantID}/configuration`;
     let captureWrite;
+    let failProviderReads = false;
     await page.setRequestInterception(true);
     page.on("request", (request) => {
       if (request.url().startsWith("https://accounts.google.com/")) {
@@ -2216,6 +2217,25 @@ test(
           status: 200,
           contentType: "text/javascript",
           body: googleScript,
+        });
+      } else if (
+        failProviderReads &&
+        request.method() === "GET" &&
+        request.url() === `${endpoint}/providers`
+      ) {
+        void request.respond({
+          status: 403,
+          contentType: "application/json",
+          headers: {
+            "access-control-allow-origin": new URL(
+              process.env.TAUTH_CONSOLE_URL,
+            ).origin,
+            "access-control-allow-credentials": "true",
+          },
+          body: JSON.stringify({
+            code: "management.forbidden",
+            message: "Provider settings are unavailable",
+          }),
         });
       } else if (
         captureWrite &&
@@ -2341,6 +2361,64 @@ test(
     await page.waitForSelector("#apple-sign-in:not([disabled])", {
       visible: true,
     });
+    // Each provider title is the heading of its own collapsed details.
+    const isOpen = (id) => page.$eval(`#${id}`, (node) => node.open);
+    const switchLabel = (id) => `.provider-switch:has(#${id})`;
+    const providers = [
+      ["google-settings", "google-sign-in", "google-client", "Google sign-in"],
+      ["apple-settings", "apple-sign-in", "apple-client-id", "Apple sign-in"],
+    ];
+    // A box check reports collapsed fields as visible; checkVisibility does not.
+    const waitForShown = (id, shown) =>
+      page.waitForFunction(
+        (node, expected) =>
+          document.getElementById(node).checkVisibility() === expected,
+        {},
+        id,
+        shown,
+      );
+    const titleRow = (details, toggle) =>
+      page.evaluate(
+        (detailsID, toggleID) => {
+          const bounds = (node) => node.getBoundingClientRect();
+          const title = bounds(document.querySelector(`#${detailsID} h3`));
+          const control = bounds(
+            document.getElementById(toggleID).closest("label"),
+          );
+          return {
+            offset: Math.abs(
+              (title.top + title.bottom - control.top - control.bottom) / 2,
+            ),
+            gap: control.left - title.right,
+            right: control.right,
+          };
+        },
+        details,
+        toggle,
+      );
+    const desktop = page.viewport();
+    for (const [details, toggle, input, title] of providers) {
+      const summary = `#${details} > summary`;
+      assert.equal(
+        await page.$eval(summary, (node) => node.textContent.trim()),
+        title,
+      );
+      assert.equal(await isOpen(details), false);
+      await waitForShown(input, false);
+      for (const viewport of [desktop, { width: 390, height: 844 }]) {
+        await page.setViewport(viewport);
+        for (const open of [true, false]) {
+          await page.click(`${summary} h3`);
+          await waitForShown(input, open);
+          await waitForShown(toggle, true);
+          const row = await titleRow(details, toggle);
+          assert.ok(row.offset <= 1, `${title} row offset ${row.offset}`);
+          assert.ok(row.gap > 0, `${title} overlaps its switch`);
+          assert.ok(row.right <= viewport.width);
+        }
+      }
+      await page.setViewport(desktop);
+    }
     await page.click("#apple-settings > summary");
     await page.waitForFunction(
       () =>
@@ -2511,11 +2589,19 @@ test(
     }, endpoint);
     await staleWrite.continue();
     assert.equal(concurrentStatus, 200);
+    assert.equal(await isOpen("apple-settings"), true);
     await waitUntilStored();
     assert.deepEqual(await readPolicy(), {
       policy: { google: false, apple: false, password: true },
       providers: ["password"],
     });
+    // A load failure stays visible while the Apple details are collapsed.
+    failProviderReads = true;
+    await page.reload();
+    await waitForText("apple-settings-status", "could not load");
+    assert.equal(await isOpen("apple-settings"), false);
+    await waitForShown("apple-settings-status", true);
+    failProviderReads = false;
     await page.reload();
     await page.waitForSelector("#apple-sign-in:not([disabled])", {
       visible: true,
@@ -2528,11 +2614,14 @@ test(
       await page.$eval("#apple-sign-in", (node) => node.checked),
       false,
     );
-    await page.click("#apple-sign-in");
+    // The switch label changes sign-in without expanding the provider details.
+    await page.click(switchLabel("apple-sign-in"));
     await waitUntilStored();
     assert.ok((await readPolicy()).providers.includes("apple"));
-    await page.click("#google-sign-in");
+    assert.equal(await isOpen("apple-settings"), false);
+    await page.click(switchLabel("google-sign-in"));
     await waitUntilStored();
+    assert.equal(await isOpen("google-settings"), false);
     const restored = await readPolicy();
     assert.ok(restored.providers.includes("google"));
     assert.deepEqual(restored.policy, { password: true });
