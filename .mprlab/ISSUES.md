@@ -5,6 +5,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B168] (P1) Store the user's name from the first Apple browser sign-in
+  The F031 code review found that a person who first signs in with Apple on the website or Android gets an account that shows the email address as the name. Apple sends the name once, in the `user` form field of the callback. `bindAppleCallbackInbound` accepted that field, but TAuth did not read it. The callback took the name only from an ID token claim that Apple does not send. The tests passed because their ID tokens contained a `name` claim.
+  Requirements: Read `name.firstName` and `name.lastName` from `user` for application sign-in. Limit the length of the stored name. Keep the stored name when a later authorization omits it. Malformed JSON or an unusable name must not stop a valid sign-in. Do not use the field for email or identity, because Apple does not sign it.
+  Resolution: The callback stores the first and last name for website and Android sign-in. The name follows the account display name rules: 200 characters at most and no control characters. TAuth logs a warning without the name and continues when the name is unusable. TAuth no longer reads a `name` claim from Apple ID tokens, and the test tokens no longer contain one. A person who signed in before this change keeps the email address as the name until Apple sends the name again or the person changes it through `PATCH /auth/account`.
+  Validation: `TestAppleBrowserSignInKeepsTheFirstName` failed before the fix for both sign-in types and passes after it. It covers the first name, a later sign-in without a name, unusable values, and an unsigned email address. `make test-authkit`, `make lint`, `make test-js`, and the `cmd/server`, `internal/controlplane`, `internal/oauthserver`, and `internal/tenants` tests passed. Sign-in with Apple's production service was not tested.
+  Changed files: `internal/authkit/apple_oauth.go`, `internal/authkit/routes.go`, the Apple HTTP tests in `internal/authkit/`, `docs/openapi.yaml`, `docs/usage.md`, and `ARCHITECTURE.md`.
+
 - [x] [B164] Use the service clock for fixture session timestamps
   I233 validation stopped in `make test-test-fixture-runtime` when the disabled test account received 401 before the account-state check. The fixture signed session claims with the host clock and validated them on the Docker clock.
   The fixture now takes its token timestamps from the healthy service's HTTP `Date` header. With the test client's clock three seconds ahead, the unchanged fixture failed with 401. The corrected fixture returned the expected responses for active, disabled, and unknown accounts before and after container restart.
