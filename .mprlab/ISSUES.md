@@ -40,6 +40,20 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Validation: The FWD v9.3.43 offline converter reported an equivalent manifest with 244 equal comparisons, and the changed manifest holds the same data as its candidate. The installed FWD v9.3.43 plan commands accepted the manifest and stopped at the clean-checkout requirement. `make test-repository-contract`, `make test-go`, and `make lint` passed.
   Changed files include `.mprlab/deploy/resources.yml`, `.mprlab/AGENTS.DEPLOYMENT.md`, `.mprlab/AGENTS.DOCKER.md`, `.mprlab/POLICY.REPOSITORY.md`, and `tests/repository_neutrality_contract_test.go`.
 
+- [x] [B166] (P1) Keep browser test sessions when pages enter the back-forward cache
+  `make deploy` stopped in application CI when `owner workspace uses the real management service` reported `Navigation timeout of 30000 ms exceeded`. The server had answered the API requests of the new page.
+  Cause: Chrome can drop a page's DevTools session when a navigation puts a page in the back-forward cache. Puppeteer then waits for events that never arrive. A script with static pages and no TAuth code reproduced the loss with Chrome 142 and Chrome 152. With Chrome 142, 16,596 navigations with the cache gave 5 hangs, and 16,886 navigations without the cache gave none.
+  Resolution: The console workspace tests start Chrome with the back-forward cache off. A separate test keeps the cache on for the browser Back contract of B132. The restored page reports its palette through `localStorage` to a second page that never navigates.
+  Validation: Before the change, repeated runs of the palette scenario under load reproduced the `make deploy` failure. After the change, 438 runs of that scenario and 876 runs of the browser Back test under load did not reproduce it. The browser Back test fails when palette synchronization is disabled. Each `make ci` step passed when run on its own.
+  Remaining: In 2 of 2,038 runs under heavy load, the console page stopped responding after it loaded a tenant. The cause is unknown.
+  Changed file: `tests/console-workspace.browser.cjs`.
+
+- [x] [B167] (P1) Remove wall-clock limits from the server cancellation test
+  `Go Tests` failed on `master` at `face65d` because `TestRunServerHonorsContextCancellation` allowed one second for server startup. The hosted runner needed more time.
+  Resolution: The test waits for the server to start or exit, cancels the context, and then waits for the exit result. It has no time limit of its own.
+  Validation: The test passed 20 consecutive runs with the race detector. `make test-go` passed.
+  Changed file: `cmd/server/main_test.go`.
+
 - [x] [B159] (P0) Declare polling for the post-CI repository read
   `make deploy` stopped after CI with `app_release.source_drift: resolve repository default branch: polling execution policy required: operation=app_lifecycle.repository_read`. Gateway reads the remote default branch under the `ci` phase policy, and the manifest declared polling for that read only through the lifecycle phase entries.
   Resolution: Declare `app_lifecycle.repository_read` polling at the application level in the selected manifest, so the `ci` phase resolves it as the release, publish, and deploy phases do.
