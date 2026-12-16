@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -301,6 +302,12 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		android, _ := application.request("GET", "/auth/apple/native/config?platform=android", nil, 200)
 		if !reflect.DeepEqual(android["redirect_uris"], []any{"com.example.native:/apple"}) {
 			t.Fatalf("activated Android discovery = %v", android)
+		}
+		integration, _ := owner.request("GET", path+"/integration", nil, 200)
+		for _, route := range []string{"GET /auth/apple/start", "GET /auth/apple/native/config", "POST /auth/apple/native/sessions"} {
+			if !slices.Contains(integration["auth_routes"].([]any), any(route)) {
+				t.Fatalf("Android proxy routes omit %s: %v", route, integration["auth_routes"])
+			}
 		}
 		rejected, _ := application.request("POST", "/auth/apple/native/sessions", map[string]any{"code": "unknown", "code_verifier": strings.Repeat("v", 43), "redirect_uri": "com.example.native:/apple"}, 401)
 		if rejected["error"] != "invalid_authorization_code" {
