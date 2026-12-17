@@ -197,9 +197,14 @@
                     </div>
                     <div>
                       <label class="check">
-                        <input id="local-development" type="checkbox" />
+                        <input
+                          id="local-development"
+                          type="checkbox"
+                          aria-describedby="local-development-help"
+                        />
                         Local development with an explicit tenant header
                       </label>
+                      <p id="local-development-help" class="field-hint"></p>
                     </div>
                   </div>
                 </section>
@@ -213,16 +218,27 @@
                       type="checkbox"
                       role="switch"
                       aria-labelledby="google-switch-label google-title"
+                      aria-describedby="google-settings-status"
                       disabled
                     />
                     <span id="google-switch-label">Allow sign-in</span>
                   </label>
                   <details id="google-settings">
-                    <summary><h3 id="google-title">Google sign-in</h3></summary>
+                    <summary>
+                      <h3 id="google-title">Google sign-in</h3>
+                      <span
+                        id="google-settings-status"
+                        class="provider-status"
+                      ></span>
+                    </summary>
                     <div class="setting-fields">
                       <div>
                         <label for="google-client">Google web client ID</label>
-                        <input id="google-client" autocomplete="off" />
+                        <input
+                          id="google-client"
+                          autocomplete="off"
+                          maxlength="256"
+                        />
                       </div>
                       <div>
                         <p id="google-origins-label" class="field-label">
@@ -246,12 +262,17 @@
                       type="checkbox"
                       role="switch"
                       aria-labelledby="password-switch-label password-title"
+                      aria-describedby="password-settings-status"
                     />
                     <span id="password-switch-label">Allow sign-in</span>
                   </label>
                   <details id="password-settings">
                     <summary>
                       <h3 id="password-title">Email and password</h3>
+                      <span
+                        id="password-settings-status"
+                        class="provider-status"
+                      ></span>
                     </summary>
                     <h4 id="password-policy-title">Password policy</h4>
                     <div
@@ -291,11 +312,6 @@
                 class="configuration-group provider-group"
                 aria-labelledby="apple-title"
               >
-                <p
-                  id="apple-settings-status"
-                  class="field-hint"
-                  role="status"
-                ></p>
                 <fieldset class="configuration-edits provider-toggle">
                   <label class="check provider-switch">
                     <input
@@ -310,10 +326,17 @@
                   </label>
                 </fieldset>
                 <details id="apple-settings">
-                  <summary><h3 id="apple-title">Apple sign-in</h3></summary>
+                  <summary>
+                    <h3 id="apple-title">Apple sign-in</h3>
+                    <span
+                      id="apple-settings-status"
+                      class="provider-status"
+                    ></span>
+                  </summary>
                   <fieldset
                     id="apple-credentials"
                     class="provider-form"
+                    aria-describedby="apple-settings-status"
                     aria-busy="false"
                   >
                     <div class="setting-fields">
@@ -413,6 +436,12 @@
                     </div>
                   </fieldset>
                   <p
+                    id="apple-need"
+                    class="field-need"
+                    role="status"
+                    hidden
+                  ></p>
+                  <p
                     id="apple-credentials-status"
                     class="field-hint"
                     role="status"
@@ -430,24 +459,32 @@
                   <summary>Session settings</summary>
                   <div class="lifetime-fields">
                     <div>
-                      <label for="session-ttl">Session lifetime</label
+                      <label for="session-ttl">Session lifetime (minutes)</label
                       ><input
                         id="session-ttl"
+                        type="number"
+                        inputmode="decimal"
+                        min="1"
+                        max="60"
+                        step="any"
                         required
                         aria-describedby="session-help"
                       />
-                      <p id="session-help">Use 1m through 1h.</p>
+                      <p id="session-help">From 1 to 60 minutes.</p>
                     </div>
                     <div>
-                      <label for="refresh-ttl">Refresh lifetime</label
+                      <label for="refresh-ttl">Refresh lifetime (hours)</label
                       ><input
                         id="refresh-ttl"
+                        type="number"
+                        inputmode="decimal"
+                        min="0"
+                        max="2160"
+                        step="any"
                         required
                         aria-describedby="refresh-help"
                       />
-                      <p id="refresh-help">
-                        Use a duration no longer than 2160h (90 days).
-                      </p>
+                      <p id="refresh-help">Up to 2160 hours (90 days).</p>
                     </div>
                   </div>
                 </details>
@@ -510,6 +547,12 @@
                 </div>
               </details>
             </section>
+            <p
+              id="configuration-need"
+              class="field-need"
+              role="status"
+              hidden
+            ></p>
             <div id="save-actions">
               <p id="field-error" role="alert"></p>
             </div>
@@ -601,9 +644,16 @@
                 role="status"
                 hidden
               ></p>
+              <p
+                id="delivery-lock"
+                class="setup-guide"
+                role="status"
+                hidden
+              ></p>
               <fieldset
                 id="delivery-fields"
                 class="provider-form"
+                aria-describedby="delivery-lock"
                 aria-busy="false"
               >
                 <p class="field-hint">
@@ -653,6 +703,7 @@
                   </div>
                 </div>
               </fieldset>
+              <p id="delivery-need" class="field-need" role="status" hidden></p>
               <p
                 id="delivery-status"
                 class="field-hint"
@@ -670,11 +721,18 @@
                   autocomplete="email"
                   required
                   maxlength="254"
-                  aria-describedby="invitations-error"
+                  aria-describedby="invitation-need invitations-error"
                   disabled
                 />
-                <button id="send-invitation" disabled>Send invitation</button>
+                <button
+                  id="send-invitation"
+                  aria-describedby="invitation-need"
+                  disabled
+                >
+                  Send invitation
+                </button>
               </div>
+              <p id="invitation-need" class="field-hint" role="status"></p>
             </form>
             <p id="invitations-status" role="status" aria-live="polite"></p>
             <p id="invitations-error" role="alert"></p>
@@ -689,8 +747,9 @@
         id="edited-name"
         maxlength="120"
         required
-        aria-describedby="name-error"
+        aria-describedby="name-need name-error"
       />
+      <span id="name-need" class="field-hint" role="status"></span>
       <span id="name-error" role="alert"></span>
     </span>
     <dialog id="admin-dialog" aria-labelledby="admin-title">
@@ -716,6 +775,7 @@
         <h2 id="app-dialog-title">Create App</h2>
         <label for="app-name">Name</label>
         <input id="app-name" required maxlength="120" />
+        <p id="app-need" class="field-need" role="status" hidden></p>
         <p id="app-error" role="alert"></p>
         <div class="actions">
           <button
@@ -725,7 +785,7 @@
             class="dismiss"
           >
             ×</button
-          ><button id="confirm-app">Create App</button>
+          ><button id="confirm-app" disabled>Create App</button>
         </div>
       </form>
     </dialog>
@@ -751,13 +811,9 @@
             placeholder="https://example.com"
           />
           <label for="new-google-client">Google OAuth client ID</label>
-          <input
-            id="new-google-client"
-            required
-            maxlength="256"
-            pattern="[A-Za-z0-9_\-]+\.apps\.googleusercontent\.com"
-          />
+          <input id="new-google-client" required maxlength="256" />
         </fieldset>
+        <p id="tenant-need" class="field-need" role="status" hidden></p>
         <p id="dialog-error" role="alert"></p>
         <div class="actions">
           <button

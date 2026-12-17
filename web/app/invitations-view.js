@@ -1,6 +1,8 @@
 // @ts-check
 import { Client, INVITATION_STATUSES, invitationStatus } from "./client.js";
 import { Invitations } from "./invitations.js";
+import { providerState } from "./provider-settings.js";
+import { recipientNeed } from "./requirements.js";
 /** @typedef {import('./integration.js').Selection} Selection */
 const REFRESH_INTERVAL = 15000;
 const SECTION_EVENT = "tauth-console:section";
@@ -89,8 +91,15 @@ function renderSetup(state) {
     let detail = stepDetails.get(name) ?? "";
     if (managed && !done)
       detail = "This tenant's deployment manifest manages this setting.";
+    const deliveryLock =
+      name === "email_delivery_required" || name === "invitation_url_required"
+        ? providerState().deliveryLock
+        : "";
     if (name === "password_disabled" && !done && editsLocked) {
       detail = "Activate the pending configuration first.";
+      action.disabled = true;
+    } else if (deliveryLock && !done && !managed) {
+      detail = deliveryLock;
       action.disabled = true;
     } else if (name === "configuration_inactive") {
       action.disabled = activating;
@@ -114,11 +123,24 @@ function renderSetup(state) {
       ? "Resume"
       : "Activate";
 }
+/** Enables Send invitation, or explains what the recipient address needs. */
+function paintRecipient() {
+  const { state } = invitations;
+  const need = recipientNeed(
+    email.value,
+    email.validity.valid,
+    state.items,
+    Date.now(),
+  );
+  submit.disabled =
+    !state.enabled || state.loading || state.sending || need !== "";
+  element("invitation-need").textContent = state.sending ? "" : need;
+}
 /** @param {import('./invitations.js').InvitationState} state */
 function render(state) {
   if (email.value !== state.email) email.value = state.email;
   email.disabled = !state.enabled || state.sending;
-  submit.disabled = !state.enabled || state.loading || state.sending;
+  paintRecipient();
   form.setAttribute("aria-busy", String(state.sending));
   form.hidden = !state.enabled;
   element("invitations-status").textContent = state.sending
@@ -159,11 +181,17 @@ const invitations = new Invitations({
   onUnauthorized: () =>
     document.dispatchEvent(new CustomEvent("mpr-ui:auth:unauthenticated")),
 });
-email.addEventListener("input", () => invitations.setEmail(email.value));
+email.addEventListener("input", () => {
+  invitations.setEmail(email.value);
+  paintRecipient();
+});
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (form.reportValidity()) void invitations.send();
+  if (!submit.disabled) void invitations.send();
 });
+document.addEventListener("tauth-console:providers", () =>
+  invitations.publish(),
+);
 document.addEventListener("tauth-console:selected", (event) => {
   const selected = /** @type {CustomEvent<Selection>} */ (event).detail;
   tenantState = selected.tenant.state;

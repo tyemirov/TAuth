@@ -86,9 +86,15 @@ export function ownerMethodsDialog(
         return item;
       }),
     );
-    for (const method of /** @type {SignInMethod[]} */ (Object.keys(actions)))
+    for (const method of /** @type {SignInMethod[]} */ (Object.keys(actions))) {
       actions[method].hidden = !enabled[method] || linked.includes(method);
-    status.textContent = linked.length > 0 ? "" : "No linked sign-in methods.";
+      // The owner confirms each new method with one that is already linked.
+      actions[method].disabled = methods.length === 0;
+    }
+    status.textContent =
+      methods.length > 0
+        ? ""
+        : "To add a method, first sign in with a linked method that this console accepts.";
   }
   /** @param {"google-link"|"password-link-start"} action */
   function accountPanel(action) {
@@ -261,11 +267,6 @@ export function ownerMethodsDialog(
     confirmation?.abort();
     form.replaceChildren();
     const { signal } = controller;
-    if (methods.length === 0) {
-      status.textContent =
-        "An enabled, linked sign-in method is required to add another method.";
-      return;
-    }
     const controls = document.createElement("div");
     if (methods.length > 1) {
       const choices = document.createElement("div");
