@@ -4,7 +4,7 @@ TAuth reads service settings from YAML and active tenant revisions from its encr
 The service file rejects a `tenants` field.
 Owners create Apps and tenants through the [console](tenant-console-operations.md#tenant-management).
 
-Gateway writes complete tenant contributions through the authenticated provisioning API.
+A provisioning client writes complete [tenant contributions](#provisioning-contributions) through the authenticated management API.
 The [deployment guide](deployment.md) owns startup, transport, storage, and release procedures.
 
 ## Service settings
@@ -149,7 +149,7 @@ oauth:
 
 The next fragment illustrates the native tenant OAuth fields.
 It is a field reference, not a service-file input.
-Provisioning contributions use the Gateway resource schema and authenticated management API.
+[Provisioning contributions](#provisioning-contributions) use a separate resource schema.
 
 ```yaml
 tenants:
@@ -192,13 +192,30 @@ contract is in [docs/openapi.yaml](openapi.yaml). Protected Go services
 use [pkg/oauthvalidator](../pkg/oauthvalidator/README.md) to validate issuer,
 signature, resource audience, expiry, and scopes.
 
+## Provisioning contributions
+
+A provisioning client sends one contribution for one tenant in the `provisioning` object of a configuration write.
+The [provisioning procedure](tenant-console-operations.md#tenant-provisioning) describes credentials, generations, and activation.
+
+The [OpenAPI contract](openapi.yaml) defines the envelope as `ProvisioningContribution`.
+The `desired` object holds the normalized tenant resource. Its `kind` and `id` match the envelope, and its `version` is `1`.
+The `outputs` object holds the resolved values for the output references in `desired`.
+
+TAuth rejects unknown fields, unsupported kinds, missing outputs, and invalid tenant settings.
+TAuth owns the mapping from the normalized resource to its native configuration.
+
+The `tauth_github_tenant` kind requires enabled GitHub login and does not require Google configuration.
+It uses the same tenant validation, private outputs, and OAuth disclosure policy as `tauth_tenant`.
+
+Treat the contribution as a private value, because its outputs contain keys.
+
 ## Native tenant field reference
 
 The following YAML illustrates native tenant fields and their nesting.
 It is not an input to normal service startup or a production import command.
 The current configuration authority is the owner database.
 
-Gateway contributions use the resource schema described in the [renderer contract](deployment.md#deployment-renderer-contract).
+[Provisioning contributions](#provisioning-contributions) use a separate resource schema.
 Consumer tests use the separate [fixture declaration](test-fixture.md#fixture-declaration).
 The `tenants.import.yaml` examples record the former bounded migration input.
 

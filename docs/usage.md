@@ -83,7 +83,7 @@ The preflight builder is generalized under `github.com/tyemirov/utils/preflight`
 
 Use the [production lifecycle](deployment.md#production-lifecycle) for release, publication, and deployment.
 Run `make deploy` for the complete pipeline.
-The installed Gateway reads the selected manifest and owns those operations.
+The installed FWD runtime reads the selected manifest and owns those operations.
 Tenant configuration goes through the authenticated management API.
 
 ---
@@ -1191,12 +1191,12 @@ Revokes the refresh token and clears cookies.
 
 Clients should treat this as “signed out” regardless of prior state.
 
-### 6.7 `GET /health`
+### 6.7 `GET /healthz`
 
 Reports whether the TAuth API process is ready to accept requests.
 
 - **Auth**: none.
-- **Response**: `200 OK` with an empty body.
+- **Response**: `200 OK` with the plain text body `OK`. The response sends `Cache-Control: no-store`.
 - `GET /tauth.js` is intentionally unregistered and returns `404 Not Found`; load the sole helper copy from `https://tauth.mprlab.com/tauth.js` as described in section 4.
 
 ## 6.8 Validating sessions from other Go services

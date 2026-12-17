@@ -2198,7 +2198,7 @@ components:
       type: object
       additionalProperties: false
       required: [owner, id, kind, desired, outputs]
-      description: A resolved Gateway tenant contribution. The service validates desired fields through its deployment resource contract.
+      description: A resolved tenant contribution. The service validates desired fields through its tenant resource contract.
       properties:
         owner: {type: string, minLength: 1, maxLength: 128}
         id: {type: string, minLength: 1, maxLength: 128}
