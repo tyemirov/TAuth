@@ -45,7 +45,7 @@ const (
 
 var reservedOAuthEndpointPaths = map[string]struct{}{
 	oauthAuthorizationServerMetadataPath:    {},
-	"/health":                               {},
+	"/healthz":                              {},
 	"/me":                                   {},
 	"/api/me":                               {},
 	"/auth/nonce":                           {},

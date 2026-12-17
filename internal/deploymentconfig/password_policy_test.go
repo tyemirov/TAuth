@@ -23,14 +23,14 @@ func TestTenantPasswordPolicyRemainsInternalDuringProvisioning(t *testing.T) {
 		{"null_mix", `{"require_character_mix":null}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			input := strings.Replace(githubDeploymentInput, `"jwt_signing_key":`, `"password_auth":{"enabled":true,"policy":`+test.policy+`},"jwt_signing_key":`, 1)
-			if _, err := resolveGitHubFixture(input); err == nil {
+			input := strings.Replace(githubContribution, `"jwt_signing_key":`, `"password_auth":{"enabled":true,"policy":`+test.policy+`},"jwt_signing_key":`, 1)
+			if _, err := ResolveContribution([]byte(input)); err == nil {
 				t.Fatal("provisioning accepted an owner password policy")
 			}
 		})
 	}
-	input := strings.Replace(githubDeploymentInput, `"jwt_signing_key":`, `"password_auth":{"enabled":true},"jwt_signing_key":`, 1)
-	projection, err := resolveGitHubFixture(input)
+	input := strings.Replace(githubContribution, `"jwt_signing_key":`, `"password_auth":{"enabled":true},"jwt_signing_key":`, 1)
+	projection, err := ResolveContribution([]byte(input))
 	if err != nil {
 		t.Fatal(err)
 	}

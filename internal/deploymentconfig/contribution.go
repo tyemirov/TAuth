@@ -1,5 +1,5 @@
-// Package deploymentconfig converts deployment resource contributions into
-// TAuth's native configuration contract.
+// Package deploymentconfig converts provisioning contributions into
+// TAuth's native tenant configuration.
 package deploymentconfig
 
 import (
@@ -8,25 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 
-	"github.com/tyemirov/tauth/internal/appconfig"
-	"github.com/tyemirov/tauth/internal/authkit"
-	"github.com/tyemirov/tauth/internal/oauthserver"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	// RequestSchemaVersion is the accepted deployment-render request version.
-	RequestSchemaVersion = 1
-
-	maximumRequestBytes = 1024 * 1024
-
-	resourceKindAuthorizationServer = "tauth_authorization_server"
-	resourceKindTenant              = "tauth_tenant"
-	resourceKindGitHubTenant        = "tauth_github_tenant"
+	resourceKindTenant       = "tauth_tenant"
+	resourceKindGitHubTenant = "tauth_github_tenant"
 
 	googleWebClientOutput = "google-web-client-id"
 	jwtSigningKeyOutput   = "jwt-signing-key"
@@ -36,45 +26,8 @@ const (
 var (
 	errInvalidRequest           = errors.New("deployment_config.invalid_request")
 	errInvalidOutput            = errors.New("deployment_config.invalid_output")
-	errInvalidConfig            = errors.New("deployment_config.invalid_config")
 	errChallengeTokenDisclosure = errors.New("deployment_config.challenge_token_disclosure_forbidden: return_challenge_tokens must be false")
 )
-
-// Render reads one strict deployment request and returns validated TAuth YAML.
-func Render(reader io.Reader) ([]byte, error) {
-	request, decodeErr := decodeRequest(reader)
-	if decodeErr != nil {
-		return nil, decodeErr
-	}
-
-	document, buildErr := buildDocument(request)
-	if buildErr != nil {
-		return nil, buildErr
-	}
-	if finalizeErr := finalizeDocument(&document); finalizeErr != nil {
-		return nil, finalizeErr
-	}
-	// Tenant contributions use management resources. Only service settings belong in this artifact.
-	document.Tenants = nil
-	document.Server.TenantEncryptionKey = "${TAUTH_TENANT_ENCRYPTION_KEY}"
-	document.Server.TrustedProxyHosts = []string{"${TAUTH_TRUSTED_PROXY_HOSTS}"}
-	document.Server.TrustedProxyLookupTimeout = "${TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT}"
-	// The deployment supplies the operator's Pingwin service, which sends email for every tenant.
-	document.EmailDelivery.ServerAddress = "${TAUTH_PINGWIN_ADDRESS}"
-	document.EmailDelivery.KeySetupURL = "${TAUTH_PINGWIN_KEY_SETUP_URL}"
-	document.Server.CORSAllowedOrigins = []string{"https://accounts.google.com"}
-	document.Server.EnableTenantHeaderOverride = true
-	payload, marshalErr := yaml.Marshal(document)
-	if marshalErr != nil {
-		return nil, fmt.Errorf("%w: encode native config: %v", errInvalidConfig, marshalErr)
-	}
-	return payload, nil
-}
-
-type request struct {
-	SchemaVersion int            `json:"schema_version"`
-	Contributions []contribution `json:"contributions"`
-}
 
 type contribution struct {
 	Owner   string                    `json:"owner"`
@@ -88,42 +41,6 @@ type resourceOutput struct {
 	Value      string `json:"value"`
 	Digest     string `json:"digest,omitempty"`
 	Visibility string `json:"visibility,omitempty"`
-}
-
-type authorizationServerResource struct {
-	Kind       string                      `json:"kind"`
-	ID         string                      `json:"id"`
-	Capability string                      `json:"capability"`
-	Version    int                         `json:"version"`
-	Server     authorizationServerSettings `json:"server"`
-}
-
-type authorizationServerSettings struct {
-	Issuer                  string               `json:"issuer" yaml:"issuer"`
-	AuthorizationEndpoint   string               `json:"authorization_endpoint" yaml:"authorization_endpoint"`
-	TokenEndpoint           string               `json:"token_endpoint" yaml:"token_endpoint"`
-	RevocationEndpoint      string               `json:"revocation_endpoint" yaml:"revocation_endpoint"`
-	JWKSURI                 string               `json:"jwks_uri" yaml:"jwks_uri"`
-	LoginEndpoint           string               `json:"login_endpoint" yaml:"login_endpoint"`
-	ConsentEndpoint         string               `json:"consent_endpoint" yaml:"consent_endpoint"`
-	AuthorizationRequestTTL string               `json:"authorization_request_ttl" yaml:"authorization_request_ttl"`
-	AuthorizationCodeTTL    string               `json:"authorization_code_ttl" yaml:"authorization_code_ttl"`
-	ActiveSigningKeyID      string               `json:"active_signing_key_id" yaml:"active_signing_key_id"`
-	SigningKeys             []signingKeyResource `json:"signing_keys" yaml:"-"`
-	ClientMetadata          clientMetadata       `json:"client_metadata" yaml:"client_metadata"`
-}
-
-type signingKeyResource struct {
-	ID              string             `json:"id"`
-	PrivateKey      *resourceReference `json:"private_key,omitempty"`
-	PublicKeyBase64 string             `json:"public_key_base64,omitempty"`
-}
-
-type clientMetadata struct {
-	RequestTimeout  string `json:"request_timeout" yaml:"request_timeout"`
-	MaximumBytes    int64  `json:"maximum_bytes" yaml:"maximum_bytes"`
-	MinimumCacheTTL string `json:"minimum_cache_ttl" yaml:"minimum_cache_ttl"`
-	MaximumCacheTTL string `json:"maximum_cache_ttl" yaml:"maximum_cache_ttl"`
 }
 
 type tenantResource struct {
@@ -291,47 +208,6 @@ type tenantOAuthGrant struct {
 	Scopes   []string `json:"scopes" yaml:"scopes"`
 }
 
-type nativeDocument struct {
-	Server        nativeServer        `yaml:"server"`
-	EmailDelivery nativeEmailDelivery `yaml:"email_delivery"`
-	OAuth         *nativeOAuthServer  `yaml:"oauth,omitempty"`
-	Tenants       []nativeTenant      `yaml:"tenants,omitempty"`
-}
-
-// nativeEmailDelivery names the operator's Pingwin service. Validation uses a loopback address;
-// the rendered artifact reads the deployment's address.
-type nativeEmailDelivery struct {
-	ServerAddress            string `yaml:"server_address"`
-	ConnectionTimeoutSeconds int    `yaml:"connection_timeout_seconds"`
-	OperationTimeoutSeconds  int    `yaml:"operation_timeout_seconds"`
-	KeySetupURL              string `yaml:"key_setup_url,omitempty"`
-}
-
-type nativeServer struct {
-	TenantEncryptionKey         string   `yaml:"tenant_encryption_key,omitempty"`
-	ListenAddr                  string   `yaml:"listen_addr"`
-	TrustedProxyHosts           []string `yaml:"trusted_proxy_hosts"`
-	TrustedProxyLookupTimeout   string   `yaml:"trusted_proxy_lookup_timeout"`
-	DatabaseURL                 string   `yaml:"database_url"`
-	EnableCORS                  bool     `yaml:"enable_cors"`
-	CORSAllowedOrigins          []string `yaml:"cors_allowed_origins"`
-	CORSAllowedOriginExceptions []string `yaml:"cors_allowed_origin_exceptions"`
-	EnableTenantHeaderOverride  bool     `yaml:"enable_tenant_header_override"`
-}
-
-type nativeOAuthServer struct {
-	Enabled                     bool               `yaml:"enabled"`
-	AllowInsecureHTTP           bool               `yaml:"allow_insecure_http"`
-	SigningKeys                 []nativeSigningKey `yaml:"signing_keys"`
-	authorizationServerSettings `yaml:",inline"`
-}
-
-type nativeSigningKey struct {
-	ID               string `yaml:"id"`
-	PrivateKeyBase64 string `yaml:"private_key_base64,omitempty"`
-	PublicKeyBase64  string `yaml:"public_key_base64,omitempty"`
-}
-
 type nativeTenant struct {
 	ID                  string                   `yaml:"id"`
 	DisplayName         string                   `yaml:"display_name"`
@@ -391,28 +267,6 @@ type nativePasswordAuth struct {
 	Enabled bool `yaml:"enabled"`
 }
 
-func decodeRequest(reader io.Reader) (request, error) {
-	limited := io.LimitReader(reader, maximumRequestBytes+1)
-	payload, readErr := io.ReadAll(limited)
-	if readErr != nil {
-		return request{}, fmt.Errorf("%w: read request: %v", errInvalidRequest, readErr)
-	}
-	if len(payload) > maximumRequestBytes {
-		return request{}, fmt.Errorf("%w: request exceeds %d bytes", errInvalidRequest, maximumRequestBytes)
-	}
-	var decoded request
-	if decodeErr := strictJSON(payload, &decoded); decodeErr != nil {
-		return request{}, fmt.Errorf("%w: %v", errInvalidRequest, decodeErr)
-	}
-	if decoded.SchemaVersion != RequestSchemaVersion {
-		return request{}, fmt.Errorf("%w: schema_version must be %d", errInvalidRequest, RequestSchemaVersion)
-	}
-	if decoded.Contributions == nil {
-		return request{}, fmt.Errorf("%w: contributions must be an array", errInvalidRequest)
-	}
-	return decoded, nil
-}
-
 func strictJSON(payload []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
@@ -426,96 +280,6 @@ func strictJSON(payload []byte, target any) error {
 		return decodeErr
 	}
 	return nil
-}
-
-func buildDocument(renderRequest request) (nativeDocument, error) {
-	document := nativeDocument{
-		Server: nativeServer{
-			ListenAddr:                  ":8080",
-			DatabaseURL:                 "sqlite:///data/tauth.db",
-			EnableCORS:                  true,
-			CORSAllowedOriginExceptions: []string{"https://accounts.google.com"},
-		},
-		EmailDelivery: nativeEmailDelivery{ServerAddress: "localhost:50051", ConnectionTimeoutSeconds: 3, OperationTimeoutSeconds: 5},
-		Tenants:       []nativeTenant{},
-	}
-	originSet := map[string]struct{}{"https://accounts.google.com": {}}
-	identities := make(map[string]struct{}, len(renderRequest.Contributions))
-	for _, item := range renderRequest.Contributions {
-		identity := strings.TrimSpace(item.Owner) + "/" + strings.TrimSpace(item.ID)
-		if strings.TrimSpace(item.Owner) == "" || strings.TrimSpace(item.ID) == "" {
-			return nativeDocument{}, fmt.Errorf("%w: contribution owner and id must be nonempty", errInvalidRequest)
-		}
-		if _, exists := identities[identity]; exists {
-			return nativeDocument{}, fmt.Errorf("%w: duplicate contribution %s", errInvalidRequest, identity)
-		}
-		identities[identity] = struct{}{}
-		switch item.Kind {
-		case resourceKindAuthorizationServer:
-			if document.OAuth != nil {
-				return nativeDocument{}, fmt.Errorf("%w: multiple authorization-server contributions", errInvalidRequest)
-			}
-			oauthServer, buildErr := buildAuthorizationServer(item)
-			if buildErr != nil {
-				return nativeDocument{}, buildErr
-			}
-			document.OAuth = &oauthServer
-		case resourceKindTenant, resourceKindGitHubTenant:
-			tenant, buildErr := buildTenant(item)
-			if buildErr != nil {
-				return nativeDocument{}, buildErr
-			}
-			document.Tenants = append(document.Tenants, tenant)
-			for _, origin := range tenant.TenantOrigins {
-				originSet[origin] = struct{}{}
-			}
-			if len(tenant.GoogleNativeClients) > 0 || tenant.AppleOAuth != nil && len(tenant.AppleOAuth.NativeClientIDs) > 0 {
-				document.Server.EnableTenantHeaderOverride = true
-			}
-		default:
-			return nativeDocument{}, fmt.Errorf("%w: unsupported contribution kind %q", errInvalidRequest, item.Kind)
-		}
-	}
-	sort.Slice(document.Tenants, func(left, right int) bool {
-		return document.Tenants[left].ID < document.Tenants[right].ID
-	})
-	document.Server.CORSAllowedOrigins = make([]string, 0, len(originSet))
-	for origin := range originSet {
-		document.Server.CORSAllowedOrigins = append(document.Server.CORSAllowedOrigins, origin)
-	}
-	sort.Strings(document.Server.CORSAllowedOrigins)
-	return document, nil
-}
-
-func buildAuthorizationServer(item contribution) (nativeOAuthServer, error) {
-	var resource authorizationServerResource
-	if decodeErr := strictJSON(item.Desired, &resource); decodeErr != nil {
-		return nativeOAuthServer{}, fmt.Errorf("%w: contribution %s/%s: %v", errInvalidRequest, item.Owner, item.ID, decodeErr)
-	}
-	if resource.Kind != resourceKindAuthorizationServer || resource.ID != item.ID || resource.Version != 1 {
-		return nativeOAuthServer{}, fmt.Errorf("%w: contribution %s/%s identity is inconsistent", errInvalidRequest, item.Owner, item.ID)
-	}
-	keys := make([]nativeSigningKey, 0, len(resource.Server.SigningKeys))
-	for _, key := range resource.Server.SigningKeys {
-		nativeKey := nativeSigningKey{ID: key.ID, PublicKeyBase64: key.PublicKeyBase64}
-		if key.PrivateKey != nil {
-			outputName := "signing-key-" + key.ID
-			value, outputErr := requireOutput(item, outputName)
-			if outputErr != nil {
-				return nativeOAuthServer{}, outputErr
-			}
-			nativeKey.PrivateKeyBase64 = value
-		}
-		keys = append(keys, nativeKey)
-	}
-	settings := resource.Server
-	settings.SigningKeys = nil
-	return nativeOAuthServer{
-		Enabled:                     true,
-		AllowInsecureHTTP:           false,
-		SigningKeys:                 keys,
-		authorizationServerSettings: settings,
-	}, nil
 }
 
 func buildTenant(item contribution) (nativeTenant, error) {
@@ -668,47 +432,7 @@ func requireOutput(item contribution, name string) (string, error) {
 	return output.Value, nil
 }
 
-func finalizeDocument(document *nativeDocument) error {
-	payload, marshalErr := yaml.Marshal(document)
-	if marshalErr != nil {
-		return fmt.Errorf("%w: encode native config: %v", errInvalidConfig, marshalErr)
-	}
-	config, configErr := appconfig.ParseImportSource(payload)
-	if configErr != nil {
-		return fmt.Errorf("%w: %v", errInvalidConfig, configErr)
-	}
-	tenantConfig, tenantErr := tenants.LoadConfigFromDocument(config.TenantDocument())
-	if tenantErr != nil {
-		return fmt.Errorf("%w: %v", errInvalidConfig, tenantErr)
-	}
-	for _, tenant := range tenantConfig.Tenants() {
-		for _, origin := range tenant.Origins() {
-			if tenantConfig.OriginIsAmbiguous(origin) {
-				document.Server.EnableTenantHeaderOverride = true
-			}
-		}
-	}
-	if corsErr := appconfig.ValidateCORSAllowlist(config.Server, tenantConfig); corsErr != nil {
-		return fmt.Errorf("%w: %v", errInvalidConfig, corsErr)
-	}
-	if activationErr := appconfig.ValidateOAuthActivation(config.OAuthServer(), tenantConfig); activationErr != nil {
-		return fmt.Errorf("%w: %v", errInvalidConfig, activationErr)
-	}
-	if _, registryErr := authkit.BuildTenantRegistry(authkit.ServerConfig{AppJWTIssuer: appconfig.DefaultJWTIssuer}, tenantConfig, authkit.NewSameSiteResolver(bool(config.Server.EnableCORS))); registryErr != nil {
-		return fmt.Errorf("%w: %v", errInvalidConfig, registryErr)
-	}
-	if config.OAuthServer().Enabled() {
-		if _, registryErr := oauthserver.NewRegistry(tenantConfig); registryErr != nil {
-			return fmt.Errorf("%w: %v", errInvalidConfig, registryErr)
-		}
-		if _, signerErr := oauthserver.NewSigner(config.OAuthServer()); signerErr != nil {
-			return fmt.Errorf("%w: %v", errInvalidConfig, signerErr)
-		}
-	}
-	return nil
-}
-
-// ProvisioningConfiguration is the validated tenant projection of one deployment contribution.
+// ProvisioningConfiguration is the validated tenant projection of one provisioning contribution.
 type ProvisioningConfiguration struct {
 	Owner          string
 	ContributionID string
