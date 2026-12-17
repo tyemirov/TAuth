@@ -5,7 +5,7 @@ Apply each section only when its stated condition applies. Preserve the selected
 
 ## Selected Manifest Contract
 
-The application uses the current Gateway v9 selected-manifest contract.
+The application uses the current FWD v9 selected-manifest contract.
 The current contract preserves existing provider data and permanent state-v1 fields.
 
 - Keep the selected application manifest versionless.
@@ -62,33 +62,31 @@ Apply this section when the repository uses the selected-manifest lifecycle or o
 ## Manifest Environment Resolution
 
 Use this contract for Gateway lifecycle operations that use a selected manifest.
-Manifest processing is the only boundary that reads environment values for Gateway configuration.
 
-- Let manifest values include environment variable references.
-- Use the optional `environment.source` field for a relative or absolute environment file path specified in the manifest.
+- Require a literal relative or absolute `environment.source` path when the manifest contains a variable reference.
+  This includes public `${NAME}` references, private `variable` entries, and variable references in private `value` expressions.
+- A literal-only manifest can omit `environment.source`.
 - Use the selected consuming repository as the root for relative paths.
-- When the manifest has no `environment.source` field, use only process values.
-- Reject a selected file that is missing or that you cannot read, even when process values are available.
-- When the two sources have a value for a variable, use its process value.
-- Use only the path specified by `environment.source` for an environment file.
 - Do not use a default path or examine other paths for environment files.
-- Do not make an environment file necessary because of a resource kind or lifecycle phase.
-- Read environment values one time at the manifest boundary.
-- During manifest processing, change environment variable references to their values.
+- Reject a missing, unreadable, or invalid selected file even for a literal-only manifest.
+- Read the selected file once during manifest processing.
+- Resolve all variable references in the manifest from the selected file alone.
+  Process values cannot supply missing assignments or override file values.
+- Reject the manifest if a referenced variable has no assignment.
+  Report all missing variable names and their manifest locations together. Include the selected file path when present.
 - Validate the configuration before CI, builds, host contact, or provider effects.
-- For each missing necessary reference value, reject the manifest with its variable name and manifest location.
 - Keep private values out of error messages and public diagnostics.
 - Give the validated configuration to subsequent operations.
-- Do not read environment variables or environment files for configuration after manifest processing.
-- Do not change environment references to values in downstream Go, Python, Ansible, or shell code.
+- Use only the validated configuration in downstream Go, Python, Ansible, and shell operations.
+  Do not reread the file or resolve manifest references again.
 - Supply deployment, publication, and signing credentials from the validated configuration.
 - Keep private configuration values outside public artifacts, plans, receipts, state documents, and logs.
 - Keep each selected application's validated configuration separate.
 - Validate all selected manifests before application-set effects.
 - Use only the selected resources and their specified dependency tree for readiness checks.
 
-Environment files are optional inputs to manifest processing.
-They are not a separate deployment specification or a necessary credential store.
+The selected manifest owns the deployment specification. Its environment file supplies referenced values.
+Tool settings such as `PATH` and `FWD_OPERATOR_ROOT` remain separate from manifest variable resolution.
 Provider-native credential stores are provider inputs under their specified contracts.
 They cannot supply Gateway configuration that the selected manifest does not include.
 
@@ -110,7 +108,7 @@ The operator selected this contract on October 26, 2026.
 Apply this section when Gateway credentials are necessary.
 
 - Find credential references in the selected manifest and resolve them during manifest processing.
-- When a reference has no value, examine only the selected input sources.
+- Check missing assignments only in the file selected by `environment.source`.
 - Keep certificate and key artifact paths specified in the validated configuration.
 - Apply the general Credential Discovery gate in `POLICY.md` before reporting a credential blocker.
 

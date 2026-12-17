@@ -3,7 +3,7 @@ set -euo pipefail
 
 readonly image_name="tauth-empty-tenant-bootstrap:contract-$$"
 readonly container_port="8080/tcp"
-readonly health_path="/health"
+readonly health_path="/healthz"
 readonly inactive_auth_path="/auth/nonce"
 readonly expected_health_status="200"
 readonly expected_inactive_auth_status="403"

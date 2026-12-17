@@ -75,9 +75,7 @@ export function deliveryPatch(stored, values, origins, local) {
   )
     return invalid(
       "delivery-invitation-url",
-      origins.length
-        ? `Use an HTTPS page on one of this tenant's frontend origins: ${origins.join(", ")}.`
-        : "Add a frontend origin in Configuration, then use an HTTPS page on it.",
+      `Use an HTTPS page on one of this tenant's frontend origins: ${origins.join(", ")}.`,
     );
   if (!apiKey && !stored.keyConfigured)
     return missing(
@@ -105,18 +103,13 @@ function lines(value) {
 
 /**
  * Builds the Apple provider change. The first save enables Apple and sends every
- * credential, because TAuth rejects Apple fields on a disabled provider. TAuth
- * derives the Return URL from the customer API origin, so a tenant without that
- * origin cannot save Apple credentials.
+ * credential, because TAuth rejects Apple fields on a disabled provider. The
+ * form stays locked until the tenant has a customer API origin, because TAuth
+ * derives the Return URL from it.
  * @param {StoredApple} stored @param {AppleValues} values
  * @returns {PatchResult}
  */
 export function applePatch(stored, values) {
-  if (!stored.redirectURI)
-    return missing(
-      "api-base",
-      "Set the customer API origin under Application. Apple returns users through it.",
-    );
   /** @type {Record<string,string>} */
   const next = {};
   for (const [field, key, label] of /** @type {const} */ ([

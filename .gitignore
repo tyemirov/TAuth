@@ -10,6 +10,7 @@ tools/
 !package-lock.json
 !tsconfig.json
 !web/app/runtime.json
+!tests/fixtures/provisioning/browser-demo.json
 !deployment/migrations/local-apps-20260928.json
 !deployment/migrations/production-apps-20260928.json
 !deployment/migrations/20260930-tenant-console.json

@@ -43,7 +43,7 @@ from email.utils import parsedate_to_datetime
 base='http://127.0.0.1:'+sys.argv[1]
 for attempt in range(100):
     try:
-        with urllib.request.urlopen(base+'/health',timeout=1) as response:
+        with urllib.request.urlopen(base+'/healthz',timeout=1) as response:
             if response.status==200:
                 issued_at = int(parsedate_to_datetime(response.headers['Date']).timestamp())
                 break

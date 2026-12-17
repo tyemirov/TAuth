@@ -18,12 +18,11 @@ ln -s "$git_command" "$tools_bin/git"
 ln -s "$(command -v dirname)" "$tools_bin/dirname"
 ln -s "$(command -v bash)" "$tools_bin/bash"
 
-# The application Makefile is real. Only its external Gateway dependency is controlled.
+# The application Makefile is real. Only its external FWD dependency is controlled.
 cat > "$fixture_root/gateway.c" <<'C'
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <string.h>
 
 int main(int argc, char **argv) {
     char directory[4096];
@@ -32,62 +31,51 @@ int main(int argc, char **argv) {
     for (int index = 1; index < argc; index++) printf("arg=%s\n", argv[index]);
     const char *operator_root = getenv("FWD_OPERATOR_ROOT");
     printf("operator=%s\n", operator_root == NULL ? "" : operator_root);
-    if (getenv("TEST_GATEWAY_VERIFY_CAPTURE") != NULL) {
-        const char *names[] = {"TAUTH_TENANT_ENCRYPTION_KEY", "MPRLAB_TAUTH_MANAGEMENT_URL", "MPRLAB_TAUTH_PROVISIONING_CREDENTIALS", "DEPLOY_SUDO_PASSWORD_INHERITED"};
-        const char *expected[] = {"inherited-key", "inherited-url", "inherited-map", "inherited-sudo"};
-        for (int index = 0; index < 4; index++) {
-            const char *actual = getenv(names[index]);
-            if (actual == NULL || strcmp(actual, expected[index]) != 0) return 43;
-        }
-        if (getenv("DEPLOY_SUDO_PASSWORD_FIXTURE") != NULL) return 43;
-        printf("capture-inputs=unchanged\n");
-    }
-    if (getenv("TEST_GATEWAY_FAILURE") != NULL) {
-        fprintf(stderr, "gateway fixture failure\n");
+    // FWD alone reads the environment file that the manifest selects.
+    if (getenv("DEPLOY_ENV_FILE_FIXTURE") != NULL) return 43;
+    if (getenv("TEST_FWD_FAILURE") != NULL) {
+        fprintf(stderr, "fwd fixture failure\n");
         return 42;
     }
     return 0;
 }
 C
 cc "$fixture_root/gateway.c" -o "$runtime_bin/fwd"
-unset FWD_EXECUTABLE MAKEFLAGS MFLAGS MAKEOVERRIDES TEST_GATEWAY_FAILURE TEST_GATEWAY_VERIFY_CAPTURE DEPLOY_SUDO_PASSWORD_FIXTURE
+unset FWD_EXECUTABLE MAKEFLAGS MFLAGS MAKEOVERRIDES TEST_FWD_FAILURE DEPLOY_ENV_FILE_FIXTURE
 export FWD_OPERATOR_ROOT="$fixture_root/operator with spaces"
 
 mkdir -p "$FWD_OPERATOR_ROOT"
-printf 'exit 91\n' > "$application_root/.mprlab/deploy/.env"
-printf 'exit 92\n' > "$FWD_OPERATOR_ROOT/private.env"
+printf 'export DEPLOY_ENV_FILE_FIXTURE=read\n' > "$application_root/.mprlab/deploy/.env"
 for selection in path explicit; do
   arguments=()
-  gateway_selection=fwd
   command_path="$runtime_bin:$tools_bin"
   if [ "$selection" = explicit ]; then
     arguments+=("FWD_EXECUTABLE=$runtime_bin/fwd")
     command_path="$tools_bin"
-    gateway_selection="$runtime_bin/fwd"
   fi
-expected="$(printf 'cwd=%s\narg=deploy\narg=--app-root\narg=%s\noperator=%s\ncapture-inputs=unchanged' \
-  "$application_root" "$application_root" "$FWD_OPERATOR_ROOT")"
-  actual="$(TEST_GATEWAY_VERIFY_CAPTURE=1 TAUTH_TENANT_ENCRYPTION_KEY=inherited-key MPRLAB_TAUTH_MANAGEMENT_URL=inherited-url \
-    MPRLAB_TAUTH_PROVISIONING_CREDENTIALS=inherited-map DEPLOY_SUDO_PASSWORD_INHERITED=inherited-sudo \
-    PATH="$command_path" "$make_command" --no-print-directory -s -C "$application_root" deploy \
+  expected="$(printf 'cwd=%s\narg=deploy\narg=--app-root\narg=%s\noperator=%s' \
+    "$application_root" "$application_root" "$FWD_OPERATOR_ROOT")"
+  actual="$(PATH="$command_path" "$make_command" --no-print-directory -s -C "$application_root" deploy \
     "GO=$runtime_bin/fwd" "${arguments[@]}")"
-  if [ "$actual" != "$expected" ]; then printf 'Unexpected deployment capture boundary (%s)\n%s\n' "$selection" "$actual" >&2; exit 1; fi
+  if [ "$actual" != "$expected" ]; then printf 'Unexpected FWD delegation (%s)\n%s\n' "$selection" "$actual" >&2; exit 1; fi
 
   arguments=()
+  missing_command=fwd
   if [ "$selection" = explicit ]; then
-    arguments+=("FWD_EXECUTABLE=$fixture_root/missing runtime")
+    missing_command="$fixture_root/missing runtime"
+    arguments+=("FWD_EXECUTABLE=$missing_command")
   fi
   status=0
   PATH="$tools_bin" "$make_command" --no-print-directory -s -C "$application_root" deploy "${arguments[@]}" > "$fixture_root/deploy-missing.log" 2>&1 || status=$?
   [ "$status" -eq 2 ]
-  grep -F 'Gateway runtime is unavailable:' "$fixture_root/deploy-missing.log" >/dev/null
+  grep -F "exec: $missing_command:" "$fixture_root/deploy-missing.log" >/dev/null
   if grep -F 'arg=' "$fixture_root/deploy-missing.log"; then exit 1; fi
 done
 status=0
-TEST_GATEWAY_FAILURE=1 PATH="$runtime_bin:$tools_bin" "$make_command" --no-print-directory -s -C "$application_root" deploy \
+TEST_FWD_FAILURE=1 PATH="$runtime_bin:$tools_bin" "$make_command" --no-print-directory -s -C "$application_root" deploy \
   "GO=$runtime_bin/fwd" > "$fixture_root/deploy-failure.log" 2>&1 || status=$?
 [ "$status" -eq 2 ]
-grep -F 'gateway fixture failure' "$fixture_root/deploy-failure.log" >/dev/null
+grep -F 'fwd fixture failure' "$fixture_root/deploy-failure.log" >/dev/null
 grep -F 'Error 42' "$fixture_root/deploy-failure.log" >/dev/null
 
 for operation in release publish; do
@@ -101,4 +89,4 @@ for operation in release publish; do
   if grep -F 'arg=' "$fixture_root/removed-$operation.log"; then exit 1; fi
 done
 
-printf 'Installed Gateway Make integration passed.\n'
+printf 'Installed FWD Make integration passed.\n'

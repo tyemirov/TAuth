@@ -1,13 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 )
 
@@ -106,42 +102,6 @@ func TestConsoleProvisioningCredentialScope(t *testing.T) {
 	})
 }
 
-func TestConsoleActualGatewayClient(t *testing.T) {
-	gateway := os.Getenv("TAUTH_GATEWAY_ROOT")
-	if gateway == "" {
-		t.Skip("selected by make test-gateway-provisioning")
-	}
-	withManagementService(t, consoleGoogleValidator{}, func(owner consoleHTTP) {
-		input := map[string]any{"app_id": owner.fixtureApp(), "name": "Gateway client acceptance", "operations": []string{"read", "configure", "activate", "suspend", "proofs"}, "tenant_ids": []string{}, "allow_create": true}
-		credential, _ := owner.request("POST", "/api/management/provisioning-credentials", input, 201, "Idempotency-Key", "actual-gateway")
-		secondApp, _ := owner.request("POST", "/api/management/apps", map[string]any{"name": "Second Gateway App"}, 201, "Idempotency-Key", "second-gateway-app")
-		secondInput := map[string]any{"app_id": secondApp["id"], "name": "Second App acceptance", "operations": []string{"read", "configure", "activate", "suspend"}, "tenant_ids": []string{}, "allow_create": true}
-		secondCredential, _ := owner.request("POST", "/api/management/provisioning-credentials", secondInput, 201, "Idempotency-Key", "second-app-credential")
-		credentials, err := json.Marshal(map[string]any{"gateway-fixture": map[string]any{"authentication": credential["token"], "second-authentication": secondCredential["token"]}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		command := exec.Command("make", "--no-print-directory", "test-tauth-management-client")
-		command.Dir = gateway
-		command.Env = append(os.Environ(), "TAUTH_MANAGEMENT_TEST_URL="+owner.gatewayURL, "MPRLAB_TAUTH_MANAGEMENT_URL="+owner.gatewayURL, "MPRLAB_TAUTH_PROVISIONING_CREDENTIALS="+string(credentials))
-		output, err := command.CombinedOutput()
-		if err != nil {
-			t.Fatalf("Gateway client: %v\n%s", err, output)
-		}
-		collection, _ := owner.request("GET", "/api/management/tenants", nil, 200)
-		if len(collection["items"].([]any)) != 2 {
-			t.Fatal("Gateway did not create exactly two tenants")
-		}
-		apps := map[string]any{"gateway-acceptance": input["app_id"], "gateway-acceptance-second": secondApp["id"]}
-		for _, item := range collection["items"].([]any) {
-			tenant := item.(map[string]any)
-			if tenant["active_revision"] != float64(2) || tenant["app_id"] != apps[tenant["id"].(string)] {
-				t.Fatalf("incorrect App or revision: %v", tenant)
-			}
-		}
-	})
-}
-
 func verifyImportedProvisioning(owner consoleHTTP, insecure, requireHeader bool) {
 	owner.t.Helper()
 	issued, _ := owner.request("POST", "/api/management/provisioning-credentials", map[string]any{"app_id": "imported-app", "name": "Imported Gateway", "operations": []string{"read", "configure", "activate"}, "tenant_ids": []string{"imported"}, "allow_create": false}, 201, "Idempotency-Key", "imported-gateway")
@@ -163,45 +123,11 @@ func verifyImportedProvisioning(owner consoleHTTP, insecure, requireHeader bool)
 		verifyProvisionedPolicies(application, insecure, requireHeader, "imported-client")
 	}
 	assertPolicies()
-	for attempt, generation := range []int{1, 1, 2, 2} {
+	for _, generation := range []int{1, 1, 2, 2} {
 		payload["provisioning"].(map[string]any)["generation"] = generation
-		if gateway := os.Getenv("TAUTH_GATEWAY_ROOT"); gateway != "" {
-			input, err := json.Marshal(map[string]any{"contributions": []any{contribution}, "owners": []any{map[string]any{"owner": "imported-application", "generation": generation}}, "removed": []any{}})
-			if err != nil {
-				owner.t.Fatal(err)
-			}
-			command := exec.Command(filepath.Join(gateway, ".venv", "bin", "python"), "-c", `
-import json
-import os
-from pathlib import Path
-import sys
-
-sys.path.insert(0, str(Path(os.environ["TAUTH_GATEWAY_ROOT"]) / "deploy/ansible/library"))
-from mprlab_tauth_provision import Client
-
-client = Client(os.environ["TAUTH_MANAGEMENT_TEST_URL"], os.environ["TAUTH_MANAGEMENT_TEST_TOKEN"])
-print(json.dumps(client.provision(**json.load(sys.stdin))))
-`)
-			command.Env = append(os.Environ(), "TAUTH_MANAGEMENT_TEST_URL="+owner.gatewayURL, "TAUTH_MANAGEMENT_TEST_TOKEN="+issued["token"].(string))
-			command.Stdin = bytes.NewReader(input)
-			output, err := command.CombinedOutput()
-			if err != nil {
-				owner.t.Fatalf("Gateway imported policies: %v\n%s", err, output)
-			}
-			var result struct {
-				Changed bool `json:"changed"`
-			}
-			if err := json.Unmarshal(output, &result); err != nil {
-				owner.t.Fatal(err)
-			}
-			if result.Changed != (attempt%2 == 0) {
-				owner.t.Fatalf("Gateway changed=%t on attempt %d", result.Changed, attempt)
-			}
-		} else {
-			saved, updated := machine.request("PUT", path+"/configuration", payload, 200, append(auth, "If-Match", headers.Get("ETag"))...)
-			machine.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, append(auth, "If-Match", updated.Get("ETag"), "Idempotency-Key", fmt.Sprintf("imported-activation-%d", generation))...)
-		}
-		saved, updated := machine.request("GET", path+"/configuration", nil, 200, auth...)
+		saved, updated := machine.request("PUT", path+"/configuration", payload, 200, append(auth, "If-Match", headers.Get("ETag"))...)
+		machine.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, append(auth, "If-Match", updated.Get("ETag"), "Idempotency-Key", fmt.Sprintf("imported-activation-%d", generation))...)
+		saved, updated = machine.request("GET", path+"/configuration", nil, 200, auth...)
 		headers = updated
 		if saved["revision"] != float64(generation+1) || saved["session_cookie_name"] != "imported_session" || saved["refresh_cookie_name"] != "imported_refresh" {
 			owner.t.Fatalf("imported configuration changed: %v", saved)

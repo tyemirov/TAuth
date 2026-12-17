@@ -12,7 +12,7 @@ Use the [deployment guide](deployment.md#production-lifecycle) for the current p
 make deploy
 ```
 
-Gateway completes missing preparation, publication, deployment, and verification through this one command.
+FWD completes missing preparation, publication, deployment, and verification through this one command.
 The selected manifest retains the database and existing server encryption key.
 The service applies the pending schema migrations at startup. The [database schema](deployment.md#database-schema) section lists the schema operation of each command.
 
@@ -268,7 +268,7 @@ The switches control new sign-ins and credential actions. The tenant retains its
 The Google and Apple switches apply to both browser and native sign-in.
 Turning the Google or Apple switch back on removes that method's owner override, so the method follows its provider configuration again.
 
-Keep at least one sign-in method available. A tenant that issues OAuth resource tokens requires Google web, email and password, or GitHub for the hosted authorization page. Use **Pause authentication** to suspend the tenant.
+Keep at least one sign-in method available. The console locks a switch that cannot change and shows the reason under the method's title: missing Google or Apple credentials, or the last method that is on. A tenant that issues OAuth resource tokens requires Google web, email and password, or GitHub for the hosted authorization page. Use **Pause authentication** to suspend the tenant.
 
 Configuration reads include a sparse `sign_in_policy` object and the effective `providers` list for that revision. Configuration PUT preserves the policy when the object is omitted and replaces its explicit overrides when the object is supplied. The optional `google`, `apple`, and `password` booleans override the configured provider defaults. An empty object returns all three methods to their configured defaults. Owner policy persists through deployment contributions. Select **Activate configuration** to apply a saved provider or deployment draft. Changes made during suspension become effective when the tenant resumes.
 
@@ -276,13 +276,13 @@ Configuration reads include a sparse `sign_in_policy` object and the effective `
 
 In Configuration, expand **Apple sign-in**. Enter the Services ID and the Team ID, and choose the `.p8` private key file that Apple provided. The console reads the Key ID from a file named `AuthKey_<KEYID>.p8`, because each Apple key has its own Key ID. For a file with another name, enter the Key ID. Optionally list native App IDs and Android return addresses, one per line.
 
-TAuth derives the Return URL from the customer API origin as `<customer API origin>/auth/apple/callback`, because the customer API forwards that route to TAuth. The form shows the Return URL with a copy button; register it for the Services ID at Apple. Apple credentials require a customer API origin. With Apple enabled, a change of the customer API origin changes the Return URL immediately, so register the new Return URL at Apple. Other configuration edits keep the stored Return URL. If a stored Return URL differs from the derived one, the form shows the URL that the next Apple credential save stores; register it at Apple first. A provisioning contribution keeps the Return URL that it supplies for a bound tenant.
+TAuth derives the Return URL from the customer API origin as `<customer API origin>/auth/apple/callback`, because the customer API forwards that route to TAuth. The form shows the Return URL with a copy button; register it for the Services ID at Apple. Apple credentials require a customer API origin. Without one, the Apple form stays locked, and the section names the missing field. The form unlocks when the origin is saved. After Apple is configured, the console does not save an empty customer API origin, unless a deployment contribution manages the tenant. With Apple enabled, a change of the customer API origin changes the Return URL immediately, so register the new Return URL at Apple. Other configuration edits keep the stored Return URL. If a stored Return URL differs from the derived one, the form shows the URL that the next Apple credential save stores; register it at Apple first. A provisioning contribution keeps the Return URL that it supplies for a bound tenant.
 
-The console saves when every required value is valid, after an edit is committed or Enter is pressed. The first save enables the Apple provider and stores all credentials together. Later saves send only changed values. The console reads the key file in the browser, checks that it is under 8 KiB and contains one `PRIVATE KEY` block, and sends it once. TAuth validates the key, stores it encrypted, and reports only that a key is saved. Choose a new file only to replace the key.
+The console saves when every required value is valid, after an edit is committed or Enter is pressed. Until then, it shows what is needed next to the field. The first save enables the Apple provider and stores all credentials together. Later saves send only changed values. The console reads the key file in the browser, checks that it is under 8 KiB and contains one `PRIVATE KEY` block, and sends it once. TAuth validates the key, stores it encrypted, and reports only that a key is saved. Choose a new file only to replace the key.
 
 Each save creates a draft revision. Select **Activate configuration** to apply it. Activation allows Apple sign-in unless the owner turned the Apple switch off. While the draft is pending, the other Configuration settings stay locked. Further Apple and delivery edits create newer draft revisions. A tenant that has never been activated shows the Apple and delivery forms as read-only. A save that TAuth rejects because a deployment contribution owns the tenant, or because another kind of draft is pending, makes both forms read-only with the reason. The console clears any chosen key or typed API key at that point. Kept field edits save after activation unlocks the forms.
 
-Leaving the tenant saves pending Apple and delivery edits first. If an edit is incomplete or cannot be saved, the console stays on the tenant and shows the field. Leaving again discards the edit.
+Leaving the tenant saves pending Apple and delivery edits first. If an edit is incomplete, cannot be saved, or is in a locked form, the console stays on the tenant and shows the field or the reason. Leaving again discards the edit.
 
 ### Google web redirects
 
@@ -386,11 +386,11 @@ Suspension does not make an offline validator contact TAuth.
 Audit records contain resource identifiers, revisions, operations, results, and times. They contain no session keys or provider secrets.
 
 
-## Gateway provisioning and cutover
+## Tenant provisioning
 
-Gateway provisions tenants through the authenticated management API.
-Use an installed Gateway release that implements the selected manifest and current TAuth contribution contract.
-Record that exact release and the TAuth version with the deployment evidence.
+A provisioning client configures tenants through the authenticated management API.
+It sends [provisioning contributions](service-configuration.md#provisioning-contributions). FWD does not provision tenants.
+Record the client version and the TAuth version with the provisioning evidence.
 
 Create credentials through `/api/management/provisioning-credentials` with the owner cookie, console Origin, and CSRF header.
 Supply `app_id`, a name, permitted operations, explicit tenant IDs, and the `allow_create` grant.
@@ -401,15 +401,13 @@ The service stores a digest and shows the generated token once.
 A repeated creation request returns metadata without the token. Revoke a lost token and issue another.
 DELETE revokes the credential. GET returns metadata only.
 
-The Gateway client sends `Authorization: Bearer <token>` without browser cookies or Origin.
-Store the App tokens in the operator's private environment as `MPRLAB_TAUTH_PROVISIONING_CREDENTIALS`.
-Use a JSON map from contribution owner to resource ID to token, such as `{"kamu":{"authentication":"tauthp_<token>"}}`.
+The client sends `Authorization: Bearer <token>` to the TAuth service origin, without browser cookies or Origin.
+Store each token in the client's private configuration.
 Assign each contribution the credential for its destination App.
 Keep credentials for removed contributions until their tenant suspension succeeds.
-Set `MPRLAB_TAUTH_MANAGEMENT_URL` to the TAuth service origin.
 Never place the token in a manifest, public output, URL, or browser configuration.
 
-Credential creation and initial convergence share the owner mutation budget.
+Credential creation and initial provisioning share the owner mutation budget.
 If the service returns `management.mutation_rate_exceeded`, wait for the one-minute budget to expire.
 Then repeat the unchanged operation.
 
@@ -418,30 +416,29 @@ That dated record describes the earlier cutover.
 Current deployment uses the [production lifecycle](deployment.md#production-lifecycle).
 Publication and live Google qualification retain separate evidence records.
 
-Gateway sends an exclusive `provisioning` configuration object with the contribution and application generation.
+The client sends an exclusive `provisioning` configuration object with the contribution and application generation.
 A machine request with the console shape or a null `provisioning` value returns `422`.
-The API validates the contribution through the same TAuth native configuration parser used by the renderer.
-In a deployment contribution, `account_management.return_challenge_tokens` can be omitted or set to `false`.
-The renderer and API reject `true`, `null`, and other value types.
+In a contribution, `account_management.return_challenge_tokens` can be omitted or set to `false`.
+The API rejects `true`, `null`, and other value types.
 The field has no native configuration or runtime representation. Challenge tokens remain available only through email delivery.
 Activation uses the shared management activation service without a DNS ownership prerequisite.
 An identical generation and contribution retain the configuration revision.
 A changed contribution at the same generation fails. A console edit causes a revision conflict.
-Gateway cannot overwrite that edit or reactivate a suspended tenant.
+A provisioning client cannot overwrite that edit or reactivate a suspended tenant.
 Existing validator keys and cookie settings must match the active tenant contract.
-Gateway configuration writes keep `allow_insecure_http` and `require_tenant_header` from the active tenant configuration.
+Provisioning writes keep `allow_insecure_http` and `require_tenant_header` from the active tenant configuration.
 This rule applies to the first write after import and to later generations.
 For a tenant without an active revision, loopback origins set both policies to `true`.
 Loopback origins still control origin validation for each configuration write.
-Advanced Gateway integrations can retain their existing API topology without the console API-base field.
+Advanced provisioning integrations can retain their existing API topology without the console API-base field.
 Public console integration setup requires that field before it can produce complete settings.
 
 Use the [production command contract](#production-command-contract) for deployment.
 Deployment retains existing console ownership, application tenants, and credentials.
 Record publication, deployment, and live-provider qualification results separately.
 
-The renderer now emits service settings with the database URL and encryption-key input.
-`validate-service-config` validates that artifact without database access.
+The operator supplies the service settings, which include the database URL and the encryption-key input.
+`validate-service-config` validates that file without database access.
 Normal startup requires the bootstrapped database and its encryption key.
 A later deployment failure does not reverse a committed tenant revision.
 Retry the management request with its persisted contribution binding and activation receipt.
@@ -478,12 +475,15 @@ Sign-out clears the destination from an established session.
 The service authorizes each selected tenant before its details appear.
 
 Configuration shows **Application** and each sign-in method in separate rows. The Application row contains frontend origins, the customer API origin, and local development settings.
-The **Google sign-in**, **Email and password**, and **Apple sign-in** rows each show their **Allow sign-in** switch. Expand **Google sign-in** for the web client ID and the authorized JavaScript origins. Expand **Apple sign-in** for the Apple form, which shows whether a private key is saved. **Invitations** contains delivery setup, invitation sending, and the invitation list.
-Google sign-in, email and password, Apple sign-in, session settings, and browser and backend integration stay collapsed until selected. A session validation error expands its settings.
+The **Google sign-in**, **Email and password**, and **Apple sign-in** rows each show their **Allow sign-in** switch. Expand **Google sign-in** for the web client ID and the authorized JavaScript origins. Expand **Apple sign-in** for the Apple form, which shows whether a private key is saved. **Invitations** contains delivery setup, invitation sending, and the invitation list. The delivery form stays locked until the tenant has a frontend origin. **Send invitation** stays disabled until the address is complete and has no open invitation.
+Google sign-in, email and password, Apple sign-in, session settings, and browser and backend integration stay collapsed until selected.
 Browser and backend integration contains code examples, session-key export, and setup checks.
 Valid Configuration edits apply automatically unless the tenant is suspended.
+The console checks each Configuration edit before it sends the change. If a value is incomplete or conflicts with another setting, the edit stays on the page and the console shows what the field needs next to it. Leaving the tenant opens that field. When the owner completes the other setting, the edit saves without another change.
+The session lifetime is a number of minutes, and the refresh lifetime is a number of hours. An unchanged field keeps its exact stored duration. The console removes a trailing slash and repeated lines from origins when the owner leaves the field.
+**Local development** stays on while an origin uses localhost.
 App and tenant names persist automatically. The name is the only inline metadata input.
-The workspace shows validation errors and request failures. Automatic saves do not produce success announcements.
+TAuth still validates every change. The workspace shows request failures and the conflicts that only TAuth can detect, such as an origin that another tenant uses. Automatic saves do not produce success announcements.
 Transient failures retry without discarding edits.
 The workspace updates on a timer, on reconnect, and when the page becomes visible.
 It has no manual save, refresh, or reload buttons.
@@ -496,10 +496,10 @@ Administrator access does not change tenant ownership or grant access to another
 The Google form lists the exact Authorized JavaScript origins.
 Other imported provider settings remain in the stored configuration.
 Creation requires a name, application origin, and Google OAuth client ID. The optional environment describes the tenant's intended use, such as Web production or Mobile test.
-The Create button stays disabled until all three fields are valid.
+The Create button stays disabled until all three fields are valid. The dialog names the next field to complete. **Create App** works the same way for its name.
 A successful creation makes the tenant active without another action.
 The heading shows the App and tenant names beside their respective icons. The tenant's environment appears when set. Each pencil icon edits its name inline.
-Enter, Escape, or focus departure finishes a valid edit. Failed edits remain available for correction.
+Enter, Escape, or focus departure finishes a valid edit. Leaving an empty name restores the saved name. Failed edits remain available for correction.
 The authentication status control pauses or resumes authentication. Pause requires confirmation.
 Configuration contains bounded session lifetimes. Select **Copy** beside the immutable **Tenant ID** to copy it to the clipboard.
 The footer contains the Documentation link.
@@ -601,7 +601,7 @@ The owner must activate the new revision after backend installation.
 Earlier revisions cannot be selected for activation.
 The audit operation records the owner, tenant, and new revision without the key.
 
-1. Stop tenant changes in the console and Gateway.
+1. Stop tenant changes in the console and provisioning clients.
 2. Record the owner ID, tenant ID, latest revision, and affected backend instances.
 3. Put protected application routes into maintenance and stop traffic to all old validator instances.
 4. Suspend the tenant and wait for a successful response.
@@ -615,7 +615,7 @@ The audit operation records the owner, tenant, and new revision without the key.
 12. Resume the tenant with the new revision.
 13. Confirm that an old session token fails validation and a new Google login reaches the protected API.
 14. Run a new setup check and resume application traffic.
-15. Keep Gateway convergence paused for this tenant. Its earlier contribution revision must not overwrite the operator change.
+15. Keep provisioning paused for this tenant. Its earlier contribution revision must not overwrite the operator change.
 16. Remove the temporary key input and record the cutover result without secret values.
 
 ```sh
@@ -627,7 +627,7 @@ tauth --config service.yaml tenant-key-replace \
 The command rejects an active tenant, incomplete suspension, different owner, stale revision, invalid key, or unchanged key.
 It reads the key from standard input and prints a secret-free draft receipt.
 If any step fails, keep the tenant suspended and the customer routes in maintenance until the installation is completed.
-Manual key replacement creates a deliberate Gateway revision conflict for a provisioned tenant.
+Manual key replacement creates a deliberate provisioning revision conflict for a provisioned tenant.
 This delivery does not provide an operation to adopt a conflicting producer revision.
 Console management remains available after the cutover.
 
@@ -650,18 +650,18 @@ Record these inputs before production work:
 | Input | Required record |
 | --- | --- |
 | TAuth release | Exact released version and source revision. |
-| Gateway runtime | Installed version used for the operation. |
+| FWD runtime | Installed version used for the operation. |
 | Website artifact | Image digest, Pages repository, `gh-pages` publication, and selected release marker. |
 | Console Google client | Client ID, exact JavaScript origin, and provider project reference. |
 | Service | Database URL reference, encryption-key reference, API origin, and one runtime instance. |
 | Destination owner | Verified Google identity, stable console subject, and resulting owner account ID. |
 | Retained data | Existing cutover receipts, tenant inventory, and validator references. |
-| Gateway credential | Secret-store reference, owner, operations, and tenant grants. |
+| Provisioning credential | Secret-store reference, owner, operations, and tenant grants. |
 | Customer acceptance | Frontend origin, API origin, Google client, tenant ID, and backend release. |
 
 Run `make deploy` and record the following evidence for the selected version. See [the production command contract](#production-command-contract).
 
-- Release evidence identifies the exact Gateway version, TAuth version, website artifact, and selected release marker.
+- Release evidence identifies the exact FWD version, TAuth version, website artifact, and selected release marker.
 - Retention evidence identifies existing receipts, owner identity, tenant inventory, and preserved tenant settings.
 - Deployment evidence identifies the database configuration, single runtime instance, health checks, and repeated resource convergence.
 - Website evidence identifies the `gh-pages` publication, public `/.mprlab-release.json` marker, API origin, and console bootstrap response.
@@ -672,7 +672,7 @@ B143 removed the completed data-transfer tools.
 Existing completion receipts remain historical evidence.
 
 A failed check leaves the associated production record incomplete.
-Keep tenant changes frozen if database retention or Gateway verification fails.
+Keep tenant changes frozen if database retention or deployment verification fails.
 Correct the current contract before retry. Do not restore runtime tenant YAML as a second configuration authority.
 
 ## September 27, 2026 local correction record

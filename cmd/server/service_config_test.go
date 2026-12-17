@@ -12,75 +12,36 @@ import (
 	"github.com/tyemirov/tauth/internal/appconfig"
 )
 
-func TestConsoleRendererHasNoRuntimeTenantYAML(t *testing.T) {
-	data, err := os.ReadFile("../../tests/fixtures/deployment-config/browser-demo.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := newRootCommand()
-	var output bytes.Buffer
-	command.SetIn(bytes.NewReader(data))
-	command.SetOut(&output)
-	command.SetArgs([]string{"render-deployment-config"})
-	if err := command.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(output.String(), "\ntenants:") {
-		t.Fatal("renderer still emits runtime tenant YAML")
-	}
-	if !strings.Contains(output.String(), "${TAUTH_TENANT_ENCRYPTION_KEY}") {
-		t.Fatal("service encryption input absent")
-	}
-	// The operator's Pingwin service sends email for every tenant.
-	if !strings.Contains(output.String(), "server_address: ${TAUTH_PINGWIN_ADDRESS}") || !strings.Contains(output.String(), "key_setup_url: ${TAUTH_PINGWIN_KEY_SETUP_URL}") {
-		t.Fatal("rendered service lacks the operator Pingwin input")
+// managedServiceConfig holds the service settings and environment inputs of a managed deployment.
+const managedServiceConfig = "../../tests/fixtures/service-config/managed.yaml"
+
+func TestManagedServiceConfigRequiresPingwinAddress(t *testing.T) {
+	for _, test := range []struct {
+		name, address string
+		valid         bool
+	}{
+		{"configured", "pingwin-grpc:50051", true},
+		{"missing", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("TAUTH_PINGWIN_ADDRESS", test.address)
+			validate := newRootCommand()
+			validate.SilenceUsage = true
+			var result bytes.Buffer
+			validate.SetOut(&result)
+			validate.SetErr(&bytes.Buffer{})
+			validate.SetArgs([]string{"validate-service-config", managedServiceConfig})
+			if err := validate.Execute(); (err == nil) != test.valid {
+				t.Fatalf("validate valid=%v error=%v", test.valid, err)
+			}
+			if accepted := strings.Contains(result.String(), `"valid":true`); accepted != test.valid {
+				t.Fatalf("validation result = %q", result.String())
+			}
+		})
 	}
 }
 
-func TestConsoleRendererTrustedProxyInput(t *testing.T) {
-	data, err := os.ReadFile("../../tests/fixtures/deployment-config/browser-demo.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := newRootCommand()
-	var output bytes.Buffer
-	command.SetIn(bytes.NewReader(data))
-	command.SetOut(&output)
-	command.SetArgs([]string{"render-deployment-config"})
-	if err := command.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(output.String(), "${TAUTH_TRUSTED_PROXY_HOSTS}") || !strings.Contains(output.String(), "trusted_proxy_hosts:") || !strings.Contains(output.String(), "${TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT}") {
-		t.Fatal("rendered service lacks managed hostname proxy trust")
-	}
-	if strings.Contains(output.String(), "TAUTH_TRUSTED_PROXY_CIDRS") {
-		t.Fatal("managed rendering still requires an operator CIDR input")
-	}
-}
-
-func TestConsoleRendererTrustedProxyValidationCLI(t *testing.T) {
-	data, err := os.ReadFile("../../tests/fixtures/deployment-config/browser-demo.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := newRootCommand()
-	var output bytes.Buffer
-	command.SetIn(bytes.NewReader(data))
-	command.SetOut(&output)
-	command.SetArgs([]string{"render-deployment-config"})
-	if err := command.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	file, err := os.CreateTemp(t.TempDir(), "proxy-config-*.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := file.Write(output.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
+func TestManagedServiceConfigTrustedProxyValidation(t *testing.T) {
 	for _, test := range []struct {
 		name, hostname, timeout string
 		valid, trusted          bool
@@ -104,7 +65,7 @@ func TestConsoleRendererTrustedProxyValidationCLI(t *testing.T) {
 			var result bytes.Buffer
 			validate.SetOut(&result)
 			validate.SetErr(&result)
-			validate.SetArgs([]string{"validate-service-config", file.Name()})
+			validate.SetArgs([]string{"validate-service-config", managedServiceConfig})
 			err := validate.Execute()
 			if (err == nil) != test.valid {
 				t.Fatalf("validate valid=%v error=%v", test.valid, err)
@@ -112,7 +73,7 @@ func TestConsoleRendererTrustedProxyValidationCLI(t *testing.T) {
 			if !test.valid {
 				return
 			}
-			config, err := appconfig.LoadConfig(file.Name())
+			config, err := appconfig.LoadConfig(managedServiceConfig)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +81,7 @@ func TestConsoleRendererTrustedProxyValidationCLI(t *testing.T) {
 			request.RemoteAddr = "127.0.0.1:12345"
 			request.Header.Set("X-Forwarded-Proto", "https")
 			if secure := config.TransportPolicy().IsHTTPS(request); secure != test.trusted {
-				t.Fatalf("rendered trusted peer=%v want=%v", secure, test.trusted)
+				t.Fatalf("trusted peer=%v want=%v", secure, test.trusted)
 			}
 		})
 	}

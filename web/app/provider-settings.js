@@ -7,12 +7,14 @@ import {
   keyIDFromFileName,
   readKeyFile,
 } from "./provider-payloads.js";
+import { showNeed } from "./need.js";
+import { API_ORIGIN_NEEDED, FRONTEND_ORIGIN_NEEDED } from "./requirements.js";
 import { serializeWrite } from "./write-queue.js";
 
 /** @typedef {import('./integration.js').Selection} Selection */
 /** @typedef {ReturnType<typeof providerSettings>} ProviderView */
 /** @typedef {import('./provider-payloads.js').PatchResult} PatchResult */
-/** @typedef {""|"provisioned"|"inactive"|"conflict"} Block */
+/** @typedef {""|"provisioned"|"conflict"|"origin"|"inactive"} Block */
 /** Form values captured when a save starts. @typedef {{fields:Record<string,string>,secret:string}} Entry */
 /**
  * @typedef {{
@@ -20,12 +22,15 @@ import { serializeWrite } from "./write-queue.js";
  *   details:HTMLDetailsElement,
  *   fields:HTMLFieldSetElement,
  *   status:HTMLElement,
+ *   need:HTMLElement,
  *   error:HTMLElement,
  *   inputs:string[],
  *   dirty:Set<string>,
  *   block:Block,
  *   conflictRevision:number,
- *   hint:string,
+ *   originNeeded:string,
+ *   hasOrigin:(config:Selection["config"])=>boolean,
+ *   incomplete:boolean,
  *   saving:boolean,
  *   queued:boolean,
  *   running:Promise<void>,
@@ -48,9 +53,6 @@ function element(id) {
 /** @param {string} id */
 const field = (id) => /** @type {HTMLInputElement} */ (element(id));
 
-const googleSwitch = field("google-sign-in");
-const appleSwitch = field("apple-sign-in");
-const appleStatus = element("apple-settings-status");
 const appleKeyInput = field("apple-private-key");
 const apiKeyInput = field("delivery-api-key");
 const RETRY_DELAY = 5000;
@@ -60,6 +62,7 @@ let selection = /** @type {Selection|null} */ (null);
 let view = /** @type {ProviderView|null} */ (null);
 let generation = 0;
 let loadTimer = 0;
+let loadFailed = false;
 // The chosen Apple key stays in memory only until TAuth stores it.
 let appleKey = "";
 // The Key ID is typed only for a chosen key file whose name does not carry it.
@@ -107,7 +110,7 @@ function showAppleDerivedValues(current) {
       ? `Your next Apple credential save changes the Return URL to ${derived}. Register it for the Services ID at Apple first.`
       : returnURL
         ? "Register this Return URL for the Services ID at Apple. Your customer API forwards it to TAuth."
-        : "Set the customer API origin under Application. The Return URL follows it.";
+        : "The Return URL follows the Customer API origin.";
   element("api-base-help").textContent =
     current.apple.configured && !bound
       ? "Apple sign-in returns through this origin. After you change it, register the new Return URL at Apple."
@@ -124,6 +127,7 @@ const apple = {
   details: /** @type {HTMLDetailsElement} */ (element("apple-settings")),
   fields: /** @type {HTMLFieldSetElement} */ (element("apple-credentials")),
   status: element("apple-credentials-status"),
+  need: element("apple-need"),
   error: element("apple-credentials-error"),
   inputs: [
     "apple-client-id",
@@ -135,7 +139,9 @@ const apple = {
   dirty: new Set(),
   block: "",
   conflictRevision: 0,
-  hint: "",
+  originNeeded: API_ORIGIN_NEEDED,
+  hasOrigin: (config) => config.api_base_url !== "",
+  incomplete: false,
   saving: false,
   queued: false,
   running: Promise.resolve(),
@@ -182,12 +188,15 @@ const delivery = {
   details: /** @type {HTMLDetailsElement} */ (element("invitation-delivery")),
   fields: /** @type {HTMLFieldSetElement} */ (element("delivery-fields")),
   status: element("delivery-status"),
+  need: element("delivery-need"),
   error: element("delivery-error"),
   inputs: ["delivery-invitation-url"],
   dirty: new Set(),
   block: "",
   conflictRevision: 0,
-  hint: "",
+  originNeeded: FRONTEND_ORIGIN_NEEDED,
+  hasOrigin: (config) => config.frontend_origins.length > 0,
+  incomplete: false,
   saving: false,
   queued: false,
   running: Promise.resolve(),
@@ -225,45 +234,79 @@ const delivery = {
 };
 const forms = [apple, delivery];
 
-/** @param {ProviderForm} form */
-function blockMessage(form) {
+/** Why the form is locked. @param {ProviderForm} form */
+function lockMessage(form) {
+  if (loadFailed && !view) return "Provider settings could not load.";
   return {
     "": "",
     provisioned: `This tenant's deployment contribution manages its ${form.subject}. Change them in the deployment manifest.`,
-    inactive: `Activate the saved configuration before you change ${form.subject}.`,
     conflict: `Activate the pending configuration revision before you change ${form.subject}.`,
+    origin: form.originNeeded,
+    inactive: `Activate the saved configuration before you change ${form.subject}.`,
   }[form.block];
+}
+
+/** Reports the provider state to the other console modules. */
+function publishProviders() {
+  document.dispatchEvent(new Event("tauth-console:providers"));
+}
+
+/** What other console modules need to know about the saved providers. */
+export function providerState() {
+  return {
+    loaded: view !== null,
+    appleLock: lockMessage(apple),
+    deliveryLock: lockMessage(delivery),
+    facts: {
+      appleConfigured: view?.apple.configured ?? false,
+      // A provisioning contribution owns the Return URL of a bound tenant.
+      appleNeedsOrigin:
+        (view?.apple.configured ?? false) && !selection?.config.provisioned,
+      nativeGoogleConfigured: view?.nativeGoogleConfigured ?? false,
+      googleRedirectConfigured: view?.googleRedirectConfigured ?? false,
+      invitationURL: view?.delivery.invitationURL ?? "",
+    },
+  };
 }
 
 /** @param {ProviderForm} form */
 function paint(form) {
-  form.fields.disabled = form.block !== "";
+  form.fields.disabled = form.block !== "" || view === null;
   form.fields.setAttribute("aria-busy", String(form.saving));
+  if (form.block) showNeed(form.need, null, "");
+  if (form === delivery) {
+    const lock = element("delivery-lock");
+    lock.textContent = lockMessage(form);
+    lock.hidden = !lock.textContent;
+  }
   const draft =
     view && selection && view.revision !== selection.tenant.active_revision;
   form.status.textContent = form.saving
     ? "Saving…"
-    : form.block
-      ? blockMessage(form)
-      : form.hint ||
-        (draft
-          ? `Revision ${view?.revision} is saved but not active. Activate configuration to apply it.`
-          : "");
+    : draft && !form.block
+      ? `Revision ${view?.revision} is saved but not active. Activate configuration to apply it.`
+      : "";
 }
 
-/** @param {ProviderForm} form @param {import('./provider-payloads.js').FieldProblem|null} problem */
+/**
+ * Shows what a field needs next to it. The form saves when nothing is needed.
+ * @param {ProviderForm} form @param {import('./provider-payloads.js').FieldProblem|null} problem
+ */
 function showProblem(form, problem) {
-  form.hint = problem && problem.missing ? problem.message : "";
-  form.error.textContent = problem && !problem.missing ? problem.message : "";
+  form.incomplete = problem !== null;
+  form.error.textContent = "";
   for (const id of [
     ...form.inputs,
     form === apple ? "apple-private-key" : "delivery-api-key",
   ])
     field(id).removeAttribute("aria-invalid");
-  if (problem && !problem.missing) {
+  showNeed(
+    form.need,
+    problem && field(problem.field),
+    problem ? problem.message : "",
+  );
+  if (problem && !problem.missing)
     field(problem.field).setAttribute("aria-invalid", "true");
-    field(problem.field).setAttribute("aria-errormessage", form.error.id);
-  }
   paint(form);
   return problem !== null;
 }
@@ -287,12 +330,11 @@ function failed(form, error, revision) {
     error instanceof RequestError &&
     error.code === "management.customer_api_configuration_required"
   ) {
-    showProblem(form, {
-      field: "api-base",
-      message:
-        "Set the customer API origin under Application. Apple returns users through it.",
-      missing: true,
-    });
+    // Another session removed the origin. The next configuration read unlocks
+    // the form when the tenant has one again.
+    form.block = "origin";
+    paint(form);
+    publishProviders();
     return;
   }
   if (error instanceof RequestError && error.status === 409) {
@@ -308,6 +350,7 @@ function failed(form, error, revision) {
       if (view) each.fill(view);
       paint(each);
     }
+    publishProviders();
     return;
   }
   const retry =
@@ -417,18 +460,22 @@ async function save(form) {
 /**
  * Saves provider edits before the owner leaves the tenant. Returns the field
  * that still needs attention, or null when the owner can leave. A second
- * attempt to leave discards edits that cannot be saved.
+ * attempt to leave discards edits that cannot be saved, also in a locked form.
  * @returns {Promise<HTMLElement|null>}
  */
 export async function saveProviderEdits() {
   for (const form of forms)
     if (!form.block && unsaved(form)) await persist(form);
   for (const form of forms) {
-    if (form.block || !unsaved(form) || form.leaveWarned) continue;
+    if (!unsaved(form) || form.leaveWarned) continue;
     form.leaveWarned = true;
     form.details.open = true;
-    form.error.textContent = `${form.subject[0].toUpperCase()}${form.subject.slice(1)} are not saved. Complete them, or leave again to discard them.`;
-    const problem = view ? form.build(view, read(form)).problem : null;
+    const subject = `${form.subject[0].toUpperCase()}${form.subject.slice(1)}`;
+    form.error.textContent = form.block
+      ? `${subject} are not saved. ${lockMessage(form)} Leave again to discard them.`
+      : `${subject} are not saved. Complete them, or leave again to discard them.`;
+    const problem =
+      view && !form.block ? form.build(view, read(form)).problem : null;
     return problem
       ? field(problem.field)
       : /** @type {HTMLElement} */ (form.details.querySelector("summary"));
@@ -450,20 +497,18 @@ function clearSecrets() {
 function clearForms() {
   generation++;
   clearTimeout(loadTimer);
+  loadFailed = false;
   view = null;
   clearSecrets();
   for (const form of forms) {
     form.dirty.clear();
     form.block = "";
-    form.hint = "";
     form.saving = false;
     form.queued = false;
     form.leaveWarned = false;
-    form.error.textContent = "";
     form.details.open = false;
     for (const id of form.inputs) field(id).value = "";
-    form.fields.disabled = true;
-    form.status.textContent = "";
+    showProblem(form, null);
   }
   element("apple-key-state").textContent = "";
   element("apple-return-url").textContent = "";
@@ -477,9 +522,7 @@ function clearForms() {
 function clearSettings() {
   selection = null;
   clearForms();
-  googleSwitch.disabled = true;
-  appleSwitch.disabled = true;
-  appleStatus.textContent = "";
+  publishProviders();
 }
 
 /** @param {Selection} selected */
@@ -494,22 +537,23 @@ function updateBlocks(selected) {
     if (form.block !== "conflict")
       form.block = selected.config.provisioned
         ? "provisioned"
-        : selected.tenant.active_revision === null
-          ? "inactive"
-          : "";
+        : !form.hasOrigin(selected.config)
+          ? "origin"
+          : selected.tenant.active_revision === null
+            ? "inactive"
+            : "";
   }
 }
 
 /** @param {Selection} selected */
 async function loadSettings(selected) {
   clearTimeout(loadTimer);
-  const { tenant, config, signal, client } = selected;
+  const { tenant, signal, client } = selected;
   const version = ++generation;
-  googleSwitch.disabled = !(
-    config.google_web_client_id || config.google_sign_in
-  );
   const blocked = forms.map((form) => form.block !== "");
   updateBlocks(selected);
+  forms.forEach(paint);
+  publishProviders();
   try {
     const response = await client.request(
       "GET",
@@ -518,29 +562,25 @@ async function loadSettings(selected) {
     );
     if (version !== generation || signal.aborted) return;
     const provider = providerSettings(response.value);
+    loadFailed = false;
     // A read that started before a save can finish after it.
     if (view && provider.revision < view.revision) return;
     const firstLoad = view === null;
     view = provider;
-    const { apple: credentials } = provider;
-    googleSwitch.disabled = !(
-      config.google_web_client_id || provider.nativeGoogleConfigured
-    );
-    appleSwitch.disabled = !credentials.configured;
-    appleStatus.textContent = "";
     for (const form of forms) {
       form.fill(provider);
       paint(form);
     }
+    publishProviders();
     if (firstLoad)
       delivery.details.open =
         !delivery.block &&
         !(provider.delivery.invitationURL && provider.delivery.keyConfigured);
-    // Edits kept while a form was read-only save once it unlocks. Edits that
-    // waited on a missing value check it again, because a saved configuration
-    // change, such as the customer API origin, can supply it.
+    // Edits kept while a form was read-only save once it unlocks. Incomplete
+    // edits check again, because a saved configuration change, such as a new
+    // frontend origin, can complete them.
     forms.forEach((form, index) => {
-      if (!form.block && unsaved(form) && (blocked[index] || form.hint))
+      if (!form.block && unsaved(form) && (blocked[index] || form.incomplete))
         void persist(form);
     });
   } catch (error) {
@@ -549,7 +589,9 @@ async function loadSettings(selected) {
       document.dispatchEvent(new CustomEvent("mpr-ui:auth:unauthenticated"));
       return;
     }
-    appleStatus.textContent = "Provider settings could not load.";
+    loadFailed = true;
+    forms.forEach(paint);
+    publishProviders();
     if (
       error instanceof TypeError ||
       (error instanceof RequestError &&
@@ -569,6 +611,8 @@ for (const form of forms) {
     if (form.inputs.includes(target.id)) form.dirty.add(target.id);
     form.leaveWarned = false;
     target.removeAttribute("aria-invalid");
+    if (form.need.previousElementSibling === target)
+      showNeed(form.need, null, "");
     form.error.textContent = "";
   });
   // Enter saves the form instead of submitting the enclosing form.

@@ -65,7 +65,7 @@ func TestServerResumesPersistedAccountDisablement(t *testing.T) {
 		}
 		listener := httptest.NewServer(server.Handler)
 		defer listener.Close()
-		response, err := http.Get(listener.URL + "/health")
+		response, err := http.Get(listener.URL + "/healthz")
 		if err != nil {
 			t.Fatal(err)
 		}

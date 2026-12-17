@@ -45,12 +45,12 @@ Revoked consent or account authority returns `403 invalid_grant`.
 A missing provider credential returns `403 github_authorization_required`.
 Storage failures return `500 server_error`.
 
-## Gateway Configuration
+## Provisioning configuration
 
-The selected application manifest uses private output references for both keys.
-Gateway sends `github-credential-key` and `oauth-resource-<index>-github-credentials-key` as private provider outputs.
-The resource index starts at zero. The TAuth renderer resolves these outputs into native configuration values.
-Deploy Gateway support, TAuth support, and the resource service configuration together.
+A [provisioning contribution](service-configuration.md#provisioning-contributions) references both keys as outputs.
+The provisioning client sends their values as `github-credential-key` and `oauth-resource-<index>-github-credentials-key`.
+The resource index starts at zero. The management API resolves these outputs into native configuration values.
+Configure the TAuth tenant and the resource service together.
 
 The public OAuth client needs no service key or separate repository approval.
 GitHub organization restrictions and the user's repository permissions still apply.

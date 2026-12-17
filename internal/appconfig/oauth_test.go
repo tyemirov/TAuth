@@ -36,7 +36,7 @@ func TestOAuthServerConfigurationContract(t *testing.T) {
 	}{
 		{name: "issuer uses https", mutate: func(value *FileOAuthSettings) { value.Issuer = "http://auth.example.com" }, code: ErrorCodeOAuthInvalidIssuer},
 		{name: "endpoints are unique", mutate: func(value *FileOAuthSettings) { value.RevocationEndpoint = value.TokenEndpoint }, code: ErrorCodeOAuthDuplicateEndpoint},
-		{name: "endpoints do not replace TAuth routes", mutate: func(value *FileOAuthSettings) { value.JWKSURI = value.Issuer + "/health" }, code: ErrorCodeOAuthDuplicateEndpoint},
+		{name: "endpoints do not replace TAuth routes", mutate: func(value *FileOAuthSettings) { value.JWKSURI = value.Issuer + "/healthz" }, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "endpoints do not replace Google web start", mutate: func(value *FileOAuthSettings) { value.LoginEndpoint = value.Issuer + "/auth/google/start" }, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "endpoints do not replace Google web callback", mutate: func(value *FileOAuthSettings) { value.AuthorizationEndpoint = value.Issuer + "/auth/google/callback" }, code: ErrorCodeOAuthDuplicateEndpoint},
 		{name: "endpoints do not replace account erasure", mutate: func(value *FileOAuthSettings) {

@@ -41,8 +41,24 @@ test(
     await page.setRequestInterception(true);
     let pauseApple = false;
     let appleRedirects = 0;
+    let noLinkedMethods = false;
     page.on("request", (request) => {
       const target = new URL(request.url());
+      if (
+        noLinkedMethods &&
+        request.method() === "GET" &&
+        target.href === api + "/auth/account"
+      ) {
+        void request.respond({
+          contentType: "application/json",
+          headers: {
+            "Access-Control-Allow-Origin": new URL(home).origin,
+            "Access-Control-Allow-Credentials": "true",
+          },
+          body: JSON.stringify({ sign_in_methods: [] }),
+        });
+        return;
+      }
       if (target.origin === "https://accounts.google.com") {
         void request.respond({
           contentType: "text/javascript",
@@ -133,7 +149,7 @@ test(
     await assertCurrentOwner(page);
     await waitForAdminMenu(page, true);
 
-    await queueTenantEdit(page, true, "24m");
+    await queueTenantEdit(page, true, "24");
     await openLinkedMethods(page);
     pauseApple = true;
     await page.click("#link-apple");
@@ -153,10 +169,31 @@ test(
     await page.click("#owner-methods-dialog > form button");
     assert.equal(
       await page.$eval("#session-ttl", (input) => input.value),
-      "24m",
+      "24",
     );
-    await applyQueuedTenantEdit(page, "24m");
+    await applyQueuedTenantEdit(page, "24");
     pauseApple = false;
+
+    // A new method needs a linked method to confirm it.
+    noLinkedMethods = true;
+    await openLinkedMethods(page);
+    await page.waitForFunction(() =>
+      document
+        .getElementById("owner-methods-status")
+        ?.textContent.includes("first sign in with a linked method"),
+    );
+    assert.deepEqual(
+      await page.$$eval("#owner-methods-dialog [id^=link-]", (actions) =>
+        actions.map((action) => [action.id, action.hidden, action.disabled]),
+      ),
+      [
+        ["link-google", false, true],
+        ["link-apple", false, true],
+        ["link-password", false, true],
+      ],
+    );
+    await page.click("#owner-methods-dialog > form button");
+    noLinkedMethods = false;
 
     await openLinkedMethods(page);
     await page.click("#link-apple");
@@ -253,7 +290,7 @@ test(
     assert.match(page.url(), /section=integration$/);
 
     // A provider draft blocks navigation while preserving the valid queued input.
-    await queueTenantEdit(page, false, "25m");
+    await queueTenantEdit(page, false, "25");
     pauseApple = true;
     await page.click("#export-session-key");
     await page.waitForSelector("#choose-apple", { visible: true });
@@ -266,10 +303,39 @@ test(
     await page.click("#dismiss-export");
     assert.equal(
       await page.$eval("#session-ttl", (input) => input.value),
-      "25m",
+      "25",
     );
     assert.match(page.url(), /section=integration$/);
-    await applyQueuedTenantEdit(page, "25m");
+    await applyQueuedTenantEdit(page, "25");
+
+    // An incomplete edit keeps the export dialog open with the reason.
+    await page.$eval("#session-ttl", (input) => {
+      input.value = "120";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.waitForSelector("#configuration-need:not([hidden])");
+    await page.click("#export-session-key");
+    await page.waitForSelector("#choose-apple", { visible: true });
+    await page.click("#choose-apple");
+    await page.waitForFunction(() =>
+      document
+        .getElementById("export-message")
+        ?.textContent.includes("pending tenant edits"),
+    );
+    assert.equal(
+      await page.$eval("#export-dialog", (dialog) => dialog.open),
+      true,
+    );
+    await page.click("#dismiss-export");
+    await page.$eval("#session-ttl", (input) => {
+      input.value = "25";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.waitForFunction(
+      () =>
+        document.getElementById("configuration").getAttribute("aria-busy") ===
+        "false",
+    );
 
     await page.waitForSelector(
       "#integration-settings[open] #export-session-key",
@@ -281,7 +347,7 @@ test(
     await page.waitForSelector("#choose-apple", { visible: true });
     await page.evaluate(() => {
       const lifetime = document.getElementById("session-ttl");
-      lifetime.value = "26m";
+      lifetime.value = "26";
       lifetime.dispatchEvent(new Event("input", { bubbles: true }));
       document.getElementById("choose-apple").click();
     });
@@ -293,7 +359,7 @@ test(
     assert.equal(appleRedirects, redirectsBeforeSave);
     assert.equal(
       await page.$eval("#session-ttl", (input) => input.value),
-      "26m",
+      "26",
     );
     await page.click("#dismiss-export");
 
@@ -473,7 +539,7 @@ async function applyQueuedTenantEdit(page, lifetime) {
         { credentials: "include" },
       );
       const config = await response.json();
-      return config.session_ttl === lifetime;
+      return config.session_ttl === `${lifetime}m`;
     },
     {},
     { api, tenant, lifetime },

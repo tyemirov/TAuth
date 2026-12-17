@@ -27,7 +27,6 @@ type consoleHTTP struct {
 	t                    *testing.T
 	client               *http.Client
 	base, origin, tenant string
-	gatewayURL           string
 	configuration        *appconfig.ApplicationConfig
 }
 
@@ -247,11 +246,9 @@ func withPreparedManagementService(t *testing.T, config *appconfig.ApplicationCo
 	restore := withServeHTTPStub(func(server *http.Server) error {
 		listener := httptest.NewTLSServer(server.Handler)
 		defer listener.Close()
-		gatewayListener := httptest.NewServer(server.Handler)
-		defer gatewayListener.Close()
 		client := listener.Client()
 		client.Jar, _ = cookiejar.New(nil)
-		owner := consoleHTTP{t: t, client: client, base: listener.URL, origin: console.TenantOrigins[0], gatewayURL: gatewayListener.URL, configuration: config}
+		owner := consoleHTTP{t: t, client: client, base: listener.URL, origin: console.TenantOrigins[0], configuration: config}
 		owner.login("owner", "console-client")
 		scenario(owner)
 		return http.ErrServerClosed

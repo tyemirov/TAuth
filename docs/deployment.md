@@ -1,6 +1,6 @@
 # Deployment
 
-This guide owns service startup, local orchestration, proxy trust, database retention, the database schema, and the deployment renderer.
+This guide owns service startup, local orchestration, proxy trust, database retention, and the database schema.
 The [configuration reference](service-configuration.md) owns service and tenant fields.
 The [console runbook](tenant-console-operations.md) owns bootstrap, enrollment, tenant administration, and key replacement.
 
@@ -14,7 +14,7 @@ make deploy
 
 `make deploy` is the only production Make target.
 It calls the installed `fwd deploy --app-root` coordinator with the selected application Git root.
-Gateway completes missing preparation, publication, deployment, and verification for one selected version.
+FWD completes missing preparation, publication, deployment, and verification for one selected version.
 Verified preparation and publication are reused for unchanged inputs.
 After a failure, run the same command again.
 
@@ -24,13 +24,15 @@ Publication uses the sealed artifacts without a rebuild.
 
 The manifest retains `app-release`, `app-publish`, and `app-deploy` as internal phase policy identifiers.
 These identifiers are not CLI commands.
-The root `app-deploy` completion budget is `5h10m` for the complete pipeline.
+FWD starts the `app-deploy` completion budget after publication. The budget is `1h` and covers the `30m` budget of the public API route.
+CI, preparation, and publication use the `ci`, `app-release`, and `app-publish` budgets.
 The public API route retains its shared Caddy execution policy.
 
 The selected `resources.yml` supplies the deployment specification.
 The retained database volume contains tenant settings, users, keys, and sessions.
 
-Keep the existing server encryption key in the declared private input source.
+FWD resolves manifest variables only from `.mprlab/deploy/.env`. Process environment values do not supply or replace them.
+Keep the existing server encryption key in that file.
 Production deployment does not run a separate tenant-import or App-assignment executable.
 
 At startup, the service applies the pending [schema migrations](#database-schema) before it opens its stores.
@@ -43,9 +45,7 @@ secret identities. The installed `fwd` runtime owns Ansible orchestration, relea
 
 The operator keeps inventory and private config under `FWD_OPERATOR_ROOT`.
 The default operator root is `$HOME/.config/fwd`.
-The TAuth artifact converts the declared TAuth resources to its native config.
-
-
+The operator's `tauth.native-config` secret supplies the service configuration file.
 
 Run one service instance with the control database.
 Multiple instances require a separate revision-distribution design.
@@ -57,63 +57,26 @@ Start the service with its selected YAML and retained database:
 tauth --config service.yaml
 ```
 
-The production target requires an installed Gateway with the `deploy` coordinator on `PATH`.
-The CLI contract was checked against Gateway v9.2.1, lifecycle contract 4.
-`FWD_EXECUTABLE` can select an explicit installed command.
-A release, publication, deployment, and live-provider qualification each require their own evidence.
+Validate the service settings without database access:
 
-## Deployment renderer contract
-
-The `render-deployment-config` command reads one strict schema-v1 JSON request
-from standard input. The request contains complete TAuth resource contributions
-and their resolved output envelopes. The command validates contributions and writes service YAML to standard output.
-
-Tenant configuration goes through the authenticated management API. Unknown request fields, unsupported resource
-kinds, missing outputs, and invalid native config cause a nonzero exit.
-
-```bash
-tauth render-deployment-config < deployment-request.json > service.yaml
+```sh
 tauth validate-service-config service.yaml
 ```
 
-The render request has this envelope schema:
-
-| Path | Type | Requirement |
-| --- | --- | --- |
-| `schema_version` | integer | Required. The value is `1`. |
-| `contributions` | array | Required. The array contains complete contributions. |
-| `contributions[].owner` | string | Required application owner. |
-| `contributions[].id` | string | Required resource ID. |
-| `contributions[].kind` | string | Required `tauth_authorization_server`, `tauth_tenant`, or `tauth_github_tenant`. |
-| `contributions[].desired` | object | Required normalized resource from the gateway schema. |
-| `contributions[].outputs` | object | Required map with output names as keys. |
-| `contributions[].outputs.*.value` | string | Required resolved output value. |
-| `contributions[].outputs.*.digest` | string | Optional output digest. |
-| `contributions[].outputs.*.visibility` | string | Optional output visibility. |
-
-The decoder rejects unknown fields in the envelope and nested resource data.
-The gateway owns the `resources.yml` resource schema and canonical defaults.
-This document does not define a second resource schema. TAuth owns the mapping
-from each accepted normalized resource to its native config.
-
-The `tauth_github_tenant` kind requires enabled GitHub login and does not require Google configuration.
-Its envelope kind must match the desired resource kind.
-It uses the same native tenant validation, private outputs, and OAuth disclosure policy as `tauth_tenant`.
-
-The existing `tauth_tenant` contribution contract remains current.
-
-The gateway treats the request and response as private values. It does not
-interpret TAuth fields or write secret values to normal logs.
+The production target requires an installed `fwd` on `PATH`.
+The manifest was checked against FWD v9.3.43, lifecycle contract 4.
+`FWD_EXECUTABLE` can select an explicit installed command.
+A release, publication, deployment, and live-provider qualification each require their own evidence.
 
 ## HTTPS and proxy trust
 
-Gateway supplies reverse proxy trust automatically through the stable `caddy` Docker DNS name.
+The deployment manifest supplies reverse proxy trust through the stable `caddy` Docker DNS name.
 The managed service receives `TAUTH_TRUSTED_PROXY_HOSTS=caddy` and `TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT=1s` from the manifest.
 Private proxy inputs and container IP addresses are not necessary.
 
 ## Pingwin email delivery
 
-The rendered service configuration reads the Pingwin endpoint from `TAUTH_PINGWIN_ADDRESS` and the owner key page from `TAUTH_PINGWIN_KEY_SETUP_URL`.
+The managed service configuration reads the Pingwin endpoint from `TAUTH_PINGWIN_ADDRESS` and the owner key page from `TAUTH_PINGWIN_KEY_SETUP_URL`.
 The manifest supplies the address from the `pingwin.grpc` capability and the page as a literal URL.
 The service does not start without a Pingwin address.
 Every tenant sends through this endpoint with its own Pingwin API key. Tenants cannot name another Pingwin address.
@@ -122,13 +85,13 @@ TAuth compares the connection peer with the DNS response for each forwarded HTTP
 A TAuth restart is not necessary after proxy replacement.
 DNS failures reject forwarded HTTPS requests and produce diagnostics.
 
-Gateway and Docker administrators control the proxy alias and DNS configuration.
+FWD and Docker administrators control the proxy alias and DNS configuration.
 TAuth does not trust an adjacent container without that alias.
 
 For a standalone proxy that terminates TLS at fixed addresses, set `TAUTH_TRUSTED_PROXY_CIDRS` to its actual peer ranges, separated by commas.
 For a standalone proxy with a stable DNS name, configure `server.trusted_proxy_hosts` and a positive `server.trusted_proxy_lookup_timeout` duration.
 
-The managed Gateway deployment supplies hostname trust automatically and does not use the CIDR input.
+The managed deployment supplies hostname trust through the manifest and does not use the CIDR input.
 An unset or empty value trusts no forwarding peer. Invalid nonempty CIDRs stop configuration loading.
 
 TAuth accepts direct TLS, or one exact `X-Forwarded-Proto: https` value from a configured connection peer.

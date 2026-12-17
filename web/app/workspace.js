@@ -1,7 +1,17 @@
 // @ts-check
 import "./integration.js";
 import "./invitations-view.js";
-import { saveProviderEdits } from "./provider-settings.js";
+import { describe, showNeed, undescribe } from "./need.js";
+import { providerState, saveProviderEdits } from "./provider-settings.js";
+import {
+  cleanOrigin,
+  configurationNeed,
+  durationSeconds,
+  localDevelopmentNeed,
+  nameNeed,
+  switchNeeds,
+  tenantNeed,
+} from "./requirements.js";
 import { initializePalette } from "./palette.js";
 import { serializeWrite, writesSettled } from "./write-queue.js";
 import {
@@ -92,6 +102,16 @@ let nameOperation = /** @type {Promise<boolean>|null} */ (null);
 let nameBlocked = false;
 let saveBlock = /** @type {"invalid"|"activation"|null} */ (null),
   synchronizing = false;
+// The Configuration field that keeps the current edits from saving.
+let heldNeed = /** @type {import('./requirements.js').Need|null} */ (null);
+// The field that TAuth rejected, and the element that shows its message.
+let rejected = /** @type {{field:string,message:string}|null} */ (null);
+let idleWaiters = /** @type {(()=>void)[]} */ ([]);
+/** Units of the lifetime fields. TAuth stores each lifetime as a duration. */
+const LIFETIMES = /** @type {const} */ ({
+  "session-ttl": { seconds: 60, unit: "m" },
+  "refresh-ttl": { seconds: 3600, unit: "h" },
+});
 const sections = ["configuration", "integration", "invitations"];
 const configurationMessages = Object.freeze({
   "management.customer_api_configuration_required":
@@ -106,6 +126,23 @@ const configurationMessages = Object.freeze({
     "Activate the pending provider configuration before changing these settings.",
   "management.configuration_provisioning_pending":
     "Activate the pending deployment configuration before changing these settings.",
+});
+const AUTHENTICATION = Object.freeze({
+  active: {
+    label: "Authentication active",
+    explanation:
+      "TAuth accepts sign-ins using this configuration. Continue with integration setup.",
+  },
+  suspended: {
+    label: "Authentication suspended",
+    explanation:
+      "TAuth is not accepting sign-ins for this tenant. Resume tenant to use the saved configuration.",
+  },
+  draft: {
+    label: "Authentication unavailable",
+    explanation:
+      "This tenant has no active configuration. Activate the saved settings to start authentication.",
+  },
 });
 let client = /** @type {Client|null} */ (null),
   selected = /** @type {Selected|null} */ (null);
@@ -153,7 +190,9 @@ function clearProtected() {
   input("app-name").value = "";
   expandedAppID = "";
   el("app-list").replaceChildren();
-  busy = false;
+  clearRejection();
+  releaseConfiguration();
+  pending(false);
   form.reset();
   form.setAttribute("aria-busy", "false");
   /** @type {HTMLFormElement} */ (el("tenant-form")).reset();
@@ -235,16 +274,33 @@ function showError(error) {
     const field = fields[error.code];
     if (field) {
       if (field[1]) showSection(field[1]);
-      input(field[0]).setAttribute("aria-invalid", "true");
-      input(field[0]).setAttribute(
-        "aria-describedby",
-        field[0] === "new-name" ? "dialog-error" : "field-error",
-      );
+      clearRejection();
+      rejected = {
+        field: field[0],
+        message: field[0] === "new-name" ? "dialog-error" : "field-error",
+      };
+      input(rejected.field).setAttribute("aria-invalid", "true");
+      describe(input(rejected.field), rejected.message);
       const disclosure = input(field[0]).closest("details");
       if (disclosure) disclosure.open = true;
       input(field[0]).focus();
     }
   }
+}
+/** Removes the mark of the last rejected field. */
+function clearRejection() {
+  if (!rejected) return;
+  input(rejected.field).removeAttribute("aria-invalid");
+  undescribe(input(rejected.field), rejected.message);
+  rejected = null;
+}
+/** Whether the active tenant has saved changes that wait for activation. */
+function hasPendingDraft() {
+  return (
+    selected !== null &&
+    selected.tenant.state === "active" &&
+    selected.tenant.active_revision !== selected.config.revision
+  );
 }
 function canResume() {
   return (
@@ -253,31 +309,138 @@ function canResume() {
     (!editBase || saveBlock === "activation")
   );
 }
-function validCreation() {
-  const name = input("new-name").value.trim();
-  const origin = input("new-origin");
-  const google = input("new-google-client");
-  if (!name || !origin.validity.valid || !google.validity.valid) return false;
-  const address = new URL(origin.value);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname);
-  const canonical =
-    address.origin === origin.value && !address.username && !address.password;
-  return (
-    canonical &&
-    (local
-      ? ["http:", "https:"].includes(address.protocol)
-      : address.protocol === "https:" &&
-        address.hostname.includes(".") &&
-        !address.hostname.endsWith(".") &&
-        !/^[0-9.]+$/.test(address.hostname))
+/** The values in the tenant dialog. */
+function tenantEntry() {
+  return {
+    name: input("new-name").value.trim(),
+    environment: input("new-environment").value.trim(),
+    origin: cleanOrigin(input("new-origin").value),
+    googleClientID: input("new-google-client").value.trim(),
+  };
+}
+/** Enables each Create button, or names the field that it still needs. */
+function paintDialogs() {
+  const tenantMissing = tenantNeed(tenantEntry());
+  showNeed(
+    el("tenant-need"),
+    tenantMissing && input(tenantMissing.field),
+    tenantMissing ? tenantMissing.message : "",
   );
+  input("confirm-tenant").disabled = busy || tenantMissing !== null;
+  const appMissing = nameNeed(input("app-name").value.trim());
+  showNeed(el("app-need"), input("app-name"), appMissing);
+  input("confirm-app").disabled = busy || appMissing !== "";
+}
+/** Locks each control that cannot change now and shows what it needs. */
+function paintSwitches() {
+  if (!selected) return;
+  const values = readConfiguration();
+  const { loaded, appleLock, facts } = providerState();
+  const needs = switchNeeds(
+    values,
+    {
+      google:
+        values.google_web_client_id !== "" || facts.nativeGoogleConfigured,
+      apple: facts.appleConfigured,
+      github: selected.config.providers.includes("github"),
+    },
+    appleLock || "Add the Apple credentials first.",
+  );
+  for (const method of SIGN_IN_METHODS) {
+    const unknown = method === "apple" && !loaded;
+    input(`${method}-sign-in`).disabled = unknown || needs[method] !== "";
+    // The Apple title also explains why its form is locked.
+    const reasons = new Set([
+      method === "apple" ? appleLock : "",
+      unknown ? "" : needs[method],
+    ]);
+    el(`${method}-settings-status`).textContent = [...reasons]
+      .filter(Boolean)
+      .join(" ");
+  }
+  // The owner can be using the checkbox, so it locks after the focus leaves.
+  const checkbox = input("local-development");
+  const localNeed =
+    document.activeElement === checkbox ? "" : localDevelopmentNeed(values);
+  checkbox.disabled = localNeed !== "";
+  el("local-development-help").textContent = localNeed;
+}
+/** What keeps these Configuration values from saving. @param {import('./client.js').ConfigurationInput} values */
+function neededBy(values) {
+  return configurationNeed(
+    values,
+    editBase,
+    providerState().facts,
+    selected.config.providers.includes("github"),
+  );
+}
+/** Keeps the edits on the page until the named field is complete. @param {import('./requirements.js').Need} need */
+function holdConfiguration(need) {
+  if (heldNeed) input(heldNeed.field).removeAttribute("aria-invalid");
+  heldNeed = need;
+  saveBlock = "invalid";
+  showNeed(el("configuration-need"), input(need.field), need.message);
+  input(need.field).setAttribute("aria-invalid", "true");
+  form.setAttribute("aria-busy", "false");
+  pending(busy);
+  paintNextStep();
+}
+function releaseConfiguration() {
+  if (heldNeed) input(heldNeed.field).removeAttribute("aria-invalid");
+  heldNeed = null;
+  showNeed(el("configuration-need"), null, "");
+  paintNextStep();
+}
+/** Checks held edits again after a setting that they depend on changes. */
+function recheckConfiguration() {
+  if (!selected || !editBase || !heldNeed) return;
+  const need = neededBy(readConfiguration());
+  if (need) {
+    holdConfiguration(need);
+    return;
+  }
+  saveBlock = hasPendingDraft() ? "activation" : null;
+  releaseConfiguration();
+  pending(busy);
+  if (!saveBlock) saveSoon();
+}
+/** Saves the Configuration edits after a short pause. */
+function saveSoon() {
+  form.setAttribute("aria-busy", "true");
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(
+    () => void persistConfiguration(),
+    AUTO_SAVE_DELAY,
+  );
+}
+/** Opens the field that keeps the Configuration edits from saving. */
+function showHeldField() {
+  if (!heldNeed) return;
+  const field = input(heldNeed.field);
+  showSection("configuration");
+  const disclosure = field.closest("details");
+  if (disclosure) disclosure.open = true;
+  field.focus();
+}
+/** Saves the Configuration edits, or shows the field that they still need. */
+async function finishConfiguration() {
+  if (!selected || !editBase || (await persistConfiguration())) return true;
+  showHeldField();
+  return false;
+}
+/** Resolves when no console change is saving. */
+async function idle() {
+  while (busy)
+    await /** @type {Promise<void>} */ (
+      new Promise((resolve) => idleWaiters.push(resolve))
+    );
 }
 /** @param {boolean} pending */
 function pending(pending) {
   busy = pending;
   document
     .querySelectorAll(
-      "#configuration button,#confirm-tenant,#confirm-suspend,#authentication-toggle",
+      "#configuration button,#confirm-suspend,#authentication-toggle",
     )
     .forEach((node) => {
       /** @type {HTMLButtonElement} */ (node).disabled =
@@ -286,9 +449,13 @@ function pending(pending) {
           (!selected ||
             selected.tenant.state === "draft" ||
             (selected.tenant.state === "suspended" && !canResume()))) ||
-        (node.id === "confirm-tenant" && !validCreation()) ||
         node.getAttribute("data-expired") === "true";
     });
+  paintDialogs();
+  if (pending) return;
+  const waiting = idleWaiters;
+  idleWaiters = [];
+  waiting.forEach((resume) => resume());
 }
 /** @param {(api:Client,signal:AbortSignal)=>Promise<void>} operation */
 async function action(operation) {
@@ -297,9 +464,7 @@ async function action(operation) {
   const signal = controller.signal;
   pending(true);
   el("field-error").textContent = "";
-  document
-    .querySelectorAll("[aria-invalid]")
-    .forEach((node) => node.removeAttribute("aria-invalid"));
+  clearRejection();
   el("dialog-error").textContent = "";
   notice("Saving…");
   try {
@@ -470,49 +635,56 @@ el("copy-tenant-id").addEventListener("click", async () => {
   }
   if (!signal.aborted) el("tenant-id-status").textContent = message;
 });
-document.addEventListener("tauth-console:activate", () => {
-  if (!selected) {
-    reportActivation("Select a tenant first.");
-    return;
-  }
+document.addEventListener("tauth-console:activate", async () => {
+  const version = epoch;
+  await idle();
   // The checklist follows the header toggle: no resume over unsaved edits.
-  if (selected.tenant.state === "suspended" && !canResume()) {
+  const ready =
+    selected?.tenant.state !== "suspended" ||
+    canResume() ||
+    (await finishConfiguration());
+  await idle();
+  if (version !== epoch) return;
+  if (ready && selected) activateConfiguration();
+  else
     reportActivation(
-      "Save or fix the configuration changes before you resume the tenant.",
+      heldNeed
+        ? ""
+        : el("field-error").textContent ||
+            "The Configuration changes are not saved yet. Try again after they save.",
     );
-    return;
-  }
-  activateConfiguration();
 });
+// The checklist changes a Configuration switch from the Invitations section.
+document.addEventListener(
+  "tauth-console:save",
+  () => void finishConfiguration(),
+);
+/** Explains the tenant state and what the next configuration change needs. */
+function paintNextStep() {
+  if (!selected) return;
+  const { tenant: current, config } = selected;
+  const explanation = hasPendingDraft()
+    ? `Revision ${config.revision} is saved. Activate it to apply the pending changes. Other settings unlock after activation.`
+    : AUTHENTICATION[current.state].explanation;
+  el("next-step").textContent =
+    saveBlock === "activation"
+      ? `${explanation} Your edits will save after activation.`
+      : heldNeed && current.state === "suspended"
+        ? `${explanation} Complete the marked field first.`
+        : explanation;
+}
 function render() {
   if (!selected) return;
   const { tenant: current, config } = selected;
   const needsActivation =
     current.state !== "suspended" &&
     current.active_revision !== config.revision;
-  const pendingDraft = needsActivation && current.state === "active";
+  const authentication = AUTHENTICATION[current.state];
   el("tenant-detail").hidden = false;
   el("tenant-name").textContent = tenantLabel(current);
   el("tenant-id").textContent = current.id;
   el("tenant-environment").textContent = current.environment;
   el("tenant-environment").hidden = current.environment === "";
-  const authentication = {
-    active: {
-      label: "Authentication active",
-      explanation:
-        "TAuth accepts sign-ins using this configuration. Continue with integration setup.",
-    },
-    suspended: {
-      label: "Authentication suspended",
-      explanation:
-        "TAuth is not accepting sign-ins for this tenant. Resume tenant to use the saved configuration.",
-    },
-    draft: {
-      label: "Authentication unavailable",
-      explanation:
-        "This tenant has no active configuration. Activate the saved settings to start authentication.",
-    },
-  }[current.state];
   el("tenant-state").textContent = authentication.label;
   el("tenant-state").dataset.state = current.state;
   el("authentication-toggle").dataset.state = current.state;
@@ -532,20 +704,15 @@ function render() {
   );
   el("configuration-status").hidden =
     current.state === "active" && !needsActivation;
-  const explanation = pendingDraft
-    ? `Revision ${config.revision} is saved. Activate it to apply the pending changes. Other settings unlock after activation.`
-    : authentication.explanation;
-  el("next-step").textContent =
-    saveBlock === "activation"
-      ? `${explanation} Your edits will save after activation.`
-      : explanation;
+  paintNextStep();
   el("activate-configuration").hidden = !needsActivation;
   document.querySelectorAll(".configuration-edits").forEach((node) => {
     /** @type {HTMLFieldSetElement} */ (node).disabled =
-      pendingDraft || saveBlock === "activation";
+      hasPendingDraft() || saveBlock === "activation";
   });
   if (!editBase) writeConfiguration(config);
   el("google-origins").textContent = config.frontend_origins.join("\n");
+  paintSwitches();
   drawCollection();
   showSection(section);
   pending(busy);
@@ -581,12 +748,7 @@ async function refreshSelected(id, signal, includePendingEdits = false) {
       result.config.revision === result.tenant.active_revision
     ) {
       saveBlock = null;
-      form.setAttribute("aria-busy", "true");
-      clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(
-        () => void persistConfiguration(),
-        AUTO_SAVE_DELAY,
-      );
+      saveSoon();
     }
   }
   if (changed) render();
@@ -602,6 +764,7 @@ async function persistProviderEdits() {
   attention.focus();
   return false;
 }
+/** Saves every edit before a dialog continues. The dialog reports a held edit. */
 async function persistWorkspaceEdits() {
   if (selected && editBase && !(await persistConfiguration())) return false;
   if (!(await persistProviderEdits())) return false;
@@ -611,7 +774,10 @@ async function persistWorkspaceEdits() {
 
 /** @param {string} id @param {boolean} focus */
 async function selectTenant(id, focus) {
-  if (selected && editBase && !(await persistConfiguration())) return;
+  if (!(await finishConfiguration())) {
+    drawCollection();
+    return;
+  }
   if (nameDraft && !(await persistName())) return;
   if (!(await persistProviderEdits())) {
     drawCollection();
@@ -625,6 +791,7 @@ async function selectTenant(id, focus) {
   configurationFields.clear();
   configurationSnapshot = null;
   saveBlock = null;
+  releaseConfiguration();
   controller.abort();
   controller = new AbortController();
   epoch++;
@@ -803,7 +970,8 @@ async function openTenantDialog() {
   input("new-environment").value = "";
   input("new-origin").value = "";
   input("new-google-client").value = "";
-  pending(busy);
+  paintDialogs();
+  clearRejection();
   el("dialog-error").textContent = "";
   dialog.showModal();
   input("new-name").focus();
@@ -832,14 +1000,15 @@ el("rename-empty-app").onclick = () =>
   void startNameEditing("app", "empty-app-name", "rename-empty-app");
 el("tenant-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!validCreation()) return;
+  const entry = tenantEntry();
+  if (tenantNeed(entry)) return;
   void action(async (api, signal) => {
     const body = {
       app_id: appID,
-      name: input("new-name").value.trim(),
-      environment: input("new-environment").value.trim(),
-      application_origin: input("new-origin").value,
-      google_web_client_id: input("new-google-client").value,
+      name: entry.name,
+      environment: entry.environment,
+      application_origin: entry.origin,
+      google_web_client_id: entry.googleClientID,
     };
     const result = await api.request(
       "POST",
@@ -857,14 +1026,44 @@ el("tenant-form").addEventListener("submit", (event) => {
     notice("Tenant created.");
   });
 });
+/** Shows a stored duration as a number in the unit of its field. @param {keyof typeof LIFETIMES} id @param {string} value */
+function showLifetime(id, value) {
+  if (readLifetime(id) === value) return;
+  input(id).dataset.duration = value;
+  input(id).value = lifetimeNumber(id, value);
+}
+/** @param {keyof typeof LIFETIMES} id @param {string} value */
+const lifetimeNumber = (id, value) =>
+  String(Number((durationSeconds(value) / LIFETIMES[id].seconds).toFixed(4)));
+/** Reads a lifetime. An unchanged number keeps the exact stored duration. @param {keyof typeof LIFETIMES} id */
+function readLifetime(id) {
+  const { value, dataset } = input(id);
+  const stored = dataset.duration || "";
+  if (value === "") return "";
+  return stored && value === lifetimeNumber(id, stored)
+    ? stored
+    : `${Number(value)}${LIFETIMES[id].unit}`;
+}
+/** Reads each origin as TAuth stores it. @param {string} id */
+const readOrigins = (id) => [
+  ...new Set(input(id).value.split("\n").map(cleanOrigin).filter(Boolean)),
+];
+/**
+ * Shows stored origins. Text that already means them stays as it is, because
+ * the owner can still be typing.
+ * @param {string} id @param {string[]} origins
+ */
+function showOrigins(id, origins) {
+  if (!same(readOrigins(id), origins)) input(id).value = origins.join("\n");
+}
 /** @param {import('./client.js').ConfigurationInput} value */
 function writeConfiguration(value) {
   input("google-client").value = value.google_web_client_id;
-  input("frontend-origins").value = value.frontend_origins.join("\n");
-  input("api-base").value = value.api_base_url;
+  showOrigins("frontend-origins", value.frontend_origins);
+  showOrigins("api-base", value.api_base_url ? [value.api_base_url] : []);
   input("local-development").checked = value.local_development;
-  input("session-ttl").value = value.session_ttl;
-  input("refresh-ttl").value = value.refresh_ttl;
+  showLifetime("session-ttl", value.session_ttl);
+  showLifetime("refresh-ttl", value.refresh_ttl);
   if (!Number.isNaN(value.password_policy.minimum_length)) {
     input("password-minimum-length").value = value.password_policy
       .minimum_length
@@ -881,14 +1080,11 @@ function readConfiguration() {
   const minimum = input("password-minimum-length");
   return {
     google_web_client_id: input("google-client").value.trim(),
-    frontend_origins: input("frontend-origins")
-      .value.split("\n")
-      .map((v) => v.trim())
-      .filter(Boolean),
-    api_base_url: input("api-base").value.trim(),
+    frontend_origins: readOrigins("frontend-origins"),
+    api_base_url: readOrigins("api-base")[0] || "",
     local_development: input("local-development").checked,
-    session_ttl: input("session-ttl").value.trim(),
-    refresh_ttl: input("refresh-ttl").value.trim(),
+    session_ttl: readLifetime("session-ttl"),
+    refresh_ttl: readLifetime("refresh-ttl"),
     google_sign_in: input("google-sign-in").checked,
     apple_sign_in: input("apple-sign-in").checked,
     password_sign_in: input("password-sign-in").checked,
@@ -918,7 +1114,12 @@ async function persistConfiguration() {
   const local = readConfiguration(),
     fields = new Map(configurationFields),
     edits = editVersion;
-  if (Number.isNaN(local.password_policy.minimum_length)) return false;
+  // Edits that TAuth would reject stay on the page with the field they need.
+  const need = neededBy(local);
+  if (need) {
+    holdConfiguration(need);
+    return false;
+  }
   saveOperation = (async () => {
     pending(true);
     form.setAttribute("aria-busy", "true");
@@ -1032,30 +1233,26 @@ form.addEventListener("input", () => {
   for (const key of changed) configurationFields.set(key, editVersion);
   configurationSnapshot = values;
   el("field-error").textContent = "";
-  form
-    .querySelectorAll("[aria-invalid]")
-    .forEach((node) => node.removeAttribute("aria-invalid"));
-  saveBlock = Number.isNaN(values.password_policy.minimum_length)
-    ? "invalid"
-    : null;
-  clearTimeout(saveTimer);
-  form.setAttribute("aria-busy", String(!saveBlock));
+  clearRejection();
+  saveBlock = null;
+  releaseConfiguration();
   notice("");
   pending(busy);
-  if (saveBlock) {
-    el("field-error").textContent =
-      "Enter a whole number or leave the minimum blank.";
-    input("password-minimum-length").setAttribute("aria-invalid", "true");
-    input("password-minimum-length").setAttribute(
-      "aria-describedby",
-      "field-error",
-    );
-    return;
-  }
-  saveTimer = window.setTimeout(
-    () => void persistConfiguration(),
-    AUTO_SAVE_DELAY,
-  );
+  paintSwitches();
+  saveSoon();
+});
+// An origin shows as TAuth stores it after the owner leaves its field.
+for (const id of ["frontend-origins", "api-base"])
+  input(id).addEventListener("blur", () => {
+    input(id).value = readOrigins(id).join("\n");
+  });
+input("local-development").addEventListener("blur", () => {
+  // The browser moves the focus after this event.
+  setTimeout(paintSwitches);
+});
+document.addEventListener("tauth-console:providers", () => {
+  paintSwitches();
+  recheckConfiguration();
 });
 /** @param {unknown} error */
 function permanentFailure(error) {
@@ -1169,6 +1366,7 @@ function closeNameEditor(restoreFocus) {
   el("name-editor").hidden = true;
   input("edited-name").value = "";
   el("name-error").textContent = "";
+  el("name-need").textContent = "";
   if (restoreFocus) el(previous.buttonID).focus();
 }
 /** @param {"tenant"|"app"} kind @param {string} labelID @param {string} buttonID */
@@ -1220,16 +1418,23 @@ input("edited-name").addEventListener("input", () => {
   if (name === nameSnapshot) return;
   clearTimeout(renameTimer);
   nameVersion++;
-  nameDraft = { kind: editingName.kind, id: editingName.id, name };
   nameSnapshot = name;
   finishNameRequested = false;
   nameBlocked = false;
   input("edited-name").removeAttribute("aria-invalid");
   el("name-error").textContent = "";
-  el("name-editor").setAttribute("aria-busy", "true");
+  // An incomplete name is not sent. Leaving the field restores the saved name.
+  const need = nameNeed(name);
+  el("name-need").textContent = need && `${need} The saved name stays.`;
+  nameDraft = need
+    ? null
+    : { kind: editingName.kind, id: editingName.id, name };
+  el("name-editor").setAttribute("aria-busy", String(!need));
+  if (need) return;
   renameTimer = window.setTimeout(() => void persistName(), AUTO_SAVE_DELAY);
 });
-el("tenant-form").addEventListener("input", () => pending(busy));
+el("tenant-form").addEventListener("input", paintDialogs);
+el("app-form").addEventListener("input", paintDialogs);
 async function synchronize() {
   if (document.hidden || synchronizing || busy || saveOperation || !client)
     return;
@@ -1281,10 +1486,6 @@ let refreshTimer = startWorkspaceRefresh();
 const providerRevisions = new Map();
 function activateConfiguration() {
   const { tenant: current, config, configETag } = selected;
-  if (busy) {
-    reportActivation("Another change is saving. Try again when it finishes.");
-    return;
-  }
   void action(async (api, signal) => {
     try {
       await activateRevision(api, signal);
@@ -1365,7 +1566,7 @@ el("confirm-suspend").onclick = () =>
       selected.tenantETag,
     );
     suspendDialog.close();
-    await refreshSelected(id, signal);
+    await refreshSelected(id, signal, true);
     returnFocus?.focus();
     notice("Tenant suspended.");
   });
@@ -1456,7 +1657,7 @@ void start();
 
 /** @param {string} id */
 async function selectApp(id) {
-  if (selected && editBase && !(await persistConfiguration())) {
+  if (!(await finishConfiguration())) {
     drawCollection();
     return;
   }
@@ -1501,13 +1702,14 @@ document.querySelectorAll("#create-app,[data-create-app]").forEach((node) =>
     input("app-name").value = "";
     el("app-error").textContent = "";
     appKey = crypto.randomUUID();
+    paintDialogs();
     appDialog.showModal();
     input("app-name").focus();
   }),
 );
 el("app-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!input("app-name").value.trim()) return;
+  if (nameNeed(input("app-name").value.trim())) return;
   void action(async (api, signal) => {
     try {
       const result = await api.request(

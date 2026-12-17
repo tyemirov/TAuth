@@ -140,7 +140,7 @@ make deploy
 ```
 
 This target calls the installed `fwd deploy --app-root` coordinator with the selected `.mprlab/deploy/resources.yml` manifest.
-Gateway completes missing preparation, publication, deployment, and verification for one selected version.
+FWD completes missing preparation, publication, deployment, and verification for one selected version.
 The guide also covers standalone startup, proxy trust, and database retention.
 
 ## Documentation

@@ -5,7 +5,7 @@ Apple server events are optional. Normal Apple login and explicit account deleti
 The single advanced setting is `apple_oauth.notification_audience`.
 An absent or empty value disables event processing for that tenant.
 A nonempty value must be the exact primary App ID registered for Apple server events.
-Use a lowercase dotted application identifier, as the Gateway contract specifies.
+Use a lowercase dotted application identifier.
 TAuth does not infer the value from browser or native client IDs.
 Apple group membership and provider registration require separate verification.
 

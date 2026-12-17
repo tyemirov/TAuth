@@ -60,8 +60,6 @@ test('delivery rejects pages off the tenant origins', async () => {
 
 test('the first Apple save enables Apple and sends every credential', async () => {
   const { applePatch } = await moduleFrom('provider-payloads.js');
-  assert.deepEqual(applePatch({ ...unconfiguredApple, redirectURI: '' }, appleValues({ privateKey: key })).problem,
-    { field: 'api-base', message: 'Set the customer API origin under Application. Apple returns users through it.', missing: true });
   assert.deepEqual(applePatch(unconfiguredApple, appleValues()).problem,
     { field: 'apple-private-key', message: 'Choose the .p8 private key file to save Apple credentials.', missing: true });
   assert.equal(applePatch(unconfiguredApple, appleValues({ teamID: ' ' , privateKey: key })).problem.field, 'apple-team-id');

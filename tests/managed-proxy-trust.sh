@@ -87,8 +87,7 @@ make test-database-fixture
 
 docker build --tag "$image_name" . >"$test_root/build.log" 2>&1 || { cat "$test_root/build.log" >&2; exit 1; }
 image_created=true
-docker run --rm --interactive --network none "$image_name" render-deployment-config \
-  <tests/fixtures/deployment-config/browser-demo.json >"$test_root/config.yaml"
+cp tests/fixtures/service-config/managed.yaml "$test_root/config.yaml"
 docker image inspect "$caddy_image" >/dev/null 2>&1 || docker pull "$caddy_image"
 docker image inspect "$client_image" >/dev/null 2>&1 || docker pull "$client_image"
 
@@ -120,7 +119,7 @@ wait_for_health() {
   printf 'Service readiness failed: %s returned %s\n' "$health_url" "$status" >&2
   return 1
 }
-wait_for_health "http://127.0.0.1:$service_port/health"
+wait_for_health "http://127.0.0.1:$service_port/healthz"
 
 cat >"$test_root/Caddyfile" <<'EOF'
 {
@@ -137,7 +136,7 @@ start_proxy() {
     --mount "type=bind,src=$test_root/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
     "$caddy_image")"
   proxy_port="$(docker inspect --format '{{(index (index .NetworkSettings.Ports "443/tcp") 0).HostPort}}' "$proxy_id")"
-  wait_for_health "https://localhost:$proxy_port/health"
+  wait_for_health "https://localhost:$proxy_port/healthz"
 }
 
 assert_response() {

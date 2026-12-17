@@ -66,7 +66,7 @@ are public integration surfaces.
 | POST   | Configured OAuth revocation path | Revoke a refresh-token family and consent grant | `200` for known or unknown tokens |
 | GET/POST | Configured OAuth login and consent paths | Authenticate the tenant user and record an explicit decision | no-store HTML or `303` |
 | GET    | `/me`           | Return profile associated with current access cookie   | `200` JSON or `401` when unauthenticated    |
-| GET    | `/health`       | Report backend process readiness                       | `200 OK` with an empty body                 |
+| GET    | `/healthz`      | Report backend process readiness                       | `200 OK` with the plain text body `OK`      |
 
 These endpoints are implemented only by the TAuth backend at `tauth-api.mprlab.com`. The backend registers no static asset routes, so `GET /tauth.js` returns `404 Not Found`.
 Consuming applications load the sole public helper from `https://tauth.mprlab.com/tauth.js`; demo pages live under `examples/` and are hosted separately for local development.
@@ -305,12 +305,12 @@ outside this authorization-server contract.
 
 - `NewInMemoryUsers`: local application profile store keyed by tenant and canonical account ID. One mutex protects map access. Returned role slices are caller-owned copies.
 - `PermissiveCORS`: development-only CORS middleware.
-- `HandleHealth`: returns backend readiness at `/health` without tenant resolution.
+- `HandleHealth`: returns backend readiness at `/healthz` without tenant resolution.
 - `HandleWhoAmI`: returns profile data for `/api/me`.
 
 ### 4.4 `web/tauth.js`
 
-- Is published by the gateway-managed GitHub Pages resource only at `https://tauth.mprlab.com/tauth.js`; the API binary neither embeds nor serves it.
+- Is published by the FWD-managed GitHub Pages resource only at `https://tauth.mprlab.com/tauth.js`; the API binary neither embeds nor serves it.
 - Tracks client auth state as `unknown`, `anonymous`, `restoring`, `authenticated`, or `error`.
 - Defaults `initAuthClient` to `bootstrapMode: "restore-if-hinted"` so a fresh anonymous page load reports `onUnauthenticated()` without calling protected endpoints. Successful login, profile restore, and refresh set a non-secret local restore hint keyed by `baseUrl` and tenant id.
 - Restores hinted sessions by calling `/auth/session`, which returns profile JSON for valid or refresh-restored cookies and `204 No Content` for anonymous or expired browsers without emitting expected 401s.
@@ -365,14 +365,14 @@ Service settings load from YAML. Tenant revisions and encrypted secrets load fro
 The runtime rejects tenant YAML and does not read tenant environment inputs.
 
 Each operator supplies service settings and secret configuration.
-The database owns tenant identities, origins, provider clients, cookie policy, and encrypted tenant secrets. The MPR Lab manifest names the image, retained data, tenant resources, public routes, and health contract.
+The database owns tenant identities, origins, provider clients, cookie policy, and encrypted tenant secrets. The MPR Lab manifest names the image, retained data, public routes, and health contract.
 It contains no secret values or host paths.
 
 The complete production command is `make deploy`.
 It calls the installed `fwd deploy --app-root` coordinator with the selected application Git root.
 The coordinator completes missing preparation, publication, deployment, and verification for one selected version.
 Internal manifest phase policies retain the identifiers `app-release`, `app-publish`, and `app-deploy`.
-The root deployment budget covers the complete pipeline.
+FWD starts the `app-deploy` budget after publication. CI, preparation, and publication have their own budgets.
 
 The service image contains the ordinary TAuth executable.
 Completed cutover tools are removed. Their receipts remain historical evidence.
@@ -384,21 +384,12 @@ Existing tenant keys and client credentials remain unchanged.
 `FWD_OPERATOR_ROOT` selects the operator inventory and private config root.
 Its default is `$HOME/.config/fwd`.
 
-Gateway validates and compiles the selected `resources.yml` before Ansible receives its captured projections.
-Gateway resolves declared outputs and manages lifecycle receipts.
-Gateway-owned Ansible performs resource convergence.
-Gateway sends complete TAuth contributions and output envelopes to
-`tauth render-deployment-config` through standard input. TAuth owns the strict
-render request, TAuth defaults, output-name resolution, native config assembly,
-and native validation. The command returns service configuration through standard output.
+FWD validates the selected `resources.yml`, captures its environment file, and manages lifecycle receipts and resource convergence.
+FWD deploys TAuth as an ordinary service. It does not configure tenants or render TAuth configuration.
+TAuth owns application data migrations.
 
-Gateway sends tenant contributions through the scoped management API.
+The management API accepts [tenant contributions](docs/service-configuration.md#provisioning-contributions) from scoped provisioning credentials.
 Persisted contribution bindings protect console edits and preserve retry revisions.
-Gateway uses the current authenticated tenant provisioning API.
-TAuth owns application data migrations. Gateway owns resource convergence.
-
-The [deployment guide](docs/deployment.md#deployment-renderer-contract) defines the render request envelope. It does not define
-a second `resources.yml` schema.
 
 ### 5.1 Tenant import source
 
@@ -558,7 +549,7 @@ Signup request budgets apply before password hashing. Account, source, and globa
 
 Authentication and OAuth routes accept direct TLS. Forwarded HTTPS requires one exact `X-Forwarded-Proto: https` value from a trusted connection peer.
 The transport policy matches the peer in `RemoteAddr` against a configured CIDR or the addresses resolved from a configured proxy hostname for that request.
-Gateway configures the managed service to trust the `caddy` Docker DNS name. See [HTTPS and proxy trust](docs/deployment.md#https-and-proxy-trust).
+The deployment manifest configures the managed service to trust the `caddy` Docker DNS name. See [HTTPS and proxy trust](docs/deployment.md#https-and-proxy-trust).
 The transport guard runs before credential parsing, state mutation, recovery admission, and cookie emission.
 Health and public discovery remain available. Explicit local HTTP uses the configured tenant or loopback OAuth exception.
 

@@ -173,9 +173,11 @@ export function editable(value) {
 /** @param {unknown} value */
 export function providerSettings(value) {
   const view = object(value);
+  const googleWeb = object(view.google_web);
   const apple = object(view.apple);
   const delivery = object(view.email_delivery);
   if (
+    typeof googleWeb.client_secret_configured !== "boolean" ||
     typeof apple.enabled !== "boolean" ||
     typeof apple.key_configured !== "boolean" ||
     typeof delivery.key_configured !== "boolean" ||
@@ -185,6 +187,7 @@ export function providerSettings(value) {
   return {
     revision: integer(view.revision),
     nativeGoogleConfigured: view.google_native_clients.length > 0,
+    googleRedirectConfigured: googleWeb.client_secret_configured,
     apple: {
       configured: apple.enabled,
       clientID: text(apple.client_id),
