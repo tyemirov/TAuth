@@ -58,7 +58,6 @@ func newRootCommand() *cobra.Command {
 	rootCmd.PersistentFlags().String("config", "config.yaml", "Path to application config file (overridden by TAUTH_CONFIG_FILE env)")
 	rootCmd.AddCommand(newPreflightCommand())
 	rootCmd.AddCommand(newDoctorCommand())
-	rootCmd.AddCommand(newRenderDeploymentConfigCommand())
 	rootCmd.AddCommand(newValidateServiceConfigCommand())
 	rootCmd.AddCommand(newConsoleBootstrapCommand())
 	rootCmd.AddCommand(newConsoleGoogleClientReplaceCommand())
@@ -74,7 +73,7 @@ const (
 	defaultAppJWTIssuer = appconfig.DefaultJWTIssuer
 	defaultCookieDomain = ""
 	tenantHeaderName    = "X-TAuth-Tenant"
-	healthEndpointPath  = "/health"
+	healthEndpointPath  = "/healthz"
 
 	configCodeMissingConfigFile       = appconfig.ErrorCodeMissingConfigFile
 	configCodeInvalidConfigFile       = appconfig.ErrorCodeInvalidConfigFile

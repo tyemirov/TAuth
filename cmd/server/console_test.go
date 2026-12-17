@@ -377,9 +377,7 @@ account_management:
 				if len(items) != 1 || items[0].(map[string]any)["id"] != "imported" {
 					t.Fatal("owner cannot recover imported tenant collection")
 				}
-				gatewayListener := httptest.NewServer(server.Handler)
-				defer gatewayListener.Close()
-				verifyImportedProvisioning(consoleHTTP{t: t, client: client, base: listener.URL, origin: consoleTestOrigin, gatewayURL: gatewayListener.URL}, insecure, header)
+				verifyImportedProvisioning(consoleHTTP{t: t, client: client, base: listener.URL, origin: consoleTestOrigin}, insecure, header)
 			}
 			if attempt == 0 {
 				for retry := 0; retry < 2; retry++ {

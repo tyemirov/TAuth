@@ -279,11 +279,19 @@ func TestRunServerSuccess(t *testing.T) {
 		if server.Handler == nil {
 			t.Fatalf("expected handler to be configured")
 		}
-		healthRecorder := httptest.NewRecorder()
-		healthRequest := httptest.NewRequest(http.MethodGet, "/health", nil)
-		server.Handler.ServeHTTP(healthRecorder, healthRequest)
-		if healthRecorder.Code != http.StatusOK {
-			t.Fatalf("expected backend health 200, got %d", healthRecorder.Code)
+		listener := httptest.NewServer(server.Handler)
+		defer listener.Close()
+		healthResponse, err := http.Get(listener.URL + "/healthz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer healthResponse.Body.Close()
+		healthBody, err := io.ReadAll(healthResponse.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if healthResponse.StatusCode != http.StatusOK || string(healthBody) != "OK" {
+			t.Fatalf("expected backend health 200 OK, got %d %q", healthResponse.StatusCode, healthBody)
 		}
 
 		browserHelperRecorder := httptest.NewRecorder()
