@@ -14,7 +14,7 @@ const stored = {
   local_development: false, session_ttl: '15m', refresh_ttl: '720h', google_sign_in: true, apple_sign_in: false, password_sign_in: false,
   password_policy: { minimum_length: 0, require_character_mix: false },
 };
-const noFacts = { appleConfigured: false, nativeGoogleConfigured: false, googleRedirectConfigured: false, invitationURL: '' };
+const noFacts = { appleConfigured: false, appleNeedsOrigin: false, nativeGoogleConfigured: false, googleRedirectConfigured: false, invitationURL: '' };
 
 test('origins follow the rules that TAuth applies', async () => {
   const { cleanOrigin, originNeed } = await requirements();
@@ -49,7 +49,9 @@ test('Configuration names the field that an edit still needs', async () => {
   /** @param {Record<string,unknown>} change @param {Record<string,unknown>} [facts] */
   const need = (change, facts, github = false) => configurationNeed({ ...stored, ...change }, stored, { ...noFacts, ...facts }, github);
   for (const [change, facts] of /** @type {[Record<string,unknown>,Record<string,unknown>?][]} */ ([
-    [{}], [{ api_base_url: '' }], [{ api_base_url: 'https://next.example.com' }, { appleConfigured: true, googleRedirectConfigured: true }],
+    [{}], [{ api_base_url: '' }], [{ api_base_url: 'https://next.example.com' }, { appleNeedsOrigin: true, googleRedirectConfigured: true }],
+    // A deployment contribution owns the Return URL, and a new Google client drops the stored redirect.
+    [{ api_base_url: '' }, { appleConfigured: true }], [{ api_base_url: '', google_web_client_id: 'next.apps.googleusercontent.com' }, { googleRedirectConfigured: true }],
     [{ frontend_origins: [] }], [{ session_ttl: '1h', refresh_ttl: '1h' }], [{ refresh_ttl: '2160h' }],
     [{ google_web_client_id: '', password_sign_in: true }], [{ google_web_client_id: '' }, { nativeGoogleConfigured: true }],
     [{ frontend_origins: ['https://app.example.com', 'https://two.example.com'] }, { invitationURL: 'https://app.example.com/join' }],
@@ -59,7 +61,7 @@ test('Configuration names the field that an edit still needs', async () => {
     ['frontend-origins', { frontend_origins: Array.from({ length: 21 }, (_, index) => `https://app${index}.example.com`) }],
     ['frontend-origins', { frontend_origins: ['https://two.example.com'] }, { invitationURL: 'https://app.example.com/join' }],
     ['api-base', { api_base_url: 'https://api.example.com/v1' }],
-    ['api-base', { api_base_url: '' }, { appleConfigured: true }],
+    ['api-base', { api_base_url: '' }, { appleNeedsOrigin: true }],
     ['api-base', { api_base_url: '' }, { googleRedirectConfigured: true }],
     ['google-client', { google_web_client_id: '' }],
     ['password-minimum-length', { password_policy: { minimum_length: NaN, require_character_mix: false } }],

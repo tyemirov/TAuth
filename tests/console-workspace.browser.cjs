@@ -1406,6 +1406,40 @@ test(
       { timeout: 10000 },
     );
     assert.equal(await page.$eval("#session-ttl", (node) => node.value), "19");
+    // A rejection adds its message to the field's help, and the next edit removes it.
+    const fieldState = (field) =>
+      page.$eval(`#${field}`, (node) => [
+        node.getAttribute("aria-invalid"),
+        node.getAttribute("aria-describedby"),
+      ]);
+    holdNextSave = true;
+    const refusedSave = page.waitForRequest(
+      (request) =>
+        request.method() === "PUT" && request.url().endsWith("/configuration"),
+    );
+    await page.$eval("#session-ttl", (node) => {
+      node.value = "21";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await refusedSave;
+    await respondWithError(heldSave, 422, "management.session_ttl_invalid");
+    await page.waitForFunction(
+      () => document.getElementById("field-error").textContent !== "",
+    );
+    assert.deepEqual(await fieldState("session-ttl"), [
+      "true",
+      "session-help field-error",
+    ]);
+    await page.$eval("#session-ttl", (node) => {
+      node.value = "19";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.deepEqual(await fieldState("session-ttl"), [null, "session-help"]);
+    await page.waitForFunction(
+      () =>
+        document.getElementById("configuration").getAttribute("aria-busy") ===
+        "false",
+    );
     // A value that TAuth cannot accept is not sent. The field says what it needs.
     let configurationSaves = 0;
     const countSaves = (request) => {
@@ -3086,6 +3120,7 @@ test(
             activeRevision: tenant.active_revision,
             revision: configuration.revision,
             providers: configuration.providers,
+            origins: configuration.frontend_origins,
           };
         },
         process.env.TAUTH_CONSOLE_API,
@@ -3148,11 +3183,40 @@ test(
       await page.$eval("#copy-apple-return-url", (node) => node.hidden),
       true,
     );
-    await edit("#api-base", "https://api.provider.example.com/");
+    // An autosave keeps a partly typed origin, so the owner can finish it.
+    await page.click("#api-base");
+    await edit("#frontend-origins", "https://provider.example.com\n");
+    await edit("#api-base", "https://api.provider.example.com:");
     await waitUntilStored();
     await page.waitForFunction(
       () => !document.getElementById("apple-credentials").disabled,
     );
+    const originText = () =>
+      page.evaluate(() =>
+        ["api-base", "frontend-origins"].map(
+          (id) => document.getElementById(id).value,
+        ),
+      );
+    assert.deepEqual(await originText(), [
+      "https://api.provider.example.com:",
+      "https://provider.example.com\n",
+    ]);
+    await page.keyboard.press("End");
+    await page.keyboard.type("8443/");
+    await waitUntilStored();
+    await waitForText(
+      "apple-return-url",
+      "https://api.provider.example.com:8443/auth/apple/callback",
+    );
+    // The field shows the stored origin after the owner leaves it.
+    await page.focus("#frontend-origins");
+    await page.focus("#api-base");
+    assert.deepEqual(await originText(), [
+      "https://api.provider.example.com:8443",
+      "https://provider.example.com",
+    ]);
+    await edit("#api-base", "https://api.provider.example.com/");
+    await waitUntilStored();
     assert.equal(
       await textOf("apple-settings-status"),
       "Add the Apple credentials first.",
@@ -3372,8 +3436,26 @@ test(
       "frontend-origins",
       "Keep https://provider.example.com.",
     );
-    await edit("#frontend-origins", "https://provider.example.com");
+    // The held edit saves after the owner completes what it needs elsewhere.
+    await edit(
+      "#frontend-origins",
+      "https://provider.example.com\nhttps://next.example.com",
+    );
     await waitUntilStored();
+    await edit("#frontend-origins", "https://next.example.com");
+    await page.waitForSelector("#configuration-need:not([hidden])");
+    await commit("#delivery-invitation-url", "https://next.example.com/invite");
+    await waitForText("next-step", "Your edits will save after activation.");
+    assert.equal(
+      await page.$eval("#configuration-need", (node) => node.hidden),
+      true,
+    );
+    await page.click("#activate-configuration");
+    await page.waitForSelector("#configuration-status[hidden]");
+    await waitUntilStored();
+    assert.deepEqual((await readTenant()).origins, [
+      "https://next.example.com",
+    ]);
 
     nextPatchFailure = {
       status: 409,
@@ -3452,6 +3534,65 @@ test(
       /deployment contribution/,
     );
 
+    // Edits in a form that locked later also need a second attempt to leave.
+    await edit("#api-base", "https://api.provider-other.example.com");
+    await waitUntilStored();
+    await page.waitForFunction(
+      () => !document.getElementById("apple-credentials").disabled,
+    );
+    await edit("#apple-team-id", "LOCKEDTM01");
+    await edit("#api-base", "");
+    await waitUntilStored();
+    await page.waitForFunction(
+      () => document.getElementById("apple-credentials").disabled,
+    );
+    await clickTenant(page, tenantID);
+    await waitForText(
+      "apple-credentials-error",
+      "Enter the Customer API origin under Application first.",
+    );
+    await waitForText(
+      "apple-credentials-error",
+      "Leave again to discard them.",
+    );
+    assert.equal(await textOf("tenant-id"), otherTenantID);
+    await clickTenant(page, tenantID);
+    await page.waitForFunction(
+      (id) => document.getElementById("tenant-id").textContent === id,
+      {},
+      tenantID,
+    );
+
+    // A deployment contribution owns the Return URL of a bound tenant, so the
+    // console sends an empty customer API origin.
+    await page.evaluateOnNewDocument((path) => {
+      const request = window.fetch;
+      window.fetch = async (input, init) => {
+        const response = await request(input, init);
+        if (!String(input).endsWith(path) || (init?.method ?? "GET") !== "GET")
+          return response;
+        return new Response(
+          JSON.stringify({ ...(await response.json()), provisioning: {} }),
+          { status: response.status, headers: response.headers },
+        );
+      };
+    }, `/tenants/${tenantID}/configuration`);
+    await page.reload();
+    await waitForText(
+      "apple-settings-status",
+      "deployment contribution manages its Apple credentials",
+    );
+    await page.waitForFunction(
+      () => document.getElementById("apple-return-url").textContent !== "",
+    );
+    const emptyOrigin = page.waitForRequest(
+      (request) =>
+        request.method() === "PUT" && request.url().endsWith("/configuration"),
+      { timeout: 5000 },
+    );
+    await edit("#api-base", "");
+    assert.equal(JSON.parse((await emptyOrigin).postData()).api_base_url, "");
+
     const bodies = await Promise.all(providerBodies);
     assert.ok(bodies.length > 0);
     for (const secret of [appleKeyLine, deliveryKey, "unsaved-key"]) {
@@ -3471,7 +3612,274 @@ test(
         false,
       );
     }
-    assert.equal(patches.length, 8);
+    assert.equal(patches.length, 9);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "held and interrupted edits tell the owner what they still need",
+  { timeout: 30000 },
+  async (t) => {
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    const management = `${process.env.TAUTH_CONSOLE_API}/api/management`;
+    const errors = [];
+    let endpoint = "";
+    let captureWrite = null;
+    let failProviderReads = false;
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      if (request.url().startsWith("https://accounts.google.com/")) {
+        void request.respond({
+          status: 200,
+          contentType: "text/javascript",
+          body: googleScript,
+        });
+      } else if (
+        failProviderReads &&
+        request.method() === "GET" &&
+        request.url() === `${endpoint}/configuration/providers`
+      ) {
+        void respondWithError(request, 403, "management.forbidden");
+      } else if (
+        captureWrite &&
+        request.method() === captureWrite.method &&
+        request.url() === endpoint + captureWrite.path
+      ) {
+        const { release } = captureWrite;
+        captureWrite = null;
+        release(request);
+      } else void request.continue();
+    });
+    const textOf = (id) => page.$eval(`#${id}`, (node) => node.textContent);
+    const waitForText = (id, text) =>
+      page.waitForFunction(
+        (node, expected) =>
+          document.getElementById(node).textContent.includes(expected),
+        {},
+        id,
+        text,
+      );
+    const waitUntilStored = () =>
+      page.waitForFunction(
+        () =>
+          document.getElementById("configuration").getAttribute("aria-busy") ===
+            "false" &&
+          document.getElementById("configuration-need").hidden &&
+          document.getElementById("field-error").textContent === "",
+      );
+    const clickStep = async (step) => {
+      const selector = `#invitation-steps [data-step="${step}"] [data-step-action]:not([disabled])`;
+      await page.waitForSelector(selector, { visible: true });
+      await page.click(selector);
+    };
+    const editSessionLifetime = (minutes) =>
+      page.$eval(
+        "#session-ttl",
+        (node, value) => {
+          node.value = value;
+          node.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+        minutes,
+      );
+    const read = (url) =>
+      page.evaluate(
+        async (target) =>
+          (await fetch(target, { credentials: "include" })).json(),
+        url,
+      );
+    const create = (path, body) =>
+      page.evaluate(
+        async (url, payload) => {
+          const response = await fetch(url, {
+            method: "POST",
+            credentials: "include",
+            headers: {
+              "Content-Type": "application/json",
+              "X-TAuth-CSRF": "1",
+              "Idempotency-Key": crypto.randomUUID(),
+            },
+            body: JSON.stringify(payload),
+          });
+          if (!response.ok) throw new Error(`${url} ${response.status}`);
+          return (await response.json()).id;
+        },
+        `${management}/${path}`,
+        body,
+      );
+    const suspend = async () => {
+      await page.click("#authentication-toggle");
+      await page.waitForSelector("#suspend-dialog[open]");
+      await page.click("#confirm-suspend");
+      await waitForText("tenant-state", "Authentication suspended");
+    };
+
+    // A separate owner keeps this test's writes within its own mutation budget.
+    await page.goto(process.env.TAUTH_CONSOLE_URL);
+    await page.evaluate(() => (window.fixtureSubject = "held-edit-owner"));
+    await page.waitForSelector("#fixture-google-login", { visible: true });
+    await page.locator("#console-header #fixture-google-login").click();
+    await page.waitForSelector("#workspace:not([hidden])");
+    const appID = await create("apps", { name: "Held edit App" });
+    const tenantID = await create("tenants", {
+      app_id: appID,
+      name: "Held edits",
+      environment: "",
+      application_origin: "https://held.example.com",
+      google_web_client_id: "held-client.apps.googleusercontent.com",
+    });
+    endpoint = `${management}/tenants/${tenantID}`;
+    await page.goto(
+      `${process.env.TAUTH_CONSOLE_URL}#${new URLSearchParams({ app: appID, tenant: tenantID, section: "invitations" })}`,
+    );
+    await page.reload();
+    await waitForText("tenant-state", "Authentication active");
+
+    // Another incomplete edit holds the password switch. The checklist opens
+    // the field that the edit needs.
+    await editSessionLifetime("120");
+    await clickStep("password_disabled");
+    await page.waitForFunction(
+      () => document.activeElement.id === "session-ttl",
+    );
+    assert.equal(
+      await page.$eval("#configuration", (node) => node.hidden),
+      false,
+    );
+    assert.equal(await textOf("configuration-need"), "Enter 1 to 60 minutes.");
+    await editSessionLifetime("16");
+    await waitUntilStored();
+    const saved = await read(`${endpoint}/configuration`);
+    assert.equal(saved.session_ttl, "16m");
+    assert.ok(saved.providers.includes("password"));
+
+    // Other actions keep a held edit and the mark on its field.
+    await editSessionLifetime("120");
+    await page.waitForSelector("#configuration-need:not([hidden])");
+    const heldMark = () =>
+      page.$eval("#session-ttl", (node) => node.getAttribute("aria-invalid"));
+    await page.click("#create-app");
+    await page.type("#app-name", "Second App");
+    await page.click("#confirm-app");
+    await page.waitForSelector("#app-dialog:not([open])");
+    await page.waitForFunction(
+      () => !document.getElementById("authentication-toggle").disabled,
+    );
+    assert.equal(await heldMark(), "true");
+    await suspend();
+    assert.equal(await heldMark(), "true");
+    await waitForText("next-step", "Complete the marked field first.");
+    await editSessionLifetime("18");
+    await waitUntilStored();
+
+    // Checklist activation waits for a save in progress.
+    await page.click('[data-section="invitations"]');
+    const nextWrite = (method, path) =>
+      new Promise((release) => {
+        captureWrite = { method, path, release };
+      });
+    let held = nextWrite("PUT", "/configuration");
+    await editSessionLifetime("19");
+    const savingWrite = await held;
+    await clickStep("configuration_inactive");
+    await waitForText("invitation-steps", "Activating…");
+    assert.equal((await read(endpoint)).state, "suspended");
+    await savingWrite.continue();
+    await waitForText("tenant-state", "Authentication active");
+    assert.equal(await textOf("invitation-setup-error"), "");
+    assert.equal((await read(`${endpoint}/configuration`)).session_ttl, "19m");
+
+    // It also waits for a name that is saving.
+    await suspend();
+    held = nextWrite("PATCH", "");
+    await page.click("#rename");
+    await page.$eval("#edited-name", (node) => {
+      node.value = "Renamed while paused";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const savingName = await held;
+    await clickStep("configuration_inactive");
+    await waitForText("invitation-steps", "Activating…");
+    await savingName.continue();
+    await waitForText("tenant-state", "Authentication active");
+
+    // A save that loses to another session stops the activation with a reason.
+    await suspend();
+    await page.waitForSelector(
+      '#invitation-steps [data-step="configuration_inactive"] [data-step-action]:not([disabled])',
+      { visible: true },
+    );
+    held = nextWrite("PUT", "/configuration");
+    await page.evaluate(() => {
+      const lifetime = document.getElementById("session-ttl");
+      lifetime.value = "20";
+      lifetime.dispatchEvent(new Event("input", { bubbles: true }));
+      document
+        .querySelector(
+          '[data-step="configuration_inactive"] [data-step-action]',
+        )
+        .click();
+    });
+    const losingWrite = await held;
+    const otherStatus = await page.evaluate(async (url) => {
+      const current = await fetch(url, { credentials: "include" });
+      const {
+        frontend_origins,
+        api_base_url,
+        local_development,
+        session_ttl,
+        refresh_ttl,
+      } = await current.json();
+      const response = await fetch(url, {
+        method: "PUT",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-TAuth-CSRF": "1",
+          "If-Match": current.headers.get("ETag"),
+        },
+        body: JSON.stringify({
+          google_web_client_id: "other-client.apps.googleusercontent.com",
+          frontend_origins,
+          api_base_url,
+          local_development,
+          session_ttl,
+          refresh_ttl,
+        }),
+      });
+      return response.status;
+    }, `${endpoint}/configuration`);
+    assert.equal(otherStatus, 200);
+    await losingWrite.continue();
+    await waitForText("invitation-setup-error", "are not saved yet");
+    assert.equal((await read(endpoint)).state, "suspended");
+    await clickStep("configuration_inactive");
+    await waitForText("tenant-state", "Authentication active");
+    await waitUntilStored();
+    assert.equal((await read(`${endpoint}/configuration`)).session_ttl, "20m");
+
+    // A failed background read keeps the reason that a loaded form is locked.
+    const originNeeded =
+      "Enter the Customer API origin under Application first.";
+    await page.click('[data-section="configuration"]');
+    await waitForText("apple-settings-status", originNeeded);
+    failProviderReads = true;
+    const failedRead = page.waitForResponse(
+      (response) =>
+        response.url() === `${endpoint}/configuration/providers` &&
+        response.status() === 403,
+    );
+    await editSessionLifetime("17");
+    await failedRead;
+    await waitUntilStored();
+    await page.evaluate(
+      () => new Promise((resolve) => setTimeout(resolve, 100)),
+    );
+    const status = await textOf("apple-settings-status");
+    assert.ok(status.includes(originNeeded), status);
     assert.deepEqual(errors, []);
   },
 );
