@@ -131,15 +131,29 @@ test(
     const invitationTenant = "imported-browser";
     await page.click('[data-section="invitations"]');
     await page.waitForSelector("#invitations:not([hidden])");
-    await page.waitForFunction(
-      () => !document.getElementById("send-invitation").disabled,
-    );
+    // Send stays off until the address is complete, and the form says why.
+    const waitForRecipient = (message) =>
+      page.waitForFunction(
+        (expected) =>
+          !document.getElementById("invitation-email").disabled &&
+          document.getElementById("send-invitation").disabled ===
+            (expected !== "") &&
+          document.getElementById("invitation-need").textContent === expected,
+        {},
+        message,
+      );
+    await waitForRecipient("Enter the recipient's email address.");
     assert.equal(
       await page.$eval("#configuration", (node) => node.hidden),
       true,
     );
     assert.equal(invitationRequests.length, 0);
-    await page.type("#invitation-email", "reader@example.test");
+    await page.type("#invitation-email", "reader@");
+    await waitForRecipient(
+      "Enter a complete email address, such as name@example.com.",
+    );
+    await page.type("#invitation-email", "example.test");
+    await waitForRecipient("");
     await page.click("#send-invitation");
     await page.waitForFunction(() =>
       document.querySelector('#invitation-list [data-status="queued"]'),
@@ -155,12 +169,14 @@ test(
     await page.waitForFunction(() =>
       document.querySelector('#invitation-list [data-status="sent"]'),
     );
-    await page.type("#invitation-email", "reader@example.test");
-    await page.click("#send-invitation");
-    await page.waitForFunction(() =>
-      document
-        .getElementById("invitations-error")
-        .textContent.includes("already exists"),
+    const sentInvitations = invitationRequests.length;
+    await page.type("#invitation-email", "Reader@example.test");
+    await waitForRecipient("This person already has an invitation.");
+    await page.keyboard.press("Enter");
+    assert.equal(invitationRequests.length, sentInvitations);
+    assert.equal(
+      await page.$eval("#invitations-error", (node) => node.textContent),
+      "",
     );
     await page.$eval("#invitation-email", (node) => {
       node.value = "uncertain@example.test";
@@ -185,9 +201,7 @@ test(
       () =>
         document.getElementById("tenant-id").textContent === "unnamed-browser",
     );
-    await page.waitForFunction(
-      () => !document.getElementById("send-invitation").disabled,
-    );
+    await waitForRecipient("Enter the recipient's email address.");
     assert.equal(
       await page.$eval("#invitation-email", (node) => node.value),
       "",
@@ -873,21 +887,21 @@ test(
       "App name",
     );
     holdNextRename = true;
-    const invalidAppRename = page.waitForRequest(
+    const rejectedAppRename = page.waitForRequest(
       (request) =>
         request.method() === "PATCH" &&
         request.url().endsWith("/apps/fixture-app"),
     );
     await page.$eval("#edited-name", (node) => {
-      node.value = "";
+      node.value = "Rejected App";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await invalidAppRename;
+    await rejectedAppRename;
     await page.$eval("#edited-name", (node) => {
       node.value = "Renamed Fixture";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await heldRename.continue();
+    await respondWithError(heldRename, 422, "management.name_invalid");
     await page.waitForFunction(
       () =>
         document.getElementById("selected-app-name").textContent ===
@@ -920,15 +934,19 @@ test(
       node.value = "";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await page.waitForFunction(
-      () =>
-        document.getElementById("edited-name").getAttribute("aria-invalid") ===
-        "true",
+    // An empty name is not sent. Leaving the field restores the saved name.
+    assert.equal(
+      await page.$eval("#name-need", (node) => node.textContent),
+      "Enter a name. The saved name stays.",
     );
     await page.keyboard.press("Escape");
-    await page.waitForSelector("#edited-name", { visible: true });
+    await page.waitForSelector("#name-editor", { hidden: true });
     assert.equal(await page.$("dialog[open]"), null);
-    assert.equal(await page.$eval("#edited-name", (node) => node.value), "");
+    assert.equal(
+      await page.$eval("#selected-app-name", (node) => node.textContent),
+      "Renamed Fixture",
+    );
+    await page.click("#rename-app");
     await page.$eval("#edited-name", (node) => {
       node.value = "Fixture app";
       node.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1202,30 +1220,46 @@ test(
     await chooseApp(page, "fixture-app");
     await page.waitForSelector('[data-tenant="imported-browser"]');
     await page.click("[data-create]");
-    assert.equal(
-      await page.$eval("#confirm-tenant", (node) => node.disabled),
-      true,
-    );
+    // Create stays off, and the dialog names the next field to complete.
+    const tenantNeed = () =>
+      page.evaluate(() => {
+        const need = document.getElementById("tenant-need");
+        return {
+          locked: document.getElementById("confirm-tenant").disabled,
+          field: need.hidden ? "" : need.previousElementSibling.id,
+          message: need.textContent,
+        };
+      });
+    assert.deepEqual(await tenantNeed(), {
+      locked: true,
+      field: "new-name",
+      message: "Enter a name.",
+    });
     await page.type("#new-name", "Browser application");
     await page.type("#new-environment", "Web testing");
-    assert.equal(
-      await page.$eval("#confirm-tenant", (node) => node.disabled),
-      true,
-    );
-    await page.type("#new-origin", "http://localhost:9491");
-    assert.equal(
-      await page.$eval("#confirm-tenant", (node) => node.disabled),
-      true,
-    );
+    assert.deepEqual(await tenantNeed(), {
+      locked: true,
+      field: "new-origin",
+      message: "Enter the application origin.",
+    });
+    // A pasted trailing slash does not block the dialog.
+    await page.type("#new-origin", "http://localhost:9491/");
+    assert.deepEqual(await tenantNeed(), {
+      locked: true,
+      field: "new-google-client",
+      message:
+        "Enter the Google OAuth client ID. It ends with .apps.googleusercontent.com.",
+    });
     await page.type(
       "#new-google-client",
       "browser-app-client.apps.googleusercontent.com",
     );
     await page.screenshot({ path: "/tmp/tauth-three-field-create.png" });
-    assert.equal(
-      await page.$eval("#confirm-tenant", (node) => node.disabled),
-      false,
-    );
+    assert.deepEqual(await tenantNeed(), {
+      locked: false,
+      field: "",
+      message: "",
+    });
     await page.click("#confirm-tenant");
     await page
       .waitForFunction(
@@ -1300,12 +1334,12 @@ test(
         request.method() === "PUT" && request.url().endsWith("/configuration"),
     );
     await page.$eval("#session-ttl", (node) => {
-      node.value = "20m";
+      node.value = "20";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await waitingSave;
     await page.$eval("#session-ttl", (node) => {
-      node.value = "25m";
+      node.value = "25";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await heldSave.continue();
@@ -1315,86 +1349,170 @@ test(
           "false" && document.getElementById("field-error").textContent === "",
       { timeout: 10000 },
     );
-    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "25m");
+    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "25");
     failNextSave = true;
     await page.$eval("#session-ttl", (node) => {
-      node.value = "15m";
+      node.value = "15";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await page.waitForFunction(
       () => document.querySelector("#field-error").textContent !== "",
     );
-    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "15m");
+    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "15");
     await page.waitForFunction(
       () =>
         document.getElementById("configuration").getAttribute("aria-busy") ===
           "false" && document.getElementById("field-error").textContent === "",
       { timeout: 10000 },
     );
-    // A late error for invalid input must not strand its corrected successor.
+    // A late rejection must not strand the edit that replaced the rejected one.
     holdNextSave = true;
-    const invalidSave = page.waitForRequest(
+    const rejectedSave = page.waitForRequest(
       (request) =>
         request.method() === "PUT" && request.url().endsWith("/configuration"),
     );
     await page.$eval("#session-ttl", (node) => {
-      node.value = "2h";
+      node.value = "17";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await invalidSave;
+    await rejectedSave;
     await page.$eval("#session-ttl", (node) => {
-      node.value = "18m";
+      node.value = "18";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await heldSave.continue();
+    await respondWithError(heldSave, 422, "management.session_ttl_invalid");
     await page.waitForFunction(
       () =>
         document.getElementById("configuration").getAttribute("aria-busy") ===
           "false" && document.getElementById("field-error").textContent === "",
       { timeout: 10000 },
     );
-    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "18m");
+    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "18");
     holdNextSave = true;
     const limitedSave = page.waitForRequest(
       (request) =>
         request.method() === "PUT" && request.url().endsWith("/configuration"),
     );
     await page.$eval("#session-ttl", (node) => {
-      node.value = "19m";
+      node.value = "19";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await limitedSave;
-    await rateLimit(heldSave);
+    await respondWithError(heldSave, 429, "management.rate_limited");
     await page.waitForFunction(
       () =>
         document.getElementById("configuration").getAttribute("aria-busy") ===
           "false" && document.getElementById("field-error").textContent === "",
       { timeout: 10000 },
     );
-    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "19m");
+    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "19");
+    // A value that TAuth cannot accept is not sent. The field says what it needs.
+    let configurationSaves = 0;
+    const countSaves = (request) => {
+      if (
+        request.method() === "PUT" &&
+        request.url().endsWith("/configuration")
+      )
+        configurationSaves++;
+    };
+    page.on("request", countSaves);
+    const waitForNeed = (field, message) =>
+      page.waitForFunction(
+        (id, expected) => {
+          const need = document.getElementById("configuration-need");
+          const target = document.getElementById(id);
+          return (
+            !need.hidden &&
+            need.previousElementSibling === target &&
+            need.textContent === expected &&
+            target.getAttribute("aria-invalid") === "true" &&
+            target.getAttribute("aria-describedby").includes(need.id)
+          );
+        },
+        {},
+        field,
+        message,
+      );
+    const enter = (field, value) =>
+      page.$eval(
+        `#${field}`,
+        (node, next) => {
+          node.value = next;
+          node.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+        value,
+      );
+    for (const value of ["120", "0.5", ""]) {
+      await enter("session-ttl", value);
+      await waitForNeed("session-ttl", "Enter 1 to 60 minutes.");
+      assert.equal(
+        await page.$eval("#session-ttl", (node) => node.value),
+        value,
+      );
+    }
+    await enter("session-ttl", "19");
+    for (const [field, value, message] of [
+      [
+        "refresh-ttl",
+        "0.1",
+        "Enter a time that is not shorter than the session lifetime.",
+      ],
+      ["refresh-ttl", "2161", "Enter up to 2160 hours."],
+    ]) {
+      await enter(field, value);
+      await waitForNeed(field, message);
+    }
+    await enter("refresh-ttl", "720");
+    for (const [value, message] of [
+      [
+        "customer-api.example.com",
+        "Enter a complete origin, such as https://app.example.com.",
+      ],
+      [
+        "http://customer-api.example.com",
+        "Use an HTTPS origin with a public host name, such as https://app.example.com.",
+      ],
+      [
+        "https://customer-api.example.com/v1",
+        "Enter the origin only, such as https://app.example.com, without a path.",
+      ],
+    ]) {
+      await enter("api-base", value);
+      await waitForNeed("api-base", message);
+    }
+    await enter("api-base", "http://localhost:9492");
+    // Local development stays on while a saved origin needs it.
+    assert.deepEqual(
+      await page.evaluate(() => [
+        document.getElementById("local-development").matches(":disabled"),
+        document.getElementById("local-development-help").textContent,
+      ]),
+      [true, "Replace the localhost origins before you turn this off."],
+    );
+    // Leaving the tenant opens the field that keeps the edit from saving.
+    await enter("session-ttl", "120");
+    await waitForNeed("session-ttl", "Enter 1 to 60 minutes.");
     await page.$eval("#session-settings", (node) => {
       node.open = false;
     });
-    await page.$eval("#session-ttl", (node) => (node.value = "2h"));
-    await page.$eval("#configuration", (node) =>
-      node.dispatchEvent(new Event("input", { bubbles: true })),
-    );
-    await page.waitForFunction(() =>
-      document
-        .getElementById("field-error")
-        .textContent.includes("session ttl invalid"),
-    );
-    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "2h");
-    assert.equal(
-      await page.$eval("#session-settings", (node) => node.open),
-      true,
+    await clickTenant(page, "imported-browser");
+    await page.waitForFunction(
+      () =>
+        document.getElementById("session-settings").open &&
+        document.activeElement.id === "session-ttl",
     );
     assert.equal(
-      await page.evaluate(() => document.activeElement.id),
-      "session-ttl",
+      await page.$eval("#tenant-id", (node) => node.textContent),
+      tenantID,
     );
+    assert.equal(configurationSaves, 0);
+    assert.equal(
+      await page.$eval("#field-error", (node) => node.textContent),
+      "",
+    );
+    page.off("request", countSaves);
     await page.click("#session-settings summary");
-    await page.$eval("#session-ttl", (node) => (node.value = "15m"));
+    await page.$eval("#session-ttl", (node) => (node.value = "15"));
     const concurrentStatus = await page.evaluate(
       async ({ api, id }) => {
         const path = api + "/api/management/tenants/" + id + "/configuration";
@@ -1492,7 +1610,7 @@ test(
       await page.$eval("#google-client", (node) => node.value),
       "my-newer-client",
     );
-    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "15m");
+    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "15");
     // Return the client to the value used by the later customer integration.
     await page.$eval("#google-client", (node) => {
       node.value = "concurrent-client";
@@ -1660,19 +1778,19 @@ test(
     assert.equal(renamed.environment, "remote-environment");
     await page.click("#rename");
     holdNextRename = true;
-    const invalidRename = page.waitForRequest(
+    const rejectedRename = page.waitForRequest(
       (request) => request.method() === "PATCH",
     );
     await page.$eval("#edited-name", (node) => {
-      node.value = "";
+      node.value = "Rejected name";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await invalidRename;
+    await rejectedRename;
     await page.$eval("#edited-name", (node) => {
       node.value = "Browser application renamed";
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await heldRename.continue();
+    await respondWithError(heldRename, 422, "management.name_invalid");
     await page.waitForFunction(
       () =>
         document.querySelector("#name-editor").getAttribute("aria-busy") ===
@@ -1688,7 +1806,7 @@ test(
       node.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await limitedRename;
-    await rateLimit(heldRename);
+    await respondWithError(heldRename, 429, "management.rate_limited");
     await page.waitForFunction(
       () =>
         document.querySelector("#name-editor").getAttribute("aria-busy") ===
@@ -1715,7 +1833,11 @@ test(
     );
     await page.$eval(
       "#api-base",
-      (node, value) => (node.value = value),
+      (node, value) => {
+        node.value = value;
+        // The new origins unlock the local development setting.
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+      },
       process.env.TAUTH_CUSTOMER_API,
     );
     await page.click("#local-development");
@@ -2095,6 +2217,7 @@ test(
       "#frontend-origins",
       (node, value) => {
         node.value = value;
+        node.dispatchEvent(new Event("input", { bubbles: true }));
       },
       process.env.TAUTH_CUSTOMER_FRONTEND,
     );
@@ -2408,7 +2531,7 @@ test(
     for (const [details, toggle, input, title] of providers) {
       const summary = `#${details} > summary`;
       assert.equal(
-        await page.$eval(summary, (node) => node.textContent.trim()),
+        await page.$eval(`${summary} h3`, (node) => node.textContent.trim()),
         title,
       );
       assert.equal(await isOpen(details), false);
@@ -2474,7 +2597,7 @@ test(
 
     const firstDraft = await saveProviderDraft({ password: { enabled: true } });
     assert.equal(firstDraft.status, 200);
-    await editSessionLifetime("16m");
+    await editSessionLifetime("16");
     await page.waitForFunction(() =>
       document
         .getElementById("next-step")
@@ -2484,7 +2607,7 @@ test(
       await page.$eval("#password-sign-in", (node) => node.checked),
       true,
     );
-    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "16m");
+    assert.equal(await page.$eval("#session-ttl", (node) => node.value), "16");
     await page.click('[data-section="invitations"]');
     // Requirements follow the saved draft, which already allows passwords.
     await waitForSteps({
@@ -2642,12 +2765,12 @@ test(
         const bounds = (id) =>
           document.getElementById(id).getBoundingClientRect();
         return (
-          bounds("apple-title").top - bounds("apple-settings-status").bottom
+          bounds("apple-settings-status").top - bounds("apple-title").bottom
         );
       });
       assert.ok(
         distance >= 0 && distance < 20,
-        `Load failure is ${distance}px above the Apple title`,
+        `Load failure is ${distance}px below the Apple title`,
       );
     }
     failProviderReads = false;
@@ -2663,8 +2786,19 @@ test(
       await page.$eval("#apple-sign-in", (node) => node.checked),
       false,
     );
+    // Email and password is the last method that is on, so its switch is locked.
+    const passwordLock = () =>
+      page.evaluate(() => [
+        document.getElementById("password-sign-in").disabled,
+        document.getElementById("password-settings-status").textContent,
+      ]);
+    assert.deepEqual(await passwordLock(), [
+      true,
+      "Keep one sign-in method on. To stop all sign-ins, use Pause authentication.",
+    ]);
     // The switch label changes sign-in without expanding the provider details.
     await page.click(switchLabel("apple-sign-in"));
+    assert.deepEqual(await passwordLock(), [false, ""]);
     await waitUntilStored();
     assert.ok((await readPolicy()).providers.includes("apple"));
     assert.equal(await isOpen("apple-settings"), false);
@@ -2687,7 +2821,7 @@ test(
       (await saveProviderDraft({ apple: { team_id: "SUSPENDEDTEAM" } })).status,
       200,
     );
-    await editSessionLifetime("17m");
+    await editSessionLifetime("17");
     await page.waitForFunction(() =>
       document
         .getElementById("next-step")
@@ -2704,6 +2838,59 @@ test(
     );
     await waitUntilStored();
     assert.equal(await readSessionLifetime(), "17m");
+
+    // A tenant can have Apple credentials and a Return URL but no customer API
+    // origin. TAuth rejects each Apple change then, so the form stays locked.
+    // Invitation delivery needs a frontend origin in the same way.
+    await page.evaluateOnNewDocument((url) => {
+      const request = window.fetch;
+      window.fetch = async (input, init) => {
+        const response = await request(input, init);
+        if (String(input) !== url || (init?.method ?? "GET") !== "GET")
+          return response;
+        return new Response(
+          JSON.stringify({
+            ...(await response.json()),
+            api_base_url: "",
+            frontend_origins: [],
+          }),
+          { status: response.status, headers: response.headers },
+        );
+      };
+    }, endpoint);
+    await page.reload();
+    await page.waitForSelector("#apple-sign-in:not([disabled])");
+    await page.click('[data-section="configuration"]');
+    await page.click("#apple-settings > summary");
+    await waitForShown("apple-android-redirects", true);
+    assert.deepEqual(
+      await page.evaluate(() => [
+        document.getElementById("api-base").value,
+        document.getElementById("apple-settings-status").textContent,
+        document.getElementById("apple-android-redirects").value,
+        document.getElementById("apple-android-redirects").matches(":disabled"),
+        document.getElementById("apple-return-url").textContent !== "",
+      ]),
+      [
+        "",
+        "Enter the Customer API origin under Application first. Apple returns users through it.",
+        "com.example.native:/apple",
+        true,
+        true,
+      ],
+    );
+    assert.deepEqual(
+      await page.evaluate(() => [
+        document.getElementById("delivery-lock").textContent,
+        document.getElementById("delivery-invitation-url").matches(":disabled"),
+        document.getElementById("delivery-api-key").matches(":disabled"),
+      ]),
+      [
+        "Enter a frontend origin under Application first. The invitation page must be on it.",
+        true,
+        true,
+      ],
+    );
   },
 );
 
@@ -2920,26 +3107,56 @@ test(
         "Authentication active",
     );
     await page.click("#apple-settings > summary");
-    await page.waitForFunction(
-      () => !document.getElementById("apple-credentials").disabled,
+    const waitForNeed = (form, field, text) =>
+      page.waitForFunction(
+        (need, id, expected) => {
+          const node = document.getElementById(need);
+          return (
+            !node.hidden &&
+            node.previousElementSibling.id === id &&
+            node.textContent.includes(expected)
+          );
+        },
+        {},
+        `${form}-need`,
+        field,
+        text,
+      );
+    // Apple needs the customer API origin, so its fields stay locked and the
+    // section names the missing field.
+    await waitForText(
+      "apple-settings-status",
+      "Enter the Customer API origin under Application first.",
     );
-    assert.equal(await textOf("apple-settings-status"), "");
+    for (const id of [
+      "apple-client-id",
+      "apple-android-redirects",
+      "apple-private-key",
+      "apple-sign-in",
+    ])
+      assert.equal(
+        await page.$eval(`#${id}`, (node) => node.matches(":disabled")),
+        true,
+        id,
+      );
 
     // TAuth derives the Return URL from the customer API origin, and the Key ID
     // from the key file name, so the owner types neither.
     assert.equal(await page.$("#apple-redirect-uri"), null);
-    await waitForText("apple-return-help", "Set the customer API origin");
+    await waitForText("apple-return-help", "follows the Customer API origin");
     assert.equal(
       await page.$eval("#copy-apple-return-url", (node) => node.hidden),
       true,
     );
-    await commit("#apple-client-id", "com.example.provider");
-    await waitForText(
-      "apple-credentials-status",
-      "Set the customer API origin",
-    );
-    await edit("#api-base", "https://api.provider.example.com");
+    await edit("#api-base", "https://api.provider.example.com/");
     await waitUntilStored();
+    await page.waitForFunction(
+      () => !document.getElementById("apple-credentials").disabled,
+    );
+    assert.equal(
+      await textOf("apple-settings-status"),
+      "Add the Apple credentials first.",
+    );
     await waitForText(
       "apple-return-url",
       "https://api.provider.example.com/auth/apple/callback",
@@ -2948,11 +3165,13 @@ test(
       await page.$eval("#copy-apple-return-url", (node) => node.hidden),
       false,
     );
-    await waitForText("apple-credentials-status", "Enter the Team ID");
+    await commit("#apple-client-id", "com.example.provider");
+    await waitForNeed("apple", "apple-team-id", "Enter the Team ID");
     await commit("#apple-android-redirects", "com.example.provider:/apple");
     await commit("#apple-team-id", "PROVIDERTM");
-    await waitForText(
-      "apple-credentials-status",
+    await waitForNeed(
+      "apple",
+      "apple-private-key",
       "Choose the .p8 private key file",
     );
     assert.equal(
@@ -2960,8 +3179,15 @@ test(
       true,
     );
     await (await page.$("#apple-private-key")).uploadFile(wrongFile);
-    await waitForText(
-      "apple-credentials-error",
+    await page.waitForFunction(
+      () =>
+        document
+          .getElementById("apple-private-key")
+          .getAttribute("aria-invalid") === "true",
+    );
+    await waitForNeed(
+      "apple",
+      "apple-private-key",
       "Choose the .p8 private key file",
     );
     assert.equal(patches.length, 0);
@@ -2999,6 +3225,16 @@ test(
     await page.waitForSelector("#apple-sign-in:not([disabled])");
     assert.ok((await readTenant()).providers.includes("apple"));
 
+    // Configuration keeps the values that Apple and the invitations depend on.
+    await edit("#api-base", "");
+    await waitForNeed(
+      "configuration",
+      "api-base",
+      "Apple sign-in returns through this origin",
+    );
+    await edit("#api-base", "https://api.provider.example.com");
+    await waitUntilStored();
+
     // An unsaved edit survives the refresh after a Configuration save, and the
     // owner's override keeps Apple off through later provider activations.
     await edit("#apple-team-id", "UNSAVEDTM1");
@@ -3020,7 +3256,11 @@ test(
       "#delivery-invitation-url",
       "https://elsewhere.example.com/invite",
     );
-    await waitForText("delivery-error", "https://provider.example.com");
+    await waitForNeed(
+      "delivery",
+      "delivery-invitation-url",
+      "https://provider.example.com",
+    );
     assert.equal(
       await page.$eval("#delivery-invitation-url", (node) =>
         node.getAttribute("aria-invalid"),
@@ -3031,7 +3271,7 @@ test(
       "#delivery-invitation-url",
       "https://provider.example.com/invite",
     );
-    await waitForText("delivery-status", "Pingwin API key");
+    await waitForNeed("delivery", "delivery-api-key", "Pingwin API key");
     assert.equal(patches.length, 1);
     // A stale ETag retries with the same values after reading the latest revision.
     nextPatchFailure = {
@@ -3126,13 +3366,22 @@ test(
       },
     });
 
+    await edit("#frontend-origins", "https://next.example.com");
+    await waitForNeed(
+      "configuration",
+      "frontend-origins",
+      "Keep https://provider.example.com.",
+    );
+    await edit("#frontend-origins", "https://provider.example.com");
+    await waitUntilStored();
+
     nextPatchFailure = {
       status: 409,
       code: "management.configuration_draft_conflict",
     };
     await commit("#apple-team-id", "CONFLICT01");
     await waitForText(
-      "apple-credentials-status",
+      "apple-settings-status",
       "Activate the pending configuration revision",
     );
     assert.equal(
@@ -3155,7 +3404,7 @@ test(
     };
     await commit("#apple-team-id", "BOUND00001");
     await waitForText(
-      "apple-credentials-status",
+      "apple-settings-status",
       "deployment contribution manages its Apple credentials",
     );
     assert.equal(
@@ -3163,7 +3412,7 @@ test(
       true,
     );
     await waitForText(
-      "delivery-status",
+      "delivery-lock",
       "deployment contribution manages its delivery settings",
     );
 
@@ -3199,7 +3448,7 @@ test(
     );
     assert.equal(await page.$eval("#apple-team-id", (node) => node.value), "");
     assert.doesNotMatch(
-      await textOf("apple-credentials-status"),
+      await textOf("apple-settings-status"),
       /deployment contribution/,
     );
 
@@ -3302,13 +3551,13 @@ test(
       require_character_mix: true,
     });
     const savedWrites = configurationWrites;
-    for (const incomplete of ["-", "1e"]) {
+    for (const incomplete of ["-", "1e", "2000", "8.5"]) {
       await page.$eval("#password-minimum-length", (node) => node.select());
       await page.keyboard.type(incomplete);
       assert.equal(
         await page.$eval(
           "#password-minimum-length",
-          (node) => node.validity.badInput,
+          (node) => !node.validity.valid,
         ),
         true,
       );
@@ -3327,7 +3576,7 @@ test(
         "true",
       );
       assert.match(
-        await page.$eval("#field-error", (node) => node.textContent),
+        await page.$eval("#configuration-need", (node) => node.textContent),
         /whole number/,
       );
     }
@@ -3419,9 +3668,9 @@ async function operatorStatus(url, headers) {
   });
 }
 
-async function rateLimit(request) {
+async function respondWithError(request, status, code) {
   await request.respond({
-    status: 429,
+    status,
     contentType: "application/json",
     headers: {
       "Access-Control-Allow-Origin": new URL(process.env.TAUTH_CONSOLE_URL)
@@ -3429,9 +3678,9 @@ async function rateLimit(request) {
       "Access-Control-Allow-Credentials": "true",
     },
     body: JSON.stringify({
-      code: "management.rate_limited",
-      message: "Too many changes. Retry shortly.",
-      request_id: "rate-limit-fixture",
+      code,
+      message: "The fixture rejected this change.",
+      request_id: "rejection-fixture",
     }),
   });
 }

@@ -119,7 +119,7 @@ if (!puppeteer) {
     server = serverProcess;
     serverProcess.stdout.on("data", (chunk) => { serverLogs += chunk.toString(); });
     serverProcess.stderr.on("data", (chunk) => { serverLogs += chunk.toString(); });
-    await waitForHealth(`${issuer}/health`, serverProcess);
+    await waitForHealth(`${issuer}/healthz`, serverProcess);
 
     const launchOptions = { headless: "new", args: ["--no-sandbox", "--disable-setuid-sandbox"] };
     if (chromiumExecutable) {

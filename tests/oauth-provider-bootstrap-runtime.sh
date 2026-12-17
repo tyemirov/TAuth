@@ -2,7 +2,7 @@
 set -euo pipefail
 
 readonly image_name="tauth-oauth-provider-bootstrap:contract-$$"
-readonly health_path="/health"
+readonly health_path="/healthz"
 readonly metadata_path="/.well-known/oauth-authorization-server"
 readonly expected_status="200"
 readonly readiness_attempt_count="100"

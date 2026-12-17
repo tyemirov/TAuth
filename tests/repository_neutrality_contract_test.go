@@ -14,7 +14,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const deployManifestRelativePath = ".mprlab/deploy/resources.yml"
+const (
+	deployManifestRelativePath = ".mprlab/deploy/resources.yml"
+	healthEndpointPath         = "/healthz"
+)
 
 func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 	repositoryRoot := testRepositoryRoot(t)
@@ -55,6 +58,13 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		inputs[id] = variable
 	}
 	targets := mappingField(t, root, "targets")
+	referencedInputs := map[string]bool{}
+	collectInputReferences(targets, referencedInputs)
+	for id := range inputs {
+		if !referencedInputs[id] {
+			t.Errorf("private input %s has no consumer in targets", id)
+		}
+	}
 	host := identifiedManifestEntry(t, listField(t, mappingField(t, targets, "access"), "hosts"), "host", "tutosh")
 	if inputs[stringField(t, mappingField(t, host, "elevation_password"), "input")] != "DEPLOY_SUDO_PASSWORD_TUTOSH" {
 		t.Fatal("host authentication lost its declared private input")
@@ -126,11 +136,15 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		t.Fatal("TAuth must use its retained native configuration file")
 	}
 	endpoints := listField(t, service, "endpoints")
-	for id, name := range map[string]string{"http": "tauth.http", "oauth": "tauth.oauth", "tenants": "tauth.tenants"} {
+	for id, name := range map[string]string{"http": "tauth.http", "oauth": "tauth.oauth", "tenants": "tauth.tenants", "readiness": "tauth.readiness.runtime.tauth-api"} {
 		endpoint := identifiedManifestEntry(t, endpoints, "id", id)
-		if endpoint["name"] != name || mappingField(t, endpoint, "health")["path"] != "/health" {
+		if endpoint["name"] != name || mappingField(t, endpoint, "health")["path"] != healthEndpointPath {
 			t.Fatalf("ordinary TAuth endpoint %s changed", id)
 		}
+	}
+	publicHealth := identifiedManifestEntry(t, listField(t, mappingField(t, lifecycle, "observations"), "http"), "id", "public-health")
+	if publicHealth["url"] != "https://tauth-api.mprlab.com"+healthEndpointPath {
+		t.Fatal("public health observation must use the TAuth health endpoint")
 	}
 	site := identifiedManifestEntry(t, listField(t, mappingField(t, targets, "github_pages"), "sites"), "id", "browser-helper")
 	if site["url"] != "https://tauth.mprlab.com/" {
@@ -152,17 +166,38 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 	}
 	route := identifiedManifestEntry(t, listField(t, mappingField(t, mappingField(t, targets, "ingress"), "caddy"), "routes"), "id", "public-api")
 	routePolicy := identifiedManifestEntry(t, listField(t, route, "operations"), "name", "app-deploy")
-	minimumPipelineBudget := durationField(t, mappingField(t, releasePolicy, "timeouts"), "completion") +
+	// FWD starts the app-deploy budget after publication. CI, preparation, and publication use their own budgets.
+	precedingBudgets := durationField(t, mappingField(t, releasePolicy, "timeouts"), "completion") +
 		durationField(t, mappingField(t, publishPolicy, "timeouts"), "completion") +
-		durationField(t, mappingField(t, ciPolicy, "timeouts"), "completion") +
-		durationField(t, mappingField(t, routePolicy, "timeouts"), "completion")
-	if durationField(t, mappingField(t, deployPolicy, "timeouts"), "completion") < minimumPipelineBudget {
-		t.Fatal("deployment coordinator must cover the declared CI, preparation, publication, and route budgets")
+		durationField(t, mappingField(t, ciPolicy, "timeouts"), "completion")
+	deployBudget := durationField(t, mappingField(t, deployPolicy, "timeouts"), "completion")
+	if deployBudget < durationField(t, mappingField(t, routePolicy, "timeouts"), "completion") {
+		t.Fatal("deployment budget must cover the route budget")
+	}
+	if deployBudget >= precedingBudgets {
+		t.Fatal("deployment budget must exclude CI, preparation, and publication")
 	}
 	web := identifiedManifestEntry(t, listField(t, artifacts, "web_bundles"), "id", "browser-helper")
 	source := mappingField(t, web, "source")
 	if source["kind"] != "container" || source["context"] != "." || source["dockerfile"] != "docker/pages/Dockerfile" || source["target"] != "pages" {
 		t.Fatal("browser-helper build source changed")
+	}
+}
+
+// collectInputReferences records each private input that a manifest declaration consumes through an input field.
+func collectInputReferences(value any, references map[string]bool) {
+	switch node := value.(type) {
+	case map[string]any:
+		if input, ok := node["input"].(string); ok {
+			references[input] = true
+		}
+		for _, child := range node {
+			collectInputReferences(child, references)
+		}
+	case []any:
+		for _, child := range node {
+			collectInputReferences(child, references)
+		}
 	}
 }
 

@@ -1,0 +1,39 @@
+server:
+    tenant_encryption_key: ${TAUTH_TENANT_ENCRYPTION_KEY}
+    listen_addr: :8080
+    trusted_proxy_hosts:
+        - ${TAUTH_TRUSTED_PROXY_HOSTS}
+    trusted_proxy_lookup_timeout: ${TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT}
+    database_url: sqlite:///data/tauth.db
+    enable_cors: true
+    cors_allowed_origins:
+        - https://accounts.google.com
+    cors_allowed_origin_exceptions:
+        - https://accounts.google.com
+    enable_tenant_header_override: true
+email_delivery:
+    server_address: ${TAUTH_PINGWIN_ADDRESS}
+    connection_timeout_seconds: 3
+    operation_timeout_seconds: 5
+    key_setup_url: ${TAUTH_PINGWIN_KEY_SETUP_URL}
+oauth:
+    enabled: true
+    allow_insecure_http: false
+    signing_keys:
+        - id: oauth-current
+          private_key_base64: LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ090WDREYm9PKzNFSzNRaUkKZ2N5ZDRSNWtDRXZpMXRwVWUvS1VZTXpSNmFXaFJBTkNBQVJQU3diWVZwZWNJOUczVVc1TUZxKzRneC9Qa1dBQwpZMmM5MVowZkhIOU41UFJWVU5Gb2xVZHhGbWM4ZFI2QXYvZHBVVk9pY3FjYzBIVDlEcFFmSVBlVAotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==
+    issuer: https://auth.example.invalid
+    authorization_endpoint: https://auth.example.invalid/oauth/authorize
+    token_endpoint: https://auth.example.invalid/oauth/token
+    revocation_endpoint: https://auth.example.invalid/oauth/revoke
+    jwks_uri: https://auth.example.invalid/oauth/jwks
+    login_endpoint: https://auth.example.invalid/oauth/login
+    consent_endpoint: https://auth.example.invalid/oauth/consent
+    authorization_request_ttl: 5m
+    authorization_code_ttl: 1m
+    active_signing_key_id: oauth-current
+    client_metadata:
+        request_timeout: 3s
+        maximum_bytes: 5120
+        minimum_cache_ttl: 1m
+        maximum_cache_ttl: 1h

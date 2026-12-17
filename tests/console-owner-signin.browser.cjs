@@ -133,7 +133,7 @@ test(
     await assertCurrentOwner(page);
     await waitForAdminMenu(page, true);
 
-    await queueTenantEdit(page, true, "24m");
+    await queueTenantEdit(page, true, "24");
     await openLinkedMethods(page);
     pauseApple = true;
     await page.click("#link-apple");
@@ -153,9 +153,9 @@ test(
     await page.click("#owner-methods-dialog > form button");
     assert.equal(
       await page.$eval("#session-ttl", (input) => input.value),
-      "24m",
+      "24",
     );
-    await applyQueuedTenantEdit(page, "24m");
+    await applyQueuedTenantEdit(page, "24");
     pauseApple = false;
 
     await openLinkedMethods(page);
@@ -253,7 +253,7 @@ test(
     assert.match(page.url(), /section=integration$/);
 
     // A provider draft blocks navigation while preserving the valid queued input.
-    await queueTenantEdit(page, false, "25m");
+    await queueTenantEdit(page, false, "25");
     pauseApple = true;
     await page.click("#export-session-key");
     await page.waitForSelector("#choose-apple", { visible: true });
@@ -266,10 +266,10 @@ test(
     await page.click("#dismiss-export");
     assert.equal(
       await page.$eval("#session-ttl", (input) => input.value),
-      "25m",
+      "25",
     );
     assert.match(page.url(), /section=integration$/);
-    await applyQueuedTenantEdit(page, "25m");
+    await applyQueuedTenantEdit(page, "25");
 
     await page.waitForSelector(
       "#integration-settings[open] #export-session-key",
@@ -281,7 +281,7 @@ test(
     await page.waitForSelector("#choose-apple", { visible: true });
     await page.evaluate(() => {
       const lifetime = document.getElementById("session-ttl");
-      lifetime.value = "26m";
+      lifetime.value = "26";
       lifetime.dispatchEvent(new Event("input", { bubbles: true }));
       document.getElementById("choose-apple").click();
     });
@@ -293,7 +293,7 @@ test(
     assert.equal(appleRedirects, redirectsBeforeSave);
     assert.equal(
       await page.$eval("#session-ttl", (input) => input.value),
-      "26m",
+      "26",
     );
     await page.click("#dismiss-export");
 
@@ -473,7 +473,7 @@ async function applyQueuedTenantEdit(page, lifetime) {
         { credentials: "include" },
       );
       const config = await response.json();
-      return config.session_ttl === lifetime;
+      return config.session_ttl === `${lifetime}m`;
     },
     {},
     { api, tenant, lifetime },
