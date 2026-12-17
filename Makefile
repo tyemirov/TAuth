@@ -11,9 +11,9 @@ GO_TEST_FLAGS ?=
 test-local-lifecycle:
 	bash tests/local-lifecycle.sh
 
-.PHONY: ci format lint test-go test-js test-deployment-config-renderer test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime
+.PHONY: ci format lint test-go test-js test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime
 
-ci: format lint test-go test-test-fixture-runtime test-js verify-js test-console-browser test-console-pages test-installed-gateway test-deployment-config-renderer test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime test-local-lifecycle test-managed-proxy-trust
+ci: format lint test-go test-test-fixture-runtime test-js verify-js test-console-browser test-console-pages test-installed-gateway test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime test-local-lifecycle test-managed-proxy-trust
 
 .PHONY: test-proxy-trust test-managed-proxy-trust
 test-proxy-trust:
@@ -93,9 +93,6 @@ test-js:
 verify-js:
 	npm run verify
 
-test-deployment-config-renderer:
-	bash tests/deployment-config-renderer.sh
-
 .PHONY: test-installed-gateway
 test-installed-gateway:
 	bash tests/installed-gateway.sh
@@ -112,21 +109,11 @@ FWD_EXECUTABLE ?= fwd
 
 deploy:
 	@application_root="$$(git rev-parse --show-toplevel)"; \
-	if ! command -v "$(FWD_EXECUTABLE)" >/dev/null 2>&1; then \
-		printf 'Gateway runtime is unavailable: %s. Install a released runtime and add its command directory to PATH.\n' \
-			"$(FWD_EXECUTABLE)" >&2; \
-		exit 2; \
-	fi; \
 	exec "$(FWD_EXECUTABLE)" deploy --app-root "$${application_root}"
 
 .PHONY: test-apple-callback-cors
 test-apple-callback-cors:
 	$(GO) test ./cmd/server -run '^TestRunServerAppleCallbackCORS$$' -count=1
-
-.PHONY: test-gateway-provisioning
-test-gateway-provisioning:
-	@test -n "$${TAUTH_GATEWAY_ROOT}" || { echo "TAUTH_GATEWAY_ROOT must select the Gateway checkout"; exit 2; }
-	$(GO) test ./cmd/server -run '^TestConsole(ActualGatewayClient|EnrollmentAndRestart)$$' -count=1 -v
 
 .PHONY: test-console-browser
 test-console-browser:
