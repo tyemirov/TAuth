@@ -1,7 +1,7 @@
 // @ts-check
 import "./integration.js";
 import "./invitations-view.js";
-import { showNeed } from "./need.js";
+import { describe, showNeed, undescribe } from "./need.js";
 import { providerState, saveProviderEdits } from "./provider-settings.js";
 import {
   cleanOrigin,
@@ -104,6 +104,8 @@ let saveBlock = /** @type {"invalid"|"activation"|null} */ (null),
   synchronizing = false;
 // The Configuration field that keeps the current edits from saving.
 let heldNeed = /** @type {import('./requirements.js').Need|null} */ (null);
+// The field that TAuth rejected, and the element that shows its message.
+let rejected = /** @type {{field:string,message:string}|null} */ (null);
 let idleWaiters = /** @type {(()=>void)[]} */ ([]);
 /** Units of the lifetime fields. TAuth stores each lifetime as a duration. */
 const LIFETIMES = /** @type {const} */ ({
@@ -188,6 +190,7 @@ function clearProtected() {
   input("app-name").value = "";
   expandedAppID = "";
   el("app-list").replaceChildren();
+  clearRejection();
   releaseConfiguration();
   pending(false);
   form.reset();
@@ -271,16 +274,33 @@ function showError(error) {
     const field = fields[error.code];
     if (field) {
       if (field[1]) showSection(field[1]);
-      input(field[0]).setAttribute("aria-invalid", "true");
-      input(field[0]).setAttribute(
-        "aria-describedby",
-        field[0] === "new-name" ? "dialog-error" : "field-error",
-      );
+      clearRejection();
+      rejected = {
+        field: field[0],
+        message: field[0] === "new-name" ? "dialog-error" : "field-error",
+      };
+      input(rejected.field).setAttribute("aria-invalid", "true");
+      describe(input(rejected.field), rejected.message);
       const disclosure = input(field[0]).closest("details");
       if (disclosure) disclosure.open = true;
       input(field[0]).focus();
     }
   }
+}
+/** Removes the mark of the last rejected field. */
+function clearRejection() {
+  if (!rejected) return;
+  input(rejected.field).removeAttribute("aria-invalid");
+  undescribe(input(rejected.field), rejected.message);
+  rejected = null;
+}
+/** Whether the active tenant has saved changes that wait for activation. */
+function hasPendingDraft() {
+  return (
+    selected !== null &&
+    selected.tenant.state === "active" &&
+    selected.tenant.active_revision !== selected.config.revision
+  );
 }
 function canResume() {
   return (
@@ -345,8 +365,18 @@ function paintSwitches() {
   checkbox.disabled = localNeed !== "";
   el("local-development-help").textContent = localNeed;
 }
+/** What keeps these Configuration values from saving. @param {import('./client.js').ConfigurationInput} values */
+function neededBy(values) {
+  return configurationNeed(
+    values,
+    editBase,
+    providerState().facts,
+    selected.config.providers.includes("github"),
+  );
+}
 /** Keeps the edits on the page until the named field is complete. @param {import('./requirements.js').Need} need */
 function holdConfiguration(need) {
+  if (heldNeed) input(heldNeed.field).removeAttribute("aria-invalid");
   heldNeed = need;
   saveBlock = "invalid";
   showNeed(el("configuration-need"), input(need.field), need.message);
@@ -356,9 +386,32 @@ function holdConfiguration(need) {
   paintNextStep();
 }
 function releaseConfiguration() {
+  if (heldNeed) input(heldNeed.field).removeAttribute("aria-invalid");
   heldNeed = null;
   showNeed(el("configuration-need"), null, "");
   paintNextStep();
+}
+/** Checks held edits again after a setting that they depend on changes. */
+function recheckConfiguration() {
+  if (!selected || !editBase || !heldNeed) return;
+  const need = neededBy(readConfiguration());
+  if (need) {
+    holdConfiguration(need);
+    return;
+  }
+  saveBlock = hasPendingDraft() ? "activation" : null;
+  releaseConfiguration();
+  pending(busy);
+  if (!saveBlock) saveSoon();
+}
+/** Saves the Configuration edits after a short pause. */
+function saveSoon() {
+  form.setAttribute("aria-busy", "true");
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(
+    () => void persistConfiguration(),
+    AUTO_SAVE_DELAY,
+  );
 }
 /** Opens the field that keeps the Configuration edits from saving. */
 function showHeldField() {
@@ -411,9 +464,7 @@ async function action(operation) {
   const signal = controller.signal;
   pending(true);
   el("field-error").textContent = "";
-  document
-    .querySelectorAll("[aria-invalid]")
-    .forEach((node) => node.removeAttribute("aria-invalid"));
+  clearRejection();
   el("dialog-error").textContent = "";
   notice("Saving…");
   try {
@@ -595,15 +646,24 @@ document.addEventListener("tauth-console:activate", async () => {
   await idle();
   if (version !== epoch) return;
   if (ready && selected) activateConfiguration();
-  else reportActivation(heldNeed ? "" : el("field-error").textContent || "");
+  else
+    reportActivation(
+      heldNeed
+        ? ""
+        : el("field-error").textContent ||
+            "The Configuration changes are not saved yet. Try again after they save.",
+    );
 });
+// The checklist changes a Configuration switch from the Invitations section.
+document.addEventListener(
+  "tauth-console:save",
+  () => void finishConfiguration(),
+);
 /** Explains the tenant state and what the next configuration change needs. */
 function paintNextStep() {
   if (!selected) return;
   const { tenant: current, config } = selected;
-  const pendingDraft =
-    current.state === "active" && current.active_revision !== config.revision;
-  const explanation = pendingDraft
+  const explanation = hasPendingDraft()
     ? `Revision ${config.revision} is saved. Activate it to apply the pending changes. Other settings unlock after activation.`
     : AUTHENTICATION[current.state].explanation;
   el("next-step").textContent =
@@ -619,7 +679,6 @@ function render() {
   const needsActivation =
     current.state !== "suspended" &&
     current.active_revision !== config.revision;
-  const pendingDraft = needsActivation && current.state === "active";
   const authentication = AUTHENTICATION[current.state];
   el("tenant-detail").hidden = false;
   el("tenant-name").textContent = tenantLabel(current);
@@ -649,7 +708,7 @@ function render() {
   el("activate-configuration").hidden = !needsActivation;
   document.querySelectorAll(".configuration-edits").forEach((node) => {
     /** @type {HTMLFieldSetElement} */ (node).disabled =
-      pendingDraft || saveBlock === "activation";
+      hasPendingDraft() || saveBlock === "activation";
   });
   if (!editBase) writeConfiguration(config);
   el("google-origins").textContent = config.frontend_origins.join("\n");
@@ -689,12 +748,7 @@ async function refreshSelected(id, signal, includePendingEdits = false) {
       result.config.revision === result.tenant.active_revision
     ) {
       saveBlock = null;
-      form.setAttribute("aria-busy", "true");
-      clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(
-        () => void persistConfiguration(),
-        AUTO_SAVE_DELAY,
-      );
+      saveSoon();
     }
   }
   if (changed) render();
@@ -710,8 +764,9 @@ async function persistProviderEdits() {
   attention.focus();
   return false;
 }
+/** Saves every edit before a dialog continues. The dialog reports a held edit. */
 async function persistWorkspaceEdits() {
-  if (!(await finishConfiguration())) return false;
+  if (selected && editBase && !(await persistConfiguration())) return false;
   if (!(await persistProviderEdits())) return false;
   await writesSettled();
   return !nameDraft || (await persistName());
@@ -916,6 +971,7 @@ async function openTenantDialog() {
   input("new-origin").value = "";
   input("new-google-client").value = "";
   paintDialogs();
+  clearRejection();
   el("dialog-error").textContent = "";
   dialog.showModal();
   input("new-name").focus();
@@ -988,11 +1044,23 @@ function readLifetime(id) {
     ? stored
     : `${Number(value)}${LIFETIMES[id].unit}`;
 }
+/** Reads each origin as TAuth stores it. @param {string} id */
+const readOrigins = (id) => [
+  ...new Set(input(id).value.split("\n").map(cleanOrigin).filter(Boolean)),
+];
+/**
+ * Shows stored origins. Text that already means them stays as it is, because
+ * the owner can still be typing.
+ * @param {string} id @param {string[]} origins
+ */
+function showOrigins(id, origins) {
+  if (!same(readOrigins(id), origins)) input(id).value = origins.join("\n");
+}
 /** @param {import('./client.js').ConfigurationInput} value */
 function writeConfiguration(value) {
   input("google-client").value = value.google_web_client_id;
-  input("frontend-origins").value = value.frontend_origins.join("\n");
-  input("api-base").value = value.api_base_url;
+  showOrigins("frontend-origins", value.frontend_origins);
+  showOrigins("api-base", value.api_base_url ? [value.api_base_url] : []);
   input("local-development").checked = value.local_development;
   showLifetime("session-ttl", value.session_ttl);
   showLifetime("refresh-ttl", value.refresh_ttl);
@@ -1012,15 +1080,8 @@ function readConfiguration() {
   const minimum = input("password-minimum-length");
   return {
     google_web_client_id: input("google-client").value.trim(),
-    frontend_origins: [
-      ...new Set(
-        input("frontend-origins")
-          .value.split("\n")
-          .map(cleanOrigin)
-          .filter(Boolean),
-      ),
-    ],
-    api_base_url: cleanOrigin(input("api-base").value),
+    frontend_origins: readOrigins("frontend-origins"),
+    api_base_url: readOrigins("api-base")[0] || "",
     local_development: input("local-development").checked,
     session_ttl: readLifetime("session-ttl"),
     refresh_ttl: readLifetime("refresh-ttl"),
@@ -1054,12 +1115,7 @@ async function persistConfiguration() {
     fields = new Map(configurationFields),
     edits = editVersion;
   // Edits that TAuth would reject stay on the page with the field they need.
-  const need = configurationNeed(
-    local,
-    editBase,
-    providerState().facts,
-    selected.config.providers.includes("github"),
-  );
+  const need = neededBy(local);
   if (need) {
     holdConfiguration(need);
     return false;
@@ -1177,26 +1233,27 @@ form.addEventListener("input", () => {
   for (const key of changed) configurationFields.set(key, editVersion);
   configurationSnapshot = values;
   el("field-error").textContent = "";
-  form
-    .querySelectorAll("[aria-invalid]")
-    .forEach((node) => node.removeAttribute("aria-invalid"));
+  clearRejection();
   saveBlock = null;
   releaseConfiguration();
-  clearTimeout(saveTimer);
-  form.setAttribute("aria-busy", "true");
   notice("");
   pending(busy);
   paintSwitches();
-  saveTimer = window.setTimeout(
-    () => void persistConfiguration(),
-    AUTO_SAVE_DELAY,
-  );
+  saveSoon();
 });
+// An origin shows as TAuth stores it after the owner leaves its field.
+for (const id of ["frontend-origins", "api-base"])
+  input(id).addEventListener("blur", () => {
+    input(id).value = readOrigins(id).join("\n");
+  });
 input("local-development").addEventListener("blur", () => {
   // The browser moves the focus after this event.
   setTimeout(paintSwitches);
 });
-document.addEventListener("tauth-console:providers", paintSwitches);
+document.addEventListener("tauth-console:providers", () => {
+  paintSwitches();
+  recheckConfiguration();
+});
 /** @param {unknown} error */
 function permanentFailure(error) {
   return (
@@ -1509,7 +1566,7 @@ el("confirm-suspend").onclick = () =>
       selected.tenantETag,
     );
     suspendDialog.close();
-    await refreshSelected(id, signal);
+    await refreshSelected(id, signal, true);
     returnFocus?.focus();
     notice("Tenant suspended.");
   });

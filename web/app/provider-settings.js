@@ -236,7 +236,7 @@ const forms = [apple, delivery];
 
 /** Why the form is locked. @param {ProviderForm} form */
 function lockMessage(form) {
-  if (loadFailed) return "Provider settings could not load.";
+  if (loadFailed && !view) return "Provider settings could not load.";
   return {
     "": "",
     provisioned: `This tenant's deployment contribution manages its ${form.subject}. Change them in the deployment manifest.`,
@@ -259,6 +259,9 @@ export function providerState() {
     deliveryLock: lockMessage(delivery),
     facts: {
       appleConfigured: view?.apple.configured ?? false,
+      // A provisioning contribution owns the Return URL of a bound tenant.
+      appleNeedsOrigin:
+        (view?.apple.configured ?? false) && !selection?.config.provisioned,
       nativeGoogleConfigured: view?.nativeGoogleConfigured ?? false,
       googleRedirectConfigured: view?.googleRedirectConfigured ?? false,
       invitationURL: view?.delivery.invitationURL ?? "",
@@ -457,18 +460,22 @@ async function save(form) {
 /**
  * Saves provider edits before the owner leaves the tenant. Returns the field
  * that still needs attention, or null when the owner can leave. A second
- * attempt to leave discards edits that cannot be saved.
+ * attempt to leave discards edits that cannot be saved, also in a locked form.
  * @returns {Promise<HTMLElement|null>}
  */
 export async function saveProviderEdits() {
   for (const form of forms)
     if (!form.block && unsaved(form)) await persist(form);
   for (const form of forms) {
-    if (form.block || !unsaved(form) || form.leaveWarned) continue;
+    if (!unsaved(form) || form.leaveWarned) continue;
     form.leaveWarned = true;
     form.details.open = true;
-    form.error.textContent = `${form.subject[0].toUpperCase()}${form.subject.slice(1)} are not saved. Complete them, or leave again to discard them.`;
-    const problem = view ? form.build(view, read(form)).problem : null;
+    const subject = `${form.subject[0].toUpperCase()}${form.subject.slice(1)}`;
+    form.error.textContent = form.block
+      ? `${subject} are not saved. ${lockMessage(form)} Leave again to discard them.`
+      : `${subject} are not saved. Complete them, or leave again to discard them.`;
+    const problem =
+      view && !form.block ? form.build(view, read(form)).problem : null;
     return problem
       ? field(problem.field)
       : /** @type {HTMLElement} */ (form.details.querySelector("summary"));
@@ -555,11 +562,11 @@ async function loadSettings(selected) {
     );
     if (version !== generation || signal.aborted) return;
     const provider = providerSettings(response.value);
+    loadFailed = false;
     // A read that started before a save can finish after it.
     if (view && provider.revision < view.revision) return;
     const firstLoad = view === null;
     view = provider;
-    loadFailed = false;
     for (const form of forms) {
       form.fill(provider);
       paint(form);

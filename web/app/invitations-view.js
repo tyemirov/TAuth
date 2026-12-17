@@ -220,9 +220,11 @@ setup.addEventListener("click", (event) => {
   const name = button.dataset.stepAction ?? "";
   element("invitation-setup-error").textContent = "";
   if (name === "password") {
-    // The configuration form saves the switch like a direct edit.
+    // The configuration form saves the switch like a direct edit. When another
+    // edit there is incomplete, the console opens the field that it needs.
     passwordSwitch.checked = true;
     passwordSwitch.dispatchEvent(new Event("input", { bubbles: true }));
+    document.dispatchEvent(new Event("tauth-console:save"));
     return;
   }
   if (name === "activate") {

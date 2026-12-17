@@ -7,7 +7,7 @@
 /** A field to complete, and what it needs. @typedef {{field:string,message:string}} Need */
 /** @typedef {import('./client.js').ConfigurationInput} ConfigurationInput */
 /** @typedef {import('./client.js').SignInMethod} SignInMethod */
-/** Saved provider settings that Configuration edits depend on. @typedef {{appleConfigured:boolean,nativeGoogleConfigured:boolean,googleRedirectConfigured:boolean,invitationURL:string}} ProviderFacts */
+/** Saved provider settings that Configuration edits depend on. @typedef {{appleConfigured:boolean,appleNeedsOrigin:boolean,nativeGoogleConfigured:boolean,googleRedirectConfigured:boolean,invitationURL:string}} ProviderFacts */
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 const ORIGIN_LIMIT = 20;
@@ -124,14 +124,16 @@ export function configurationNeed(values, stored, facts, github) {
   if (values.api_base_url) {
     const message = check(values.api_base_url, [stored.api_base_url]);
     if (message) return { field: "api-base", message };
-  } else if (stored.api_base_url && facts.appleConfigured)
+  } else if (stored.api_base_url && facts.appleNeedsOrigin)
     return {
       field: "api-base",
       message:
         "Apple sign-in returns through this origin, so it cannot be empty.",
     };
+  // TAuth drops the stored redirect when the Google client changes.
   if (
     values.api_base_url !== stored.api_base_url &&
+    values.google_web_client_id === stored.google_web_client_id &&
     facts.googleRedirectConfigured &&
     !values.api_base_url.startsWith("https://")
   )
