@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0f1114" />
+    <title>TAuth | Authentication for web and native apps</title>
+    <meta
+      name="description"
+      content="Add Google, Apple, GitHub, or email and password sign-in to your apps. TAuth issues first-party sessions and keeps accounts separate for each tenant."
+    />
+    <link rel="canonical" href="https://tauth.mprlab.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TAuth" />
+    <meta property="og:title" content="TAuth | Authentication for web and native apps" />
+    <meta
+      property="og:description"
+      content="Add Google, Apple, GitHub, or email and password sign-in to your apps. TAuth issues first-party sessions and keeps accounts separate for each tenant."
+    />
+    <meta property="og:url" content="https://tauth.mprlab.com/" />
+    <meta name="twitter:card" content="summary" />
+    <link rel="stylesheet" href="/app/vendor/mpr-ui.css" />
+    <link rel="stylesheet" href="./landing.css" />
+    <script src="/tauth.js"></script>
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script type="module" src="./site.js"></script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "TAuth",
+        "url": "https://tauth.mprlab.com/",
+        "applicationCategory": "DeveloperApplication",
+        "description": "Authentication for web and native apps with Google, Apple, GitHub, email and password sign-in, first-party sessions, and tenant-isolated accounts.",
+        "sameAs": "https://github.com/tyemirov/TAuth",
+        "publisher": {
+          "@type": "Organization",
+          "name": "Marco Polo Research Lab",
+          "url": "https://mprlab.com/"
+        }
+      }
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-ZDJN6BBQ8Y"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag("js", new Date());
+      gtag("config", "G-ZDJN6BBQ8Y");
+    </script>
+    <script defer src="https://loopaware.mprlab.com/pixel.js?site_id=fe20ae87-c3fc-4347-a76f-dcceb4143e92"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <mpr-header
+      id="site-header"
+      logout-url="/"
+      sign-in-redirect-url="/app/"
+      horizontal-links='{"alignment":"right","links":[{"label":"Capabilities","href":"/#features"},{"label":"Quickstart","href":"/#quickstart"},{"label":"Documentation","href":"/usage.html"}]}'
+    >
+      <span slot="brand" class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" /><path d="M7 7.5h10M12 7.5v8" /><circle cx="12" cy="17.4" r="1.7" /></svg>TAuth</span>
+      <mpr-user
+        slot="aux"
+        display-mode="avatar"
+        logout-url="/"
+        logout-label="Sign out"
+        menu-items='[{"label":"Tenant console","href":"/app/"}]'
+      ></mpr-user>
+    </mpr-header>
+    <p id="site-notice" class="site-notice" role="status" aria-live="polite" hidden></p>
+
+    <main id="main" class="layout" tabindex="-1">
+      <section class="hero" aria-labelledby="intro-title">
+        <div>
+          <p class="eyebrow">For web and native apps</p>
+          <h1 id="intro-title">Authentication for apps you build.</h1>
+          <p class="lead">
+            Give each app its own sign-in methods and account settings. TAuth
+            verifies users, issues first-party sessions, and keeps accounts
+            separate across tenants.
+          </p>
+          <div class="actions">
+            <a class="action primary" href="/app/">Open the tenant console <span aria-hidden="true">→</span></a>
+            <a class="action" href="/usage.html">Read the integration guide</a>
+          </div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <svg class="hero-art-links" viewBox="0 0 432 312" preserveAspectRatio="none">
+            <path d="M286 92 C 330 92, 360 100, 360 118" />
+            <path d="M300 196 C 300 226, 286 238, 262 248" />
+          </svg>
+          <div class="hero-art-window">
+            <div class="hero-art-bar"><i></i><i></i><i></i><span>app.example.com</span></div>
+            <div class="hero-art-sign-in">
+              <strong>Sign in to Example</strong>
+              <span><b>G</b>Google</span>
+              <span><b>A</b>Apple</span>
+              <span><b>GH</b>GitHub</span>
+              <span><b>@</b>Email and password</span>
+            </div>
+          </div>
+          <div class="hero-art-card hero-art-session">
+            <span class="hero-art-label">Session</span>
+            <code>ada@example.com</code>
+            <span>HttpOnly · tenant example-prod</span>
+          </div>
+          <div class="hero-art-card hero-art-api">
+            <span class="hero-art-label">Your API</span>
+            <code>GET /api/orders</code>
+            <span class="hero-art-ok">200 · session verified</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section" aria-labelledby="features-title">
+        <h2 id="features-title">What TAuth handles for each app</h2>
+        <div class="capabilities">
+          <article>
+            <svg class="capability-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="m10 17 5-5-5-5" /><path d="M15 12H3" /></svg>
+            <h3>Sign-in choices</h3>
+            <p>
+              Choose Google, Apple, GitHub, or email and password for web apps.
+              Native support includes Google on iOS, Android, and desktop, and Apple on iOS.
+            </p>
+          </article>
+          <article>
+            <svg class="capability-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></svg>
+            <h3>Separate accounts per tenant</h3>
+            <p>Give each tenant its own users, allowed origins, provider settings, and signing keys.</p>
+          </article>
+          <article>
+            <svg class="capability-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 6L2 7" /></svg>
+            <h3>Account recovery</h3>
+            <p>With account management and email delivery configured, users can verify their email and reset their password.</p>
+          </article>
+          <article>
+            <svg class="capability-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m9 12 2 2 4-4" /></svg>
+            <h3>OAuth for protected APIs</h3>
+            <p>Enable the optional OAuth authorization server to issue access tokens for declared resources and scopes.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="quickstart" class="section quickstart" aria-labelledby="quickstart-title">
+        <div>
+          <h2 id="quickstart-title">Connect an app</h2>
+          <ol class="steps">
+            <li><strong>Create a tenant.</strong> In the <a href="/app/">tenant console</a>, set its application origins and sign-in methods.</li>
+            <li><strong>Connect your client.</strong> Use the browser helper or follow the native sign-in guide.</li>
+            <li><strong>Validate sessions in your API.</strong> Verify the signed session cookie against the expected tenant.</li>
+          </ol>
+          <a href="https://github.com/tyemirov/TAuth/tree/master/examples/tenant-app">See the browser and Go API example</a>
+        </div>
+        <div class="quickstart-command">
+          <h3>Add sign-in to your page</h3>
+          <p>Load the browser helper. Your API forwards the sign-in routes to TAuth.</p>
+          <pre><code>&lt;script
+  src="https://tauth.mprlab.com/tauth.js"&gt;
+&lt;/script&gt;
+&lt;script&gt;
+  initAuthClient({
+    baseUrl: "https://api.example.com",
+    tenantId: "your-tenant-id",
+    onAuthenticated: showApp,
+  });
+&lt;/script&gt;</code></pre>
+          <a href="/usage.html#quickstart">Follow the integration guide</a>
+        </div>
+      </section>
+
+      <section class="section faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">FAQ</h2>
+        <div>
+          <details>
+            <summary>Can I run TAuth on my own servers?</summary>
+            <p>Yes. Run one TAuth service instance with a persistent SQLite or PostgreSQL database. The <a href="https://github.com/tyemirov/TAuth/blob/master/docs/deployment.md">deployment guide</a> covers production and local setup.</p>
+          </details>
+          <details>
+            <summary>How do I enable email verification and recovery?</summary>
+            <p>Enable account management for the tenant and configure its Pingwin email delivery settings and challenge URLs.</p>
+          </details>
+          <details>
+            <summary>How do I sign in to the tenant console?</summary>
+            <p>Owners can sign in to the <a href="/app/">tenant console</a> with Google, Apple, or email and password, depending on the operator’s configuration. If you already have an account, add another method from the avatar menu to keep access to your apps and tenants.</p>
+          </details>
+        </div>
+      </section>
+
+    </main>
+
+    <mpr-footer
+      id="site-footer"
+      sticky="false"
+      prefix-class="site-footer-prefix"
+      horizontal-links='{"links":[{"label":"Documentation","href":"/usage.html"},{"label":"GitHub","href":"https://github.com/tyemirov/TAuth"},{"label":"Discussions","href":"https://github.com/tyemirov/TAuth/discussions"},{"label":"License","href":"https://github.com/tyemirov/TAuth/blob/master/LICENSE"}]}'
+      theme-control='{"kind":"quadrant","choices":{"topLeft":"default-light","topRight":"sunrise-light","bottomLeft":"default-dark","bottomRight":"forest-dark"}}'
+      menu='{"label":"TAuth by Marco Polo Research Lab","placement":"top","sections":[{"id":"mpr-projects","label":"Projects","mode":"static","links":[{"label":"Marco Polo Research Lab","href":"https://mprlab.com"},{"label":"Gravity Notes","href":"https://gravity.mprlab.com"},{"label":"LoopAware","href":"https://loopaware.mprlab.com"},{"label":"Allergy Wheel","href":"https://allergy.mprlab.com"},{"label":"Social Threader","href":"https://threader.mprlab.com"},{"label":"RSVP","href":"https://rsvp.mprlab.com"},{"label":"Countdown Calendar","href":"https://countdown.mprlab.com"},{"label":"LLM Crossword","href":"https://llm-crossword.mprlab.com"},{"label":"Prompt Bubbles","href":"https://prompts.mprlab.com"},{"label":"Wallpapers","href":"https://wallpapers.mprlab.com"}]}]}'
+    >
+      <footer class="site-footer">
+        <div class="layout footer-inner">
+          <details class="site-projects">
+            <summary>TAuth by Marco Polo Research Lab</summary>
+            <ul>
+              <li><a href="https://mprlab.com">Marco Polo Research Lab</a></li>
+              <li><a href="https://gravity.mprlab.com">Gravity Notes</a></li>
+              <li><a href="https://loopaware.mprlab.com">LoopAware</a></li>
+              <li><a href="https://allergy.mprlab.com">Allergy Wheel</a></li>
+              <li><a href="https://threader.mprlab.com">Social Threader</a></li>
+              <li><a href="https://rsvp.mprlab.com">RSVP</a></li>
+              <li><a href="https://countdown.mprlab.com">Countdown Calendar</a></li>
+              <li><a href="https://llm-crossword.mprlab.com">LLM Crossword</a></li>
+              <li><a href="https://prompts.mprlab.com">Prompt Bubbles</a></li>
+              <li><a href="https://wallpapers.mprlab.com">Wallpapers</a></li>
+            </ul>
+          </details>
+          <nav class="nav" aria-label="Project links">
+            <a href="/usage.html">Documentation</a>
+            <a href="https://github.com/tyemirov/TAuth">GitHub</a>
+            <a href="https://github.com/tyemirov/TAuth/discussions">Discussions</a>
+            <a href="https://github.com/tyemirov/TAuth/blob/master/LICENSE">License</a>
+          </nav>
+        </div>
+      </footer>
+    </mpr-footer>
+  </body>
+</html>
