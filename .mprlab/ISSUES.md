@@ -5,6 +5,22 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B170] (P1) {I240} Correct the tenant console guidance defects
+  A code review of I237 through I240 found console defects. An autosave rewrote a partly typed origin, so `https://api.example.com:` followed by `8443` became `https://api.example.com8443`. A held Configuration edit stayed unsaved after the owner completed the setting that blocked it. The checklist could stop without a reason. Two checks refused changes that TAuth accepts.
+  Requirements: An autosave does not change the text that an owner is typing. A held edit saves when nothing blocks it. Each checklist action either completes or shows the reason. The console does not refuse a change that TAuth accepts.
+  Resolution:
+  - An origin field shows the stored value after the owner leaves it. Until then, text with the same meaning stays as typed.
+  - The console checks a held edit again when the provider settings or the stored configuration change.
+  - The checklist opens the Configuration field that stops its password step, and it reports a save that did not finish before **Resume**.
+  - A tenant that a deployment contribution manages can have an empty customer API origin. A new Google client ID no longer requires an HTTPS customer API origin.
+  - An incomplete edit keeps the session key export dialog open with its message.
+  - A failed background read no longer hides the reason that a provider form is locked. Locked forms with unsaved edits also warn once before the owner leaves the tenant.
+  - Unrelated actions keep the mark on a held field. An error from TAuth adds to the field's help text and no longer replaces it.
+  - Pausing authentication during a held edit shows the suspended state immediately.
+  - `make test-proxy-trust` selects the trusted proxy validation test under its current name.
+  Validation: The regression tests failed without the corrections and pass with them. `make test-js`, `make verify-js`, `make test-console-browser`, `make test-proxy-trust`, `make test-console-pages`, and `make lint` passed. `make ci` did not run. No release, publication, or deployment ran.
+  Changed files: `web/app/workspace.js`, `web/app/provider-settings.js`, `web/app/invitations-view.js`, `web/app/requirements.js`, `web/app/need.js`, `Makefile`, `tests/console-requirements.test.js`, `tests/console-workspace.browser.cjs`, `tests/console-owner-signin.browser.cjs`, and `docs/tenant-console-operations.md`.
+
 - [x] [B169] (P1) Save console provider settings behind a compressing proxy
   On December 16, 2026, the production console could not save an Android return address for a tenant. The form showed "Apple credentials are not saved yet. Retrying…" and each `PATCH` to the provider resource returned 412. The production Caddy site compresses responses longer than 512 bytes and adds the encoding name to the `ETag`. The console received `"configuration-1-zstd"`, sent it in `If-Match`, and TAuth expected `"configuration-1"`. Every management write that uses the ETag of a response that long had the same defect.
   Requirements: Management clients must receive the exact `ETag` that TAuth sends. Stale revisions must still return 412.
@@ -160,7 +176,7 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Requirements: If a control has a prerequisite, the console disables it and names the field to complete. The console does not send an edit that it can recognize as incomplete or in conflict with another setting. TAuth still validates every change.
   Resolution: The Apple form follows the saved customer API origin, and the delivery form follows the saved frontend origins. Each sign-in switch, the local development setting, **Create App**, **Create tenant**, **Send invitation**, and the owner sign-in method buttons stay disabled while they cannot work, with the reason beside them. Configuration checks origins, lifetimes, the password minimum, and dependent provider settings before it saves, and shows what a field needs next to it. Leaving the tenant opens that field. The session lifetime is a number of minutes, and the refresh lifetime is a number of hours. An empty App or tenant name restores the saved name. Checklist activation waits for a save in progress.
   Remaining errors: request failures, incorrect sign-in details, and conflicts that only TAuth can detect, such as an origin that another tenant uses or the sign-in method that an OAuth authorization page requires.
-  Validation: Browser and unit tests cover the locked controls and the held edits. No test covers the disabled owner sign-in method buttons or checklist activation during a save. `make test-js`, `make verify-js`, `make test-console-browser`, the `^TestConsole` Go tests, `make test-console-pages`, and `make lint` passed. Renders at 390, 800, and 900 pixels show the locked Apple form with its reason. No release, publication, or deployment ran.
+  Validation: Browser and unit tests cover the locked controls and the held edits. B170 adds the tests for the disabled owner sign-in method buttons and for checklist activation during a save. `make test-js`, `make verify-js`, `make test-console-browser`, the `^TestConsole` Go tests, `make test-console-pages`, and `make lint` passed. Renders at 390, 800, and 900 pixels show the locked Apple form with its reason. No release, publication, or deployment ran.
   Changed files: `web/app/requirements.js`, `web/app/need.js`, `web/app/workspace.js`, `web/app/provider-settings.js`, `web/app/provider-payloads.js`, `web/app/invitations-view.js`, `web/app/owner-methods.js`, `web/app/client.js`, `web/app/index.html`, `web/app/workspace.css`, `tests/console-requirements.test.js`, `tests/console-provider-forms.test.js`, `tests/console-workspace.browser.cjs`, `tests/console-owner-signin.browser.cjs`, and `docs/tenant-console-operations.md`.
 
 - [x] [I239] {I237} Serve the health endpoint at `/healthz`
