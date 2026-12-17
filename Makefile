@@ -17,7 +17,7 @@ ci: format lint test-go test-test-fixture-runtime test-js verify-js test-console
 
 .PHONY: test-proxy-trust test-managed-proxy-trust
 test-proxy-trust:
-	$(GO) test ./cmd/server ./internal/appconfig ./internal/authkit ./internal/oauthserver ./internal/transportsecurity -run 'TestConsoleRendererTrustedProxy|TestManagedProxy|TestTransportPolicy|TestProxyHost|TestPolicy|TestCredential.*Transport|TestOAuthCredentialRoutesRejectForgedTransport' -count=1
+	$(GO) test ./cmd/server ./internal/appconfig ./internal/authkit ./internal/oauthserver ./internal/transportsecurity -run 'TestManagedServiceConfigTrustedProxy|TestManagedProxy|TestTransportPolicy|TestProxyHost|TestPolicy|TestCredential.*Transport|TestOAuthCredentialRoutesRejectForgedTransport' -count=1
 
 test-managed-proxy-trust:
 	bash tests/managed-proxy-trust.sh
