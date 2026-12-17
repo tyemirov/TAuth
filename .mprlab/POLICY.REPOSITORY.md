@@ -4,11 +4,11 @@
 
 - Expose only `make deploy` as the production application command.
 - Call the installed `fwd deploy --app-root` coordinator from that command.
-- Let Gateway complete missing preparation, publication, deployment, and verification for one selected version.
+- Let FWD complete missing preparation, publication, deployment, and verification for one selected version.
 - Keep `app-release`, `app-publish`, and `app-deploy` as internal manifest policy identifiers.
-- Give the terminal deployment policy a completion budget for the full pipeline.
+- Give `app-deploy` a completion budget for deployment only. FWD starts it after publication and budgets CI, preparation, and publication separately.
 - Seal release artifacts and publish them without a rebuild.
-- Call the installed Gateway directly from `make deploy`.
+- Keep `make deploy` a direct call to FWD. Leave runtime, manifest, environment, version, and provider checks to FWD.
 - Use the selected `resources.yml` as the only deployment specification.
 - Preserve existing database records, client credentials, tenant session keys, and the server encryption key.
 - Keep the retained database volume across application versions and restarts.
@@ -20,7 +20,7 @@
 
 ## Selected Manifest Contract
 
-The application uses the current Gateway v9 selected-manifest contract.
+The application uses the current FWD v9 selected-manifest contract.
 The current contract preserves existing provider data and permanent state-v1 fields.
 
 - Keep the selected application manifest versionless.
@@ -66,12 +66,12 @@ Apply this gate when the selected task requires credentials.
 For selected-manifest lifecycle commands:
 
 - Use the selected manifest as the sole lifecycle input authority.
-- Keep `environment.source` optional. Declare each selected file explicitly in the manifest.
-- Use process values before file values for declared environment references.
+- Require a literal `environment.source` path when the manifest contains a variable reference.
+- Resolve declared environment references only from that file. Process values cannot supply or override them.
 - Resolve declared inputs once at the selected manifest boundary.
 - Pass captured inputs to child operations.
 - Use captured values downstream without reading private environment files again.
-- Diagnose missing credentials only through declared process references and the explicitly selected file.
+- Diagnose missing credentials only through the declared references and the explicitly selected file.
 
 For other commands:
 

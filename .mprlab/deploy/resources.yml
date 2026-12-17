@@ -45,8 +45,6 @@ mprlab_resources:
     private_inputs:
     - id: deploy-sudo-password-tutosh
       variable: DEPLOY_SUDO_PASSWORD_TUTOSH
-    - id: tauth-oauth-es256-private-key-base64
-      variable: TAUTH_OAUTH_ES256_PRIVATE_KEY_BASE64
     - id: tauth-tenant-encryption-key
       variable: TAUTH_TENANT_ENCRYPTION_KEY
     source: .mprlab/deploy/.env
@@ -68,9 +66,9 @@ mprlab_resources:
       - expected_status: 200
         id: public-health
         protocol: http
-        url: https://tauth-api.mprlab.com/health
+        url: https://tauth-api.mprlab.com/healthz
     operations:
-    # app-deploy controls the complete deploy coordinator pipeline.
+    # FWD starts this budget after publication.
     - name: app-deploy
       polling:
         attempt_limit: 4
@@ -79,7 +77,7 @@ mprlab_resources:
         maximum: 10s
         multiplier: 2
       timeouts:
-        completion: 5h10m
+        completion: 1h
     - name: app-plan-deploy
       polling:
         attempt_limit: 4
@@ -150,13 +148,6 @@ mprlab_resources:
     - name: ci
       timeouts:
         completion: 350s
-    - name: deployment.http-health
-      polling:
-        attempt_limit: 3
-        increment: 0s
-        initial: 1s
-        maximum: 1s
-        multiplier: 1
     - name: deployment.resource.recovery
       polling:
         attempt_limit: 3
@@ -202,7 +193,7 @@ mprlab_resources:
               scope: same_host
             health:
               expected_status: 200
-              path: /health
+              path: /healthz
               protocol: http
             id: http
             name: tauth.http
@@ -214,7 +205,7 @@ mprlab_resources:
               scope: same_host
             health:
               expected_status: 200
-              path: /health
+              path: /healthz
               protocol: http
             id: oauth
             name: tauth.oauth
@@ -226,7 +217,7 @@ mprlab_resources:
               scope: same_host
             health:
               expected_status: 200
-              path: /health
+              path: /healthz
               protocol: http
             id: tenants
             name: tauth.tenants
@@ -238,7 +229,7 @@ mprlab_resources:
               scope: same_host
             health:
               expected_status: 200
-              path: /health
+              path: /healthz
               protocol: http
             id: readiness
             name: tauth.readiness.runtime.tauth-api
