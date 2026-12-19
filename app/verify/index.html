@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-mpr-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Verify your email · TAuth</title>
+    <link rel="stylesheet" href="../vendor/mpr-ui.css" />
+    <link rel="stylesheet" href="../workspace.css" />
+    <script src="/tauth.js"></script>
+    <script type="module" src="../owner-challenge.js"></script>
+  </head>
+  <body>
+    <mpr-header id="console-header" hidden></mpr-header>
+    <main class="challenge-page">
+      <section
+        class="challenge-panel"
+        aria-labelledby="challenge-title"
+        data-challenge="verify-email"
+      >
+        <h1 id="challenge-title">Verify your email</h1>
+        <p>
+          Confirm your email address to finish setting up your tenant console
+          account.
+        </p>
+        <p id="challenge-status" role="status"></p>
+        <div id="challenge-control"></div>
+        <p><a href="/app/">Back to tenant console</a></p>
+      </section>
+    </main>
+  </body>
+</html>
