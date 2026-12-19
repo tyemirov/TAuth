@@ -171,6 +171,12 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Improvements
 
+- [x] [I246] (P1) Install the Puppeteer browser before browser tests
+  `make deploy` stopped in CI because the Chrome version that Puppeteer requires was not installed. The operator had to install it manually.
+  Resolution: `make install-browser` installs that Chrome version. Each Make target that runs browser tests depends on it, so `make ci` and `make deploy` install Chrome automatically. An installed version needs no network access.
+  Validation: `TestSecurityBrowserRefresh` failed without Chrome. `make install-browser` then installed Chrome 142.0.7444.59, and a second run passed with network access blocked. `make test-authkit`, `make test-js`, and `make test-repository-contract` passed. `make ci` did not run. No release, publication, or deployment ran.
+  Changed files: `Makefile` and `README.md`.
+
 - [x] [I245] (P1) {I242} Serialize session changes with refresh in `tauth.js`
   A refresh response that arrived after a logout or a new sign-in restored the cookie of the earlier session. The refresh overlap made this more likely, because a second refresh also receives a session cookie.
   Decision (December 2026): The user chose to run sign-in and sign-out under the refresh lock.
