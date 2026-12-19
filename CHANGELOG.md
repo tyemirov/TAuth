@@ -5,6 +5,9 @@
 ## Unreleased
 
 ### Features
+- Added the optional `X-TAuth-Expected-User` request header for `/auth/account` and `/auth/account/*`. TAuth returns `412` with `expected_user_mismatch` and changes no account when the session belongs to another user. The `tauth.js` password change, unlink, and disable helpers send the displayed user ID.
+- Added a 10-second overlap for application refresh tokens. The immediately previous token renews only the session cookie, so concurrent refreshes no longer end the session. Other reuse still revokes the family. Logout now revokes the whole refresh-token family.
+- The `tauth.js` sign-in, session-replacing account actions, and logout now wait for a refresh in progress in tabs of the same origin, so a late refresh response cannot undo them.
 - Added GitHub session login, account linking, and OAuth login continuation with separate PKCE exchanges.
 - Added browser-bound login transactions with five-minute expiry and database persistence.
 - Added scope-controlled GitHub identity claims and typed Go validator output.

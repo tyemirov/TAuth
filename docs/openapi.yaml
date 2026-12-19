@@ -214,6 +214,7 @@ paths:
           in: header
           required: false
           schema: {type: string}
+        - {$ref: '#/components/parameters/ExpectedUser'}
       responses:
         "200":
           description: The current account methods. The response uses Cache-Control no-store.
@@ -233,14 +234,18 @@ paths:
         "401": {description: The session is missing or invalid.}
         "403": {description: The account is not active.}
         "404": {description: Account management is disabled or the tenant account is missing.}
+        "412": {$ref: '#/components/responses/ExpectedUserMismatch'}
         "500": {description: The account read failed.}
     head:
       operationId: readAccountSignInMethodsHeaders
+      parameters:
+        - {$ref: '#/components/parameters/ExpectedUser'}
       responses:
         "200": {description: The account metadata has no body. The response uses Cache-Control no-store.}
         "401": {description: The session is missing or invalid.}
         "403": {description: The account is not active.}
         "404": {description: Account management is disabled or the tenant account is missing.}
+        "412": {$ref: '#/components/responses/ExpectedUserMismatch'}
         "500": {description: The account read failed.}
     patch:
       operationId: correctAccountProfile
@@ -253,6 +258,7 @@ paths:
           in: header
           required: false
           schema: {type: string}
+        - {$ref: '#/components/parameters/ExpectedUser'}
       requestBody:
         required: true
         content:
@@ -292,6 +298,7 @@ paths:
         "401": {description: The session is missing or invalid.}
         "403": {description: The account is not active.}
         "404": {description: Account management is disabled or the tenant account is missing.}
+        "412": {$ref: '#/components/responses/ExpectedUserMismatch'}
         "415": {description: The request media type is unsupported.}
         "422":
           description: The display name is missing, empty, too long, or contains control characters.
@@ -305,6 +312,9 @@ paths:
         Initiate account erasure with the tenant session cookie and a key saved before the request.
         Repeat the same tenant and key to recover the operation after session revocation.
         Unknown keys require an authenticated account. The server cannot rotate an existing key.
+        A known key recovers its operation without the expected-user check.
+      parameters:
+        - {$ref: '#/components/parameters/ExpectedUser'}
       requestBody:
         required: true
         content:
@@ -329,6 +339,7 @@ paths:
         "403": {description: The account cannot initiate erasure.}
         "404": {description: Account management is disabled or the account is missing.}
         "409": {description: The error is status_key_conflict or configured_credential. No new operation is created.}
+        "412": {$ref: '#/components/responses/ExpectedUserMismatch'}
         "415": {description: Unsupported request media type.}
         "422": {description: The status key is not canonical base64url for 32 bytes.}
         "500": {description: Operation persistence failed.}
@@ -346,6 +357,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/ConsoleOrigin'}
         - {$ref: '#/components/parameters/ConsoleCSRF'}
+        - {$ref: '#/components/parameters/ExpectedUser'}
       requestBody:
         required: true
         content:
@@ -374,6 +386,7 @@ paths:
         '401': {description: The console session or linked credential proof is invalid.}
         '403': {description: Console request authorization failed or the requested provider or verification method is unavailable.}
         '404': {description: The console tenant or account is unavailable.}
+        '412': {$ref: '#/components/responses/ExpectedUserMismatch'}
         '415': {description: The request media type is unsupported.}
         '429':
           description: The credential attempt limit or transient authorization capacity requires a retry.
@@ -394,6 +407,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/ConsoleOrigin'}
         - {$ref: '#/components/parameters/ConsoleCSRF'}
+        - {$ref: '#/components/parameters/ExpectedUser'}
       requestBody:
         required: true
         content:
@@ -435,6 +449,7 @@ paths:
         '401': {description: A console session is required.}
         '403': {description: Console request authorization failed or the required link authorization is missing or invalid.}
         '404': {description: Apple sign-in is unavailable.}
+        '412': {$ref: '#/components/responses/ExpectedUserMismatch'}
   /auth/account/apple/links:
     post:
       operationId: completeConsoleAppleLink
@@ -443,6 +458,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/ConsoleOrigin'}
         - {$ref: '#/components/parameters/ConsoleCSRF'}
+        - {$ref: '#/components/parameters/ExpectedUser'}
       requestBody:
         required: true
         content:
@@ -459,6 +475,7 @@ paths:
         '403': {description: The console origin or CSRF header is invalid.}
         '404': {description: Apple sign-in is unavailable.}
         '409': {description: The Apple identity is already linked to another account.}
+        '412': {$ref: '#/components/responses/ExpectedUserMismatch'}
   /auth/account/password/confirmations:
     post:
       operationId: confirmConsoleOwnerPassword
@@ -467,6 +484,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/ConsoleOrigin'}
         - {$ref: '#/components/parameters/ConsoleCSRF'}
+        - {$ref: '#/components/parameters/ExpectedUser'}
       requestBody:
         required: true
         content:
@@ -485,6 +503,7 @@ paths:
         '401': {description: The required session or linked credentials are invalid.}
         '403': {description: The console origin or CSRF header is invalid.}
         '404': {description: Email sign-in is unavailable.}
+        '412': {$ref: '#/components/responses/ExpectedUserMismatch'}
         '429':
           description: The credential attempt limit requires a delay.
           headers:
@@ -1929,6 +1948,15 @@ components:
       required: false
       description: Required for console cookie mutations.
       schema: {type: string, const: '1'}
+    ExpectedUser:
+      name: X-TAuth-Expected-User
+      in: header
+      required: false
+      description: >-
+        The public user ID for which the client intends the request. The server compares it with
+        the authenticated session of the same request. Send it once. An empty or repeated header
+        does not match.
+      schema: {type: string, minLength: 1}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -2025,6 +2053,17 @@ components:
       in: cookie
       name: tauth_console_session
   responses:
+    ExpectedUserMismatch:
+      description: >-
+        X-TAuth-Expected-User does not name the user of the authenticated session.
+        The account, sessions, and cookies are unchanged.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties: {error: {type: string, const: expected_user_mismatch}}
     OwnerAccount:
       description: The current owner account.
       headers:

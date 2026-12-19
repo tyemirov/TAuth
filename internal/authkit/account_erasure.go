@@ -215,6 +215,9 @@ func mountAccountErasureRoutes(router gin.IRouter, registry TenantRegistry, user
 				request.AbortWithStatus(http.StatusUnauthorized)
 				return
 			}
+			if !matchesExpectedUser(request, claims.GetUserID()) {
+				return
+			}
 			config := registry.Config(tenantID)
 			if !config.AccountManagementEnabled {
 				request.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorAccountManagementNotConfigured})

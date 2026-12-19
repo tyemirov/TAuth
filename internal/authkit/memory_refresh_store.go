@@ -24,6 +24,7 @@ type memoryRecord struct {
 	Hash            string
 	ExpiresUnix     int64
 	RevokedAtUnix   int64
+	RotatedAtUnix   int64
 	PreviousTokenID string
 	IssuedAtUnix    int64
 }
@@ -64,11 +65,14 @@ func (store *MemoryRefreshTokenStore) Issue(ctx context.Context, tenantID string
 		if parent == nil || parent.TenantID != tenantID || parent.UserID != applicationUserID {
 			return "", "", ErrRefreshTokenNotFound
 		}
-		if parent.RevokedAtUnix != 0 || parent.ExpiresUnix <= nowUnix {
+		if store.overlapsRotation(parent, nowUnix) {
+			return "", "", ErrRefreshTokenOverlap
+		}
+		if parent.RevokedAtUnix != 0 || parent.RotatedAtUnix != 0 || parent.ExpiresUnix <= nowUnix {
 			store.revokeFamily(parent, nowUnix)
 			return "", "", ErrRefreshTokenRevoked
 		}
-		parent.RevokedAtUnix = nowUnix
+		parent.RotatedAtUnix = nowUnix
 	}
 
 	record := &memoryRecord{
@@ -104,7 +108,10 @@ func (store *MemoryRefreshTokenStore) Validate(ctx context.Context, tenantID str
 	if rec.TenantID != tenantID {
 		return "", "", 0, fmt.Errorf("refresh_store.validate.memory: %w", ErrRefreshTokenNotFound)
 	}
-	if rec.RevokedAtUnix != 0 {
+	if store.overlapsRotation(rec, store.now().UTC().Unix()) {
+		return rec.UserID, rec.TokenID, rec.ExpiresUnix, nil
+	}
+	if rec.RevokedAtUnix != 0 || rec.RotatedAtUnix != 0 {
 		if store.byID[rec.TokenID] != nil {
 			store.revokeFamily(rec, store.now().UTC().Unix())
 		}
@@ -114,6 +121,19 @@ func (store *MemoryRefreshTokenStore) Validate(ctx context.Context, tenantID str
 		return "", "", 0, fmt.Errorf("refresh_store.validate.memory: %w", ErrRefreshTokenExpired)
 	}
 	return rec.UserID, rec.TokenID, rec.ExpiresUnix, nil
+}
+
+// overlapsRotation reports a token whose only successor is unused, active, and recent.
+func (store *MemoryRefreshTokenStore) overlapsRotation(record *memoryRecord, nowUnix int64) bool {
+	if record.RevokedAtUnix != 0 || !insideRefreshOverlap(record.RotatedAtUnix, nowUnix) {
+		return false
+	}
+	for _, candidate := range store.byID {
+		if candidate.TenantID == record.TenantID && candidate.PreviousTokenID == record.TokenID {
+			return candidate.RevokedAtUnix == 0 && candidate.RotatedAtUnix == 0
+		}
+	}
+	return false
 }
 
 func (store *MemoryRefreshTokenStore) revokeFamily(record *memoryRecord, nowUnix int64) {
@@ -136,13 +156,13 @@ func (store *MemoryRefreshTokenStore) revokeFamily(record *memoryRecord, nowUnix
 	}
 }
 
-// Revoke marks a token as revoked.
+// Revoke marks the family of a token as revoked.
 func (store *MemoryRefreshTokenStore) Revoke(ctx context.Context, tenantID string, tokenID string) error {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 
-	rec := store.byID[tokenID]
 	store.cleanupExpiredLocked(store.now().Unix())
+	rec := store.byID[tokenID]
 	if rec == nil {
 		return fmt.Errorf("refresh_store.revoke.memory: %w", ErrRefreshTokenNotFound)
 	}
@@ -152,7 +172,7 @@ func (store *MemoryRefreshTokenStore) Revoke(ctx context.Context, tenantID strin
 	if rec.RevokedAtUnix != 0 {
 		return fmt.Errorf("refresh_store.revoke.memory: %w", ErrRefreshTokenAlreadyRevoked)
 	}
-	rec.RevokedAtUnix = store.now().UTC().Unix()
+	store.revokeFamily(rec, store.now().UTC().Unix())
 	return nil
 }
 

@@ -175,6 +175,7 @@ The first schema migration, `202612110000_baseline_v2_2_38`, holds frozen copies
 On a new database, it makes that schema. On the production database, it runs the schema check against that schema.
 Before the first schema migration, the service drops the per-store schema versions that v2.2.38 kept in a `schema_migrations` table.
 The second schema migration removes the orphaned `deployment_migrations` table.
+The third schema migration, `202612190000_refresh_rotation`, adds `refresh_tokens.rotated_at_unix`. It keeps existing sessions and changes no row.
 A database from v2.2.38 that does not have the production schema fails the baseline check. A local database is an example.
 
 To change the schema, add a schema migration at the end of the sequence:

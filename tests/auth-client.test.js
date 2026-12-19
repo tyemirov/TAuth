@@ -85,7 +85,11 @@ async function loadAuthClient(fetchImpl, broadcastSink, options = {}) {
   }
 
   const context = {
-    navigator: { locks: { request: async (_name, operation) => operation() } },
+    navigator: {
+      locks: resolvedOptions.locks || {
+        request: async (_name, operation) => operation(),
+      },
+    },
     fetch: fetchImpl,
     console,
     setTimeout,
@@ -1262,6 +1266,84 @@ test("auth client disable account helper clears profile and broadcasts logout", 
   assertHeader(disableCall, "X-TAuth-Tenant", "tenant-alpha");
 });
 
+test("account actions name the user that the page displays", async () => {
+  const profile = {
+    user_id: "displayed-user",
+    user_email: "displayed@example.com",
+    display: "Displayed User",
+    roles: ["user"],
+  };
+  const fetch = createFetchWithQueue([
+    { status: 200, body: profile },
+    { status: 200, body: profile },
+    { status: 200, body: profile },
+    { status: 200, body: { status: "accepted" } },
+    { status: 204, body: {} },
+  ]);
+  const context = await loadAuthClient(fetch, []);
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    bootstrapMode: "eager",
+  });
+
+  await context.changePassword({ currentPassword: "old", newPassword: "new" });
+  await context.unlinkAccountIdentity({ provider: "google", providerId: "subject" });
+  await context.startPasswordLink({ email: "second@example.com", password: "new" });
+  await context.disableAccount();
+
+  const [session, change, unlink, link, disable] = fetch.calls;
+  for (const call of [change, unlink, disable]) {
+    assertHeader(call, "X-TAuth-Expected-User", "displayed-user");
+  }
+  for (const call of [session, link]) {
+    assertMissingHeader(call, "X-TAuth-Expected-User");
+  }
+});
+
+test("account actions omit the expected user without a profile", async () => {
+  const fetch = createFetchWithQueue([{ status: 204, body: {} }]);
+  const context = await loadAuthClient(fetch, []);
+  await context.initAuthClient({ baseUrl: "https://auth.example.com" });
+
+  await context.disableAccount();
+
+  assertMissingHeader(fetch.calls[0], "X-TAuth-Expected-User");
+});
+
+test("an expected user mismatch rejects the action and keeps the profile", async () => {
+  const profile = {
+    user_id: "displayed-user",
+    user_email: "displayed@example.com",
+    display: "Displayed User",
+    roles: ["user"],
+  };
+  const mismatch = { status: 412, body: { error: "expected_user_mismatch" } };
+  const fetch = createFetchWithQueue([
+    { status: 200, body: profile },
+    mismatch,
+    mismatch,
+    mismatch,
+  ]);
+  const events = [];
+  const context = await loadAuthClient(fetch, events);
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    bootstrapMode: "eager",
+  });
+  events.length = 0;
+
+  for (const action of [
+    () => context.changePassword({ currentPassword: "old", newPassword: "new" }),
+    () => context.unlinkAccountIdentity({ provider: "google", providerId: "subject" }),
+    () => context.disableAccount(),
+  ]) {
+    await assert.rejects(action, /^Error: expected_user_mismatch$/);
+  }
+  assert.deepEqual(context.getCurrentUser(), profile);
+  assert.equal(context.getAuthState(), "authenticated");
+  assert.deepEqual(events, []);
+});
+
 test("auth client exchange helper surfaces server error codes", async () => {
   const profile = {
     user_id: "exchange-error-user",
@@ -1545,4 +1627,110 @@ test("auth client clears state on logged_out broadcast", async () => {
   assert.equal(unauthenticatedCount, 1);
   assert.equal(context.getCurrentUser(), null);
   assert.equal(fetch.calls.length, 1);
+});
+
+function createQueuedLocks() {
+  const tails = new Map();
+  return {
+    request(name, operation) {
+      const previous = tails.get(name) || Promise.resolve();
+      const result = previous.then(operation);
+      tails.set(name, result.catch(() => {}));
+      return result;
+    },
+  };
+}
+
+const googleCredentialInput = { credential: "google-token", nonceToken: "nonce" };
+const challengeInput = { token: "challenge-token" };
+const newPasswordInput = { token: "challenge-token", password: "new-password-123" };
+
+for (const [helperName, input, requestPath] of [
+  ["exchangeGoogleCredential", googleCredentialInput, "/auth/google"],
+  [
+    "exchangePasswordCredential",
+    { email: "user@example.com", password: "password-123" },
+    "/auth/password/login",
+  ],
+  ["verifyPasswordEmail", challengeInput, "/auth/password/verify-email"],
+  ["completePasswordReset", newPasswordInput, "/auth/password/reset/complete"],
+  ["acceptPasswordInvitation", newPasswordInput, "/auth/password/invitation-acceptances"],
+  [
+    "changePassword",
+    { currentPassword: "password-123", newPassword: "new-password-123" },
+    "/auth/account/password/change",
+  ],
+  ["verifyPasswordLink", challengeInput, "/auth/account/password/link/verify"],
+  ["linkGoogleCredential", googleCredentialInput, "/auth/account/google/link"],
+  [
+    "unlinkAccountIdentity",
+    { provider: "password", providerId: "user@example.com" },
+    "/auth/account/unlink",
+  ],
+  ["disableAccount", undefined, "/auth/account/disable"],
+  ["logout", undefined, "/auth/logout"],
+]) {
+  test(`${helperName} waits for a refresh in another tab`, async () => {
+    const locks = createQueuedLocks();
+    const initOptions = {
+      baseUrl: "https://auth.example.com",
+      tenantId: "tenant",
+      bootstrapMode: "passive",
+      onAuthenticated() {},
+      onUnauthenticated() {},
+    };
+    let finishRefresh;
+    const refreshResponse = new Promise((resolve) => {
+      finishRefresh = () => resolve(createResponse(204, null));
+    });
+    const refreshingFetch = createFetchWithQueue([
+      { status: 401, body: null },
+      () => refreshResponse,
+      { status: 200, body: {} },
+    ]);
+    const changingFetch = createFetchWithQueue([
+      { status: 200, body: { user_id: "second-user" } },
+    ]);
+    const refreshingTab = await loadAuthClient(refreshingFetch, null, { locks });
+    const changingTab = await loadAuthClient(changingFetch, null, { locks });
+    await refreshingTab.initAuthClient(initOptions);
+    await changingTab.initAuthClient(initOptions);
+
+    const apiResult = refreshingTab.apiFetch("https://api.example.com/data");
+    await new Promise(setImmediate);
+    assert.equal(refreshingFetch.calls.length, 2);
+
+    const changeResult = changingTab[helperName](input);
+    await new Promise(setImmediate);
+    assert.equal(changingFetch.calls.length, 0);
+
+    finishRefresh();
+    await Promise.all([apiResult, changeResult]);
+    assert.deepEqual(
+      changingFetch.calls.map((call) => call.url),
+      [`https://auth.example.com${requestPath}`],
+    );
+  });
+}
+
+test("logout clears the profile and releases the lock after a network failure", async () => {
+  const locks = createQueuedLocks();
+  const fetch = createFetchWithQueue([
+    () => {
+      throw new Error("offline");
+    },
+    { status: 200, body: { user_id: "user" } },
+  ]);
+  const context = await loadAuthClient(fetch, null, { locks });
+  await context.initAuthClient({
+    baseUrl: "https://auth.example.com",
+    tenantId: "tenant",
+    bootstrapMode: "passive",
+    onAuthenticated() {},
+    onUnauthenticated() {},
+  });
+  await context.logout();
+  assert.equal(context.getCurrentUser(), null);
+  await context.exchangeGoogleCredential(googleCredentialInput);
+  assert.equal(fetch.calls.length, 2);
 });

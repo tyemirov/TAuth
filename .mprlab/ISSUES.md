@@ -171,6 +171,42 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Improvements
 
+- [x] [I245] (P1) {I242} Serialize session changes with refresh in `tauth.js`
+  A refresh response that arrived after a logout or a new sign-in restored the cookie of the earlier session. The refresh overlap made this more likely, because a second refresh also receives a session cookie.
+  Decision (December 2026): The user chose to run sign-in and sign-out under the refresh lock.
+  Resolution: Google and password sign-in, email verification, password reset completion, invitation acceptance, password change, password and Google linking, unlinking, disablement, and logout use the lock that session reads and refreshes use. Tabs on other origins and redirect sign-in stay outside the lock.
+  Validation: The 11 lock tests in `tests/auth-client.test.js` failed without the lock and pass with it. `make test-js` and `make verify-js` passed. `make ci` did not run. No release, publication, or deployment ran.
+  Changed files: `web/tauth.js`, `tests/auth-client.test.js`, `docs/authentication-limits.md`, `docs/usage.md`, and `CHANGELOG.md`.
+
+- [!] [I243] (P1) {I241} Require the expected user on password change, unlink, and disable
+  The user decided that `X-TAuth-Expected-User` becomes required on `POST /auth/account/password/change`, `/unlink`, and `/disable`. Without the header, these requests can still act on the account of another browser user.
+  Blocked: mpr-ui and the Kamu app do not send the header. Enforcement would reject their requests. Both need a released version that sends it, and installed Kamu versions need an update.
+  Requirements: A request to one of the three routes without the header returns 428 Precondition Required with `{"error":"expected_user_required"}` and changes no account, session, or cookie. A missing session still returns 401 first. An empty, repeated, or different value still returns 412 with `expected_user_mismatch`. The header stays optional on the other `/auth/account` routes. `web/tauth.js` reports a missing profile before it sends one of these requests.
+  Deliverables: The server check, HTTP tests for the three routes, the updated `web/tauth.js` behavior, and the updated OpenAPI, usage guide, architecture, and changelog. Announce the requirement to customers who call these routes without `tauth.js` before the release.
+
+- [x] [I244] (P1) {I241} Send the expected user from `tauth.js` account actions
+  The public browser helper did not name the displayed user, so its password change, unlink, and disable requests did not use the I241 protection.
+  Resolution: `changePassword`, `unlinkAccountIdentity`, and `disableAccount` send the `user_id` of the loaded profile in `X-TAuth-Expected-User`. A mismatch rejects with `expected_user_mismatch` and keeps the profile. Without a loaded profile, the helper sends no header.
+  Delivery order: Deploy the TAuth API before the helper. An older API does not permit the header in CORS preflight, so the browser blocks these three actions.
+  Validation: The header test in `tests/auth-client.test.js` failed before the change and passes after it. `make test-js` and `make verify-js` passed. `make ci` did not run. No release, publication, or deployment ran.
+  Changed files: `web/tauth.js`, `tests/auth-client.test.js`, `docs/usage.md`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
+
+- [x] [I242] (P1) Accept the previous refresh token for a short overlap
+  Any second use of a rotated refresh token revoked its family. Tabs on different origins that share a TAuth session cannot share a browser lock, so two simultaneous refreshes signed the user out.
+  Decision (December 2026): The user selected a 10-second window without a limit on reuse inside it. A stolen token also works during the window.
+  Requirements: Inside the window, the immediately previous token renews only the session cookie. Other reuse and older ancestors revoke the family. A revoked token never qualifies. Both stores and both routes use one contract. OAuth refresh tokens do not change.
+  Resolution: The `rotated_at_unix` column separates rotation from revocation. The store decides the overlap under the family lock and requires an active, unused successor. `Revoke` now ends the whole family, because a logout can address a token that another tab rotated a moment earlier. Every revocation and purge takes the refresh capacity lock before the family rows, so it cannot deadlock with a logout on PostgreSQL and it also revokes a concurrent successor. The window starts after the rotation has its locks. Schema migration `202612190000_refresh_rotation` adds the column and leaves tokens from earlier releases revoked.
+  Validation: The `TestRefreshOverlap` tests and `TestSecurityConcurrentRefreshKeepsOneSession` failed before the change and pass after it. They cover concurrent rotation, window expiry, older ancestors, logout, user revocation, and tenant suspension on the memory and SQLite stores. The store tests also passed five times with the race detector on PostgreSQL 18.7, selected with `TAUTH_TEST_POSTGRES_URL`. The `TestRefreshRevocation` tests, `TestRefreshOverlapStartsAfterLockWait`, and `TestMemoryRefreshTokenStoreRevokesExpiredToken` reproduced four review defects before their fixes and pass after them. All Go tests, `make test-js`, and `make lint` passed. `make ci` did not run. No release, publication, or deployment ran.
+  Changed files: `internal/authkit/refresh_overlap.go`, `internal/authkit/refresh_errors.go`, `internal/authkit/database_refresh_store.go`, `internal/authkit/memory_refresh_store.go`, `internal/authkit/stores.go`, `internal/authkit/routes.go`, `internal/databaseschema/databaseschema.go`, their tests, `docs/authentication-limits.md`, `docs/usage.md`, `docs/deployment.md`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
+
+- [x] [I241] (P1) Let clients state the expected user for account actions
+  Account requests act on the account of the shared session cookie. Another browser tab can replace the signed-in user between the client's check and the request, so a password change, unlink, or disable can reach the wrong account. A browser lock cannot cover tabs on other origins or the gap between check and action.
+  Requirements: A client can name the user it expects. TAuth compares that user with the authenticated session of the same request and rejects a mismatch without any account change. CORS preflight permits the transport.
+  Resolution: `X-TAuth-Expected-User` carries the public user ID. Every route under `/auth/account` returns 412 with `expected_user_mismatch` when the header names another user, is empty, or is repeated. A repeated erasure request with a known status key keeps its recovery behavior. The header is optional, so `web/tauth.js`, the console, mpr-ui, and mobile clients continue to work without it.
+  Decision (December 2026): The header becomes required on password change, unlink, and disable. I243 turns on enforcement after the clients send it.
+  Validation: `TestExpectedUserMismatchChangesNoAccount` and `TestExpectedUserHeaderPassesPreflight` failed before the change. The password change and disable requests reached the wrong account. Both pass after the change. `make test-authkit`, `make test-js`, `make lint`, and the `cmd/server`, `internal/web`, `internal/oauthserver`, and `internal/controlplane` tests passed. `make ci` did not run. No release, publication, or deployment ran.
+  Changed files: `internal/authkit/expected_user.go`, `internal/authkit/routes.go`, `internal/authkit/account_erasure.go`, `internal/web/cors.go`, `internal/authkit/expected_user_http_test.go`, `cmd/server/expected_user_cors_test.go`, `docs/openapi.yaml`, `docs/usage.md`, `docs/account-lifecycle.md`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
+
 - [x] [I240] {I231,I232} Prevent avoidable tenant console errors
   The console let an owner enter values that TAuth then refused. With a stored Return URL and an empty customer API origin, the Apple form accepted an Android return address, the save failed, and the value was lost on return.
   Requirements: If a control has a prerequisite, the console disables it and names the field to complete. The console does not send an edit that it can recognize as incomplete or in conflict with another setting. TAuth still validates every change.
