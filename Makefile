@@ -7,8 +7,13 @@ INEFFASSIGN ?= ineffassign
 GO_TAGS ?= nodynamic,webp_encoder
 GO_TEST_FLAGS ?=
 
+# Installs the Chrome version that the locked Puppeteer package requires. An installed version needs no download.
+.PHONY: install-browser
+install-browser:
+	npm exec --no -- puppeteer browsers install chrome
+
 .PHONY: test-local-lifecycle
-test-local-lifecycle:
+test-local-lifecycle: install-browser
 	bash tests/local-lifecycle.sh
 
 .PHONY: ci format lint test-go test-js test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime
@@ -36,7 +41,7 @@ lint: lint-test-fixture
 	$(STATICCHECK) -tags $(GO_TAGS) ./...
 	$(INEFFASSIGN) ./...
 
-test-go:
+test-go: install-browser
 	$(GO) test $(GO_TEST_FLAGS) ./...
 
 .PHONY: test-console
@@ -62,7 +67,7 @@ test-oauth-login-go:
 test-oauth-consent:
 	$(GO) test -race ./internal/oauthserver -run '^TestOAuthConsent' -count=1
 
-test-oauth-login-browser:
+test-oauth-login-browser: install-browser
 	node --test tests/oauth-authorization.browser.test.js
 
 .PHONY: test-github-http test-github-config test-github-oauth test-github-browser
@@ -76,7 +81,7 @@ test-github-config:
 test-github-oauth:
 	$(GO) test ./internal/oauthserver ./pkg/oauthvalidator -run GitHub -count=1
 
-test-github-browser:
+test-github-browser: install-browser
 	node --test tests/github*.test.js
 
 .PHONY: test-github-browser-server test-github-oauth-browser-server
@@ -86,7 +91,7 @@ test-github-oauth-browser-server:
 test-github-browser-server:
 	$(GO) test ./internal/authkit -run '^TestGitHubBrowserFixture$$' -count=1 -timeout=5m -v
 
-test-js:
+test-js: install-browser
 	npm test
 
 .PHONY: verify-js
@@ -116,7 +121,7 @@ test-apple-callback-cors:
 	$(GO) test ./cmd/server -run '^TestRunServerAppleCallbackCORS$$' -count=1
 
 .PHONY: test-console-browser
-test-console-browser:
+test-console-browser: install-browser
 	TAUTH_CONSOLE_BROWSER=1 $(GO) test ./cmd/server -run '^TestConsole(BrowserWorkspace|OwnerSignInBrowser)$$' -count=1 -v
 
 .PHONY: format-console test-console-pages
@@ -139,7 +144,7 @@ test-application-subject:
 	$(GO) test ./internal/authkit -run ApplicationSubject -count=1 -v
 
 .PHONY: test-authkit
-test-authkit:
+test-authkit: install-browser
 	$(GO) test ./internal/authkit -count=1
 
 .PHONY: format-application-subject
