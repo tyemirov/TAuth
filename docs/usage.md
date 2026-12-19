@@ -222,6 +222,7 @@ async function handleLogoutClick() {
 
 The helper:
 
+- Waits for a session read or refresh that is in progress in a tab of the same origin.
 - Calls `POST /auth/logout` to revoke the refresh token.
 - Clears local profile state.
 - Broadcasts `"logged_out"` to other tabs.
@@ -1130,13 +1131,17 @@ To bind a request to one user, send `X-TAuth-Expected-User` with the `user_id` t
 The server compares the header with the authenticated session of the same request.
 If the session belongs to another user, the server returns `412` with `{"error":"expected_user_mismatch"}`. The account, sessions, and cookies stay unchanged.
 
-- The header is optional. Without it, the request acts on the account of the current session.
+- The header is currently optional. Without it, the request acts on the account of the current session.
+- A later release will require it on password change, unlink, and disable. Send it on those requests now.
 - Send the header once. An empty or repeated header returns `412`.
 - The header applies to `/auth/account` and every `/auth/account/*` endpoint. CORS preflight permits it for allowed origins.
 - A request without a valid session returns `401` before this comparison.
 - A repeated `DELETE /auth/account` with a known status key returns its existing operation without this comparison.
 
-After `412`, read `GET /auth/session` and ask the user to confirm the action again. The `tauth.js` helper does not send this header.
+After `412`, read `GET /auth/session` and ask the user to confirm the action again.
+The `tauth.js` helper sends the `user_id` from `getCurrentUser()` with `changePassword`, `unlinkAccountIdentity`, and `disableAccount`.
+After `412`, these helpers reject with the error message `expected_user_mismatch` and keep the displayed profile.
+Without a loaded profile, the helper sends no header. Restore the session before you offer these actions.
 
 Common account errors include `403 account_not_active`, `403 account_disabled`, `409 last_identity`, `409 account_exists`, and `401 invalid_challenge`.
 

@@ -88,6 +88,9 @@ OAuth refresh tokens have no overlap. Reuse of a rotated OAuth refresh token rev
 
 The bundled client uses Web Locks to coordinate tabs
 from the same origin. It requires a secure browser context with Web Locks.
+Session reads, refreshes, sign-in requests, account actions that replace or end the session, and logout share one lock.
+A late refresh response in one tab therefore cannot undo a logout or replace a new session from another tab.
+The lock does not cover tabs on other origins, redirect sign-in through GitHub or Apple, or requests that do not use the bundled client.
 
 Apple browser login uses a separate host-only, secure
 cookie for each transaction. The callback requires this cookie with the signed
