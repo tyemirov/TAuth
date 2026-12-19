@@ -71,6 +71,10 @@ are public integration surfaces.
 These endpoints are implemented only by the TAuth backend at `tauth-api.mprlab.com`. The backend registers no static asset routes, so `GET /tauth.js` returns `404 Not Found`.
 Consuming applications load the sole public helper from `https://tauth.mprlab.com/tauth.js`; demo pages live under `examples/` and are hosted separately for local development.
 
+Requests under `/auth/account` can name the intended user in `X-TAuth-Expected-User`.
+`RequireSession` authenticates the session first. The next handler compares the header with the user ID in those session claims and returns `412 expected_user_mismatch` before any account write.
+Account erasure makes the same comparison before it creates an operation. The [usage guide](docs/usage.md#62j-authenticated-account-endpoints) defines the client contract.
+
 Account disablement starts in `disabling` before credential revocation.
 This state blocks OAuth authorization, token exchanges, and reactivation.
 It revokes application refresh sessions, OAuth consent grants, and OAuth refresh-token families, and removes outstanding authorization codes.
@@ -85,7 +89,7 @@ Existing OAuth access tokens remain valid until expiry.
 - `app_session`: short-lived JWT access token (`HttpOnly`, `Secure`, `SameSite` strict by default).
 - `app_refresh`: long-lived opaque refresh token (`HttpOnly`, `Secure`, `Path=/auth`).
 
-The access cookie authenticates `/me` and downstream protected routes. When `/auth/session` or `/auth/refresh` renews the session, both routes use the same atomic rotation. Logout revokes the addressed refresh credential. See [authentication limits](docs/authentication-limits.md).
+The access cookie authenticates `/me` and downstream protected routes. When `/auth/session` or `/auth/refresh` renews the session, both routes use the same atomic rotation. For 10 seconds after a rotation, the immediately previous refresh token renews only the access cookie. Logout revokes the refresh-token family of the addressed credential. See [authentication limits](docs/authentication-limits.md).
 
 ### 3.3 Google Sign-In exchange (web popup)
 
@@ -325,7 +329,7 @@ outside this authorization-server contract.
 ### 4.5 Interfaces and extension points
 
 - `UserStore` updates profiles by tenant and internal account ID and reads them by tenant and public user ID.
-- `RefreshTokenStore` issues refresh tokens. Rotation consumes the parent and creates at most one successor. Reuse revokes the family.
+- `RefreshTokenStore` issues refresh tokens. Rotation consumes the parent and creates at most one successor. A repeated rotation inside the 10-second overlap returns `ErrRefreshTokenOverlap` and creates no token. Other reuse revokes the family. `Revoke` ends the whole family.
 - `PasswordCredentialStore` stores password hashes separately from refresh tokens and returns profiles for the shared session finalizer.
 - `AccountManagementStore` owns the public user ID, internal account ID, provider bindings, challenges, and account lifecycle. Account disablement uses separate begin and complete operations so it can resume after a revocation failure.
 
@@ -491,7 +495,7 @@ Tenant resolution & runtime:
 ## 6. Persistence Model
 
 GORM manages the persisted models and applies the current schema at startup.
-`refresh_tokens` stores a SHA-256 digest of the opaque refresh token and the previous token ID. Each rotation links the successor to its consumed parent. See [the refresh store model](internal/authkit/database_refresh_store.go).
+`refresh_tokens` stores a SHA-256 digest of the opaque refresh token and the previous token ID. Each rotation links the successor to its consumed parent. `rotated_at_unix` records a rotation, and `revoked_at_unix` records a revocation. Only a rotated, unrevoked token can overlap its successor. Releases before this column recorded both events as a revocation, so tokens that they rotated stay revoked. See [the refresh store model](internal/authkit/database_refresh_store.go).
 
 `password_credentials` keys password hashes and their account associations by tenant and normalized email. TAuth writes salted Argon2id hashes and verifies both Argon2id and stored bcrypt hashes. Recovery of a database with Argon2id credentials requires a runtime that supports their encoding. `accounts` owns the account state and explicit display-name override. `account_identities` binds each verified provider subject to its tenant account. See [the user store models](internal/authkit/database_user_store.go).
 
