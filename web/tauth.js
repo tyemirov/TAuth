@@ -496,6 +496,7 @@
   }
 
   var tenantHeaderName = "X-TAuth-Tenant";
+  var expectedUserHeaderName = "X-TAuth-Expected-User";
   var broadcastChannelName = "auth";
   var broadcastEventRefreshed = "refreshed";
   var broadcastEventLoggedOut = "logged_out";
@@ -730,15 +731,17 @@
    * @param {Record<string, unknown>} body
    * @param {string} failureCode
    * @param {string} invalidCode
+   * @param {Record<string, string>=} additionalHeaders
    * @returns {Promise<Record<string, unknown>>}
    */
-  async function postJson(requestUrl, body, failureCode, invalidCode) {
+  async function postJson(requestUrl, body, failureCode, invalidCode, additionalHeaders) {
     var response = await fetch(requestUrl, {
       method: "POST",
       credentials: "include",
       headers: withTenantHeader({
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
+        ...additionalHeaders,
       }),
       body: JSON.stringify(body),
     });
@@ -758,6 +761,33 @@
       throw new Error(invalidCode);
     }
     return /** @type {Record<string, unknown>} */ (payload);
+  }
+
+  /**
+   * Sends a request that replaces the session, after any refresh that is in progress.
+   * @param {string} requestUrl
+   * @param {Record<string, unknown>} body
+   * @param {string} failureCode
+   * @param {string} invalidCode
+   * @param {Record<string, string>=} additionalHeaders
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  function postSessionJson(requestUrl, body, failureCode, invalidCode, additionalHeaders) {
+    return withSessionRecoveryLock(function postInsideLock() {
+      return postJson(requestUrl, body, failureCode, invalidCode, additionalHeaders);
+    });
+  }
+
+  /**
+   * Sends a request that replaces or ends the session, after any refresh that is in progress.
+   * @param {string} requestUrl
+   * @param {RequestInit} requestOptions
+   * @returns {Promise<Response>}
+   */
+  function fetchSessionChange(requestUrl, requestOptions) {
+    return withSessionRecoveryLock(function fetchInsideLock() {
+      return fetch(requestUrl, requestOptions);
+    });
   }
 
   var nonceRetryDelaysMilliseconds = Object.freeze([250, 500, 1000]);
@@ -849,7 +879,7 @@
   async function exchangeGoogleCredential(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizeGoogleCredentialInput(input);
-    var response = await fetch(endpoints.googleUrl, {
+    var response = await fetchSessionChange(endpoints.googleUrl, {
       method: "POST",
       credentials: "include",
       headers: withTenantHeader({
@@ -942,7 +972,7 @@
   async function exchangePasswordCredential(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizePasswordCredentialInput(input);
-    var response = await fetch(endpoints.passwordUrl, {
+    var response = await fetchSessionChange(endpoints.passwordUrl, {
       method: "POST",
       credentials: "include",
       headers: withTenantHeader({
@@ -1001,7 +1031,7 @@
   async function verifyPasswordEmail(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizeChallengeTokenInput(input);
-    var payload = await postJson(
+    var payload = await postSessionJson(
       endpoints.passwordVerifyEmailUrl,
       { token: normalized.token },
       "tauth.password_verify_failed",
@@ -1033,7 +1063,7 @@
   async function completePasswordReset(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizePasswordResetCompleteInput(input);
-    var payload = await postJson(
+    var payload = await postSessionJson(
       endpoints.passwordResetCompleteUrl,
       { token: normalized.token, password: normalized.password },
       "tauth.password_reset_complete_failed",
@@ -1050,7 +1080,7 @@
   async function acceptPasswordInvitation(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizePasswordResetCompleteInput(input);
-    var payload = await postJson(
+    var payload = await postSessionJson(
       endpoints.passwordInvitationAcceptanceUrl,
       { token: normalized.token, password: normalized.password },
       "tauth.password_invitation_accept_failed",
@@ -1067,7 +1097,7 @@
   async function changePassword(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizePasswordChangeInput(input);
-    var payload = await postJson(
+    var payload = await postSessionJson(
       endpoints.passwordChangeUrl,
       {
         current_password: normalized.currentPassword,
@@ -1075,6 +1105,7 @@
       },
       "tauth.password_change_failed",
       "tauth.password_change_invalid",
+      expectedUserHeaders(),
     );
     applyAuthenticatedProfile(payload);
     return payload;
@@ -1107,7 +1138,7 @@
   async function verifyPasswordLink(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizeChallengeTokenInput(input);
-    var payload = await postJson(
+    var payload = await postSessionJson(
       endpoints.passwordLinkVerifyUrl,
       { token: normalized.token },
       "tauth.password_link_verify_failed",
@@ -1124,7 +1155,7 @@
   async function linkGoogleCredential(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizeGoogleCredentialInput(input);
-    var payload = await postJson(
+    var payload = await postSessionJson(
       endpoints.googleLinkUrl,
       {
         google_id_token: normalized.credential,
@@ -1144,7 +1175,7 @@
   async function unlinkAccountIdentity(input) {
     var endpoints = getAuthEndpoints();
     var normalized = normalizeAccountUnlinkInput(input);
-    var payload = await postJson(
+    var payload = await postSessionJson(
       endpoints.accountUnlinkUrl,
       {
         provider: normalized.provider,
@@ -1152,6 +1183,7 @@
       },
       "tauth.account_unlink_failed",
       "tauth.account_unlink_invalid",
+      expectedUserHeaders(),
     );
     applyAuthenticatedProfile(payload);
     return payload;
@@ -1162,10 +1194,13 @@
    */
   async function disableAccount() {
     var endpoints = getAuthEndpoints();
-    var response = await fetch(endpoints.accountDisableUrl, {
+    var response = await fetchSessionChange(endpoints.accountDisableUrl, {
       method: "POST",
       credentials: "include",
-      headers: withTenantHeader({ "X-Requested-With": "XMLHttpRequest" }),
+      headers: withTenantHeader({
+        "X-Requested-With": "XMLHttpRequest",
+        ...expectedUserHeaders(),
+      }),
     });
     if (!response.ok && response.status !== 204) {
       var payload = await readJsonOrThrow(
@@ -1374,6 +1409,21 @@
       combined[tenantHeaderName] = tenantValue;
     }
     return combined;
+  }
+
+  /**
+   * Names the user that the page displays, so TAuth rejects the action when another tab has
+   * replaced the session.
+   * @returns {Record<string, string>}
+   */
+  function expectedUserHeaders() {
+    /** @type {Record<string, string>} */
+    var headers = {};
+    var profile = runtime.userProfile;
+    if (profile && typeof profile.user_id === "string" && profile.user_id) {
+      headers[expectedUserHeaderName] = profile.user_id;
+    }
+    return headers;
   }
 
   /**
@@ -1606,18 +1656,20 @@
    */
   async function logout() {
     var options = requireOptions();
-    try {
-      await fetch(
-        joinUrl(options.baseUrl, options.logoutEndpoint),
-        {
-          method: "POST",
-          credentials: "include",
-          headers: withTenantHeader({ "X-Requested-With": "XMLHttpRequest" }),
-        },
-      );
-    } catch (ignore) {
-      void ignore;
-    }
+    await withSessionRecoveryLock(async function logoutInsideLock() {
+      try {
+        await fetch(
+          joinUrl(options.baseUrl, options.logoutEndpoint),
+          {
+            method: "POST",
+            credentials: "include",
+            headers: withTenantHeader({ "X-Requested-With": "XMLHttpRequest" }),
+          },
+        );
+      } catch (ignore) {
+        void ignore;
+      }
+    });
     applyUnauthenticated();
     broadcast(broadcastEventLoggedOut);
   }
