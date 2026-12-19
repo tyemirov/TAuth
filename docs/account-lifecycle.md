@@ -8,6 +8,9 @@ The tenant must configure Pingwin for email challenges.
 The [usage guide](usage.md#55-emailpassword-accounts) defines signup and credential operations.
 These operations do not manage console owner accounts.
 
+A client can send `X-TAuth-Expected-User` to reject a request when the session belongs to another user.
+The [account endpoint guide](usage.md#62j-authenticated-account-endpoints) defines this precondition.
+
 ## Disablement
 
 TAuth rejects OAuth authorization and token exchanges for accounts in

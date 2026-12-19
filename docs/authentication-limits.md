@@ -74,8 +74,17 @@ retain 1,000 credentials, including revoked credentials, with at most 20 active.
 Creation removes credentials revoked more than 30 days ago and their receipts.
 
 Refresh-token rotation consumes a parent and inserts its successor atomically.
-Reuse revokes the refresh-token family. Clients must serialize refresh requests, including
-session refresh requests.
+For 10 seconds after a rotation, TAuth still accepts the immediately previous refresh token, without a limit on repeated use.
+Each such response sets a new session cookie. It sets no refresh cookie and keeps the family active.
+This overlap applies to `GET /auth/session` and `POST /auth/refresh`. It lets two tabs send the same refresh token without a sign-out.
+
+The overlap requires that the successor is active and has not rotated.
+Any other reuse revokes the refresh-token family: reuse after 10 seconds, or use of an older ancestor.
+Logout, password change, unlinking, account disablement, tenant suspension, and family revocation end the overlap immediately.
+
+A stolen refresh token also works during the overlap. It can get session cookies that last for the tenant session lifetime, and that use does not revoke the family.
+Clients should still serialize refresh requests, because a request that arrives after the overlap ends the session.
+OAuth refresh tokens have no overlap. Reuse of a rotated OAuth refresh token revokes its family and consent grant.
 
 The bundled client uses Web Locks to coordinate tabs
 from the same origin. It requires a secure browser context with Web Locks.

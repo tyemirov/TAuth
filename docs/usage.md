@@ -97,7 +97,7 @@ TAuth works with two cookies:
   - Sent with all requests under the configured cookie domain.
 - `app_refresh` – opaque refresh token.
   - `HttpOnly`, `Secure`, `Path=/auth`.
-  - Rotated on `/auth/refresh` and revoked on `/auth/logout`.
+  - Rotated on `/auth/refresh` and revoked on `/auth/logout`. The previous token stays usable for 10 seconds to renew `app_session`.
 
 Your product should:
 
@@ -1125,6 +1125,19 @@ The server resolves the public session subject through its tenant-scoped stored 
 | `POST` | `/auth/account/unlink` | `{ "provider": "password|google|apple", "provider_id": "..." }` | `200` profile, refresh sessions revoked and reissued |
 | `POST` | `/auth/account/disable` | empty body | `204 No Content`, cookies cleared and refresh sessions revoked |
 
+Browser tabs share the session cookie, so another tab can replace the signed-in user before an account request arrives.
+To bind a request to one user, send `X-TAuth-Expected-User` with the `user_id` that your page displays.
+The server compares the header with the authenticated session of the same request.
+If the session belongs to another user, the server returns `412` with `{"error":"expected_user_mismatch"}`. The account, sessions, and cookies stay unchanged.
+
+- The header is optional. Without it, the request acts on the account of the current session.
+- Send the header once. An empty or repeated header returns `412`.
+- The header applies to `/auth/account` and every `/auth/account/*` endpoint. CORS preflight permits it for allowed origins.
+- A request without a valid session returns `401` before this comparison.
+- A repeated `DELETE /auth/account` with a known status key returns its existing operation without this comparison.
+
+After `412`, read `GET /auth/session` and ask the user to confirm the action again. The `tauth.js` helper does not send this header.
+
 Common account errors include `403 account_not_active`, `403 account_disabled`, `409 last_identity`, `409 account_exists`, and `401 invalid_challenge`.
 
 The disable endpoint first records `disabling` state, which blocks account access
@@ -1141,7 +1154,7 @@ when the OAuth issuer is disabled. Startup fails if this revocation cannot finis
 Returns the current browser session profile for startup/bootstrap without using 401 as an expected signed-out signal.
 
 - **Auth**: optional `app_session` and `app_refresh` cookies.
-- **Response**: `200 OK` with the same profile payload as `/me` when the session is valid or refresh-restorable. Sets rotated cookies if the refresh cookie restores the session.
+- **Response**: `200 OK` with the same profile payload as `/me` when the session is valid or refresh-restorable. Sets rotated cookies if the refresh cookie restores the session. Sets only `app_session` during the [refresh overlap](#65-post-authrefresh).
 - **Anonymous response**: `204 No Content` when no valid session can be restored.
 - **Errors**: `5xx` only for unexpected server/store failures.
 
@@ -1178,6 +1191,8 @@ Rotates the refresh token and mints a new access cookie.
 - **Auth**: requires a valid `app_refresh` cookie.
 - **Request body**: empty.
 - **Response**: `204 No Content` on success. Sets new `app_session` and `app_refresh` cookies.
+- **Overlap**: for 10 seconds after a rotation, the immediately previous refresh token returns the same `204 No Content` and sets only `app_session`. Keep the `app_refresh` cookie from the rotation.
+- **Errors**: `401` when the refresh cookie is missing, expired, revoked, or reused outside the overlap. Such reuse revokes the session's refresh-token family. See [authentication limits](authentication-limits.md).
 
 After a successful refresh, call `/me` again or rely on `tauth.js` to hydrate the profile.
 
