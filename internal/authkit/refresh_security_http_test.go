@@ -23,7 +23,7 @@ func (store *synchronizedRefreshValidation) Validate(ctx context.Context, tenant
 	return user, token, expiry, err
 }
 
-func TestSecurityConcurrentRefreshConsumesOnce(t *testing.T) {
+func TestSecurityConcurrentRefreshKeepsOneSession(t *testing.T) {
 	for _, backend := range []string{"memory", "database"} {
 		for _, path := range []string{"/auth/session", "/auth/refresh"} {
 			t.Run(backend+path, func(t *testing.T) {
@@ -84,7 +84,7 @@ func TestSecurityConcurrentRefreshConsumesOnce(t *testing.T) {
 						responses <- response
 					}()
 				}
-				successes := 0
+				rotations := 0
 				var successor string
 				for index := 0; index < 2; index++ {
 					select {
@@ -92,20 +92,21 @@ func TestSecurityConcurrentRefreshConsumesOnce(t *testing.T) {
 						t.Fatal(err)
 					case response := <-responses:
 						response.Body.Close()
-						next := captureAuthCookies(authCookieState{}, response.Cookies(), config).refresh
-						if next != "" {
-							successes++
-							successor = next
-						} else if response.StatusCode != http.StatusUnauthorized && response.StatusCode != http.StatusNoContent {
-							t.Fatalf("unexpected rejection: %d", response.StatusCode)
+						cookies := captureAuthCookies(authCookieState{}, response.Cookies(), config)
+						if cookies.session == "" {
+							t.Errorf("concurrent refresh lost its session: %d", response.StatusCode)
+						}
+						if cookies.refresh != "" {
+							rotations++
+							successor = cookies.refresh
 						}
 					}
 				}
-				if successes != 1 {
-					t.Fatalf("one rotation must succeed, got %d", successes)
+				if rotations != 1 {
+					t.Fatalf("one rotation must succeed, got %d", rotations)
 				}
-				if _, _, _, err := store.Validate(context.Background(), tenant, successor); err == nil {
-					t.Fatal("reused parent must revoke its successor family")
+				if _, _, _, err := store.Validate(context.Background(), tenant, successor); err != nil {
+					t.Fatalf("concurrent refresh revoked the successor: %v", err)
 				}
 			})
 		}

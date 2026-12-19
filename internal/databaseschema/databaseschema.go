@@ -17,6 +17,8 @@ import (
 const (
 	baselineMigrationID          = "202612110000_baseline_v2_2_38"
 	dropDeploymentMigrationsID   = "202612110001_drop_deployment_migrations"
+	refreshRotationID            = "202612190000_refresh_rotation"
+	refreshRotationField         = "RotatedAtUnix"
 	deploymentMigrationsTable    = "deployment_migrations"
 	legacyStoreNameColumn        = "store_name"
 	historyIDField               = "ID"
@@ -39,6 +41,7 @@ func Migrations() []*gormigrate.Migration {
 	return []*gormigrate.Migration{
 		{ID: baselineMigrationID, Migrate: migrateBaseline},
 		{ID: dropDeploymentMigrationsID, Migrate: dropDeploymentMigrations},
+		{ID: refreshRotationID, Migrate: addRefreshRotation},
 	}
 }
 
@@ -111,6 +114,19 @@ func migrateBaseline(transaction *gorm.DB) error {
 
 func dropDeploymentMigrations(transaction *gorm.DB) error {
 	return transaction.Migrator().DropTable(&baselineDeploymentMigration{})
+}
+
+// refreshRotationColumn is the column that separates a rotated refresh token from a revoked one.
+type refreshRotationColumn struct {
+	RotatedAtUnix int64 `gorm:"column:rotated_at_unix;not null;default:0"`
+}
+
+func (refreshRotationColumn) TableName() string { return baselineRefreshTokenRecord{}.TableName() }
+
+// addRefreshRotation keeps every existing row unchanged. Earlier releases recorded a rotation as a
+// revocation, so tokens that they rotated stay revoked.
+func addRefreshRotation(transaction *gorm.DB) error {
+	return transaction.Migrator().AddColumn(&refreshRotationColumn{}, refreshRotationField)
 }
 
 // hasLegacyStoreVersions reports a history table in the v2.2.38 shape: a store_name column and no

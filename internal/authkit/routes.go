@@ -463,14 +463,17 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": errorTransientCapacity})
 			return
 		}
-		if issueErr != nil || strings.TrimSpace(newOpaque) == "" {
+		overlap := errors.Is(issueErr, ErrRefreshTokenOverlap)
+		if !overlap && (issueErr != nil || strings.TrimSpace(newOpaque) == "") {
 			logAuthError("auth.session.issue_refresh", issueErr)
 			contextGin.AbortWithStatus(http.StatusInternalServerError)
 			return
 		}
 
 		writeSessionCookie(contextGin, config, sessionToken, sessionExpiresAt)
-		writeRefreshCookie(contextGin, config, newOpaque, refreshDeadline)
+		if !overlap {
+			writeRefreshCookie(contextGin, config, newOpaque, refreshDeadline)
+		}
 		contextGin.JSON(http.StatusOK, sessionProfilePayload(
 			sessionProfile.applicationUserID,
 			sessionProfile.userEmail,
@@ -1625,7 +1628,8 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": errorTransientCapacity})
 			return
 		}
-		if issueErr != nil || strings.TrimSpace(newOpaque) == "" {
+		overlap := errors.Is(issueErr, ErrRefreshTokenOverlap)
+		if !overlap && (issueErr != nil || strings.TrimSpace(newOpaque) == "") {
 			recordMetric(metricAuthRefreshFailure)
 			logAuthError("auth.refresh.issue_refresh", issueErr)
 			contextGin.AbortWithStatus(http.StatusInternalServerError)
@@ -1633,7 +1637,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 
 		writeSessionCookie(contextGin, config, sessionToken, sessionExpiresAt)
-		writeRefreshCookie(contextGin, config, newOpaque, refreshDeadline)
+		if !overlap {
+			writeRefreshCookie(contextGin, config, newOpaque, refreshDeadline)
+		}
 
 		contextGin.Status(http.StatusNoContent)
 		recordMetric(metricAuthRefreshSuccess)
@@ -1668,7 +1674,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 	})
 
 	accountRoutes := router.Group(accountProfilePath)
-	accountRoutes.Use(RequireSession(registry))
+	accountRoutes.Use(RequireSession(registry), requireExpectedUser)
 	mountAccountProfileRoute(accountRoutes, registry, accountStore, users)
 	consoleActions.mount(accountRoutes)
 	accountRoutes.POST("/password/change", func(contextGin *gin.Context) {

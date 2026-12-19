@@ -29,11 +29,31 @@ func openSchemaTestDatabase(t *testing.T) *gorm.DB {
 	return database
 }
 
-// currentBaselineModels lists the baseline tables that remain after every schema migration.
+// currentRefreshTokenRecord is the refresh token table after every schema migration.
+type currentRefreshTokenRecord struct {
+	TokenID         string `gorm:"column:token_id;primaryKey"`
+	TenantID        string `gorm:"column:tenant_id;index;not null"`
+	UserID          string `gorm:"column:user_id;index;not null"`
+	TokenHash       string `gorm:"column:token_hash;uniqueIndex;not null"`
+	ExpiresUnix     int64  `gorm:"column:expires_unix;index;index:idx_refresh_root_expiry,priority:2;not null"`
+	RevokedAtUnix   int64  `gorm:"column:revoked_at_unix;not null;default:0"`
+	PreviousTokenID string `gorm:"column:previous_token_id;index:idx_refresh_root_expiry,priority:1;not null;default:''"`
+	RootTokenID     string `gorm:"column:root_token_id;index:idx_refresh_family;not null"`
+	IssuedAtUnix    int64  `gorm:"column:issued_at_unix;not null"`
+	RotatedAtUnix   int64  `gorm:"column:rotated_at_unix;not null;default:0"`
+}
+
+func (currentRefreshTokenRecord) TableName() string { return baselineRefreshTokenRecord{}.TableName() }
+
+// currentBaselineModels lists the baseline tables as they are after every schema migration.
 func currentBaselineModels() []interface{} {
 	var models []interface{}
 	for _, model := range baselineModels() {
-		if _, orphaned := model.(*baselineDeploymentMigration); !orphaned {
+		switch model.(type) {
+		case *baselineDeploymentMigration:
+		case *baselineRefreshTokenRecord:
+			models = append(models, &currentRefreshTokenRecord{})
+		default:
 			models = append(models, model)
 		}
 	}
@@ -53,6 +73,7 @@ func seedV2238Database(t *testing.T, database *gorm.DB) {
 		&baselineOwner{ID: "owner-1", DisplayName: "Owner", ContactEmail: "owner@example.com", State: "active", CreatedAt: created},
 		&baselineTenantRecord{AppID: "app-1", ID: "tenant-1", OwnerAccountID: "owner-1", Name: "Tenant", State: "active"},
 		&baselineNonceRecord{TenantID: "tenant-1", TokenHash: "nonce-hash", ExpiresUnix: 2, IssuedAtUnix: 1},
+		&baselineRefreshTokenRecord{TokenID: "rotated-by-v2.2.38", TenantID: "tenant-1", UserID: "user-1", TokenHash: "refresh-hash", ExpiresUnix: 9, RevokedAtUnix: 7, RootTokenID: "rotated-by-v2.2.38", IssuedAtUnix: 1},
 		&baselineReceipt{ID: "import-1", SourceDigest: "digest", OwnerAccountID: "owner-1", TenantIDs: "tenant-1", CompletedAt: created},
 		&baselineDeploymentMigration{ID: "plan-1", PlanDigest: "plan", KeyID: "key", CompletedAt: created},
 	}
@@ -115,6 +136,13 @@ func TestMigrateAdoptsAV2238Database(t *testing.T) {
 	}
 	if database.Migrator().HasTable(deploymentMigrationsTable) {
 		t.Fatal("deployment_migrations remains")
+	}
+	var refresh currentRefreshTokenRecord
+	if err := database.Take(&refresh).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refresh.RevokedAtUnix != 7 || refresh.RotatedAtUnix != 0 {
+		t.Fatalf("token from an earlier release: revoked %d, rotated %d", refresh.RevokedAtUnix, refresh.RotatedAtUnix)
 	}
 	for _, model := range []interface{}{&baselineOwner{}, &baselineTenantRecord{}, &baselineNonceRecord{}, &baselineReceipt{}} {
 		if count := countRows(t, database, model); count != 1 {
