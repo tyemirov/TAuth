@@ -159,6 +159,8 @@ The guide also covers standalone startup, proxy trust, and database retention.
 | Prepare isolated consumer tests | [Isolated fixtures](docs/test-fixture.md) |
 
 Repository checks use `make ci`.
+Run `npm ci` before the checks. Each Make target that runs browser tests first installs the Chrome version that Puppeteer requires.
+The first installation needs network access. Run `make install-browser` to install Chrome separately.
 Routine provider tests use controlled local responses.
 Live-provider qualification and deployment require separate evidence.
 The [repository policy](.mprlab/POLICY.md) defines contribution and validation requirements.
