@@ -100,13 +100,14 @@ func (store *DatabaseRefreshTokenStore) Issue(ctx context.Context, tenantID stri
 			if err := lockRefreshFamily(tx, tenantID, previousTokenID).Error; err != nil {
 				return err
 			}
-			result := tx.Model(&refreshTokenRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_id", Value: previousTokenID}, clause.Eq{Column: "user_id", Value: applicationUserID}, clause.Eq{Column: "revoked_at_unix", Value: 0}, clause.Eq{Column: "rotated_at_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: now.Unix()}).Update("rotated_at_unix", now.Unix())
+			// The locks can wait for another transaction, so the rotation and its window use a new clock read.
+			rotationUnix := store.now().UTC().Unix()
+			result := tx.Model(&refreshTokenRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "token_id", Value: previousTokenID}, clause.Eq{Column: "user_id", Value: applicationUserID}, clause.Eq{Column: "revoked_at_unix", Value: 0}, clause.Eq{Column: "rotated_at_unix", Value: 0}, clause.Gt{Column: "expires_unix", Value: rotationUnix}).Update("rotated_at_unix", rotationUnix)
 			if result.Error != nil {
 				return result.Error
 			}
 			if result.RowsAffected != 1 {
-				// The lock can wait for another rotation, so read the clock again.
-				rotationErr = resolveRefreshReuse(tx, tenantID, applicationUserID, previousTokenID, store.now().UTC().Unix())
+				rotationErr = resolveRefreshReuse(tx, tenantID, applicationUserID, previousTokenID, rotationUnix)
 				if errors.Is(rotationErr, ErrRefreshTokenOverlap) || errors.Is(rotationErr, ErrRefreshTokenRevoked) {
 					return nil
 				}
@@ -153,6 +154,9 @@ func (store *DatabaseRefreshTokenStore) Validate(ctx context.Context, tenantID s
 	if record.RevokedAtUnix != 0 || record.RotatedAtUnix != 0 {
 		var reuse error
 		if err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := lockTransientCapacity(tx, refreshStoreErrorPrefix); err != nil {
+				return err
+			}
 			if err := lockRefreshFamily(tx, tenantID, record.TokenID).Error; err != nil {
 				return err
 			}
@@ -224,6 +228,9 @@ func familyRoot(tx *gorm.DB, tenantID, tokenID string) *gorm.DB {
 // read it, so a revocation of one row would leave its successor active.
 func (store *DatabaseRefreshTokenStore) Revoke(ctx context.Context, tenantID string, tokenID string) error {
 	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockTransientCapacity(tx, refreshStoreErrorPrefix); err != nil {
+			return err
+		}
 		if err := lockRefreshFamily(tx, tenantID, tokenID).Error; err != nil {
 			return err
 		}
@@ -246,20 +253,29 @@ func (store *DatabaseRefreshTokenStore) Revoke(ctx context.Context, tenantID str
 	return nil
 }
 
-// RevokeUser marks all active refresh tokens for an application user as revoked.
+// RevokeUser marks all unrevoked refresh tokens for an application user as revoked. The capacity lock
+// orders it with rotations, so it revokes a concurrent successor and cannot deadlock on family rows.
 func (store *DatabaseRefreshTokenStore) RevokeUser(ctx context.Context, tenantID string, applicationUserID string) error {
-	now := store.now().UTC()
-	result := store.db.WithContext(ctx).Model(&refreshTokenRecord{}).
-		Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: applicationUserID}, clause.Eq{Column: "revoked_at_unix", Value: 0}).
-		Update("revoked_at_unix", now.Unix())
-	if result.Error != nil {
-		return fmt.Errorf("refresh_store.revoke_user.%s: %w", store.driverLabel, result.Error)
+	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockTransientCapacity(tx, refreshStoreErrorPrefix); err != nil {
+			return err
+		}
+		return tx.Model(&refreshTokenRecord{}).
+			Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: applicationUserID}, clause.Eq{Column: "revoked_at_unix", Value: 0}).
+			Update("revoked_at_unix", store.now().UTC().Unix()).Error
+	})
+	if err != nil {
+		return fmt.Errorf("refresh_store.revoke_user.%s: %w", store.driverLabel, err)
 	}
 	return nil
 }
 
-// RevokeTenantSessions participates in the tenant suspension transaction.
+// RevokeTenantSessions participates in the tenant suspension transaction. Call it before the other
+// writes of that transaction, because it takes the refresh capacity lock first.
 func RevokeTenantSessions(ctx context.Context, db *gorm.DB, tenantID string) error {
+	if err := lockTransientCapacity(db.WithContext(ctx), refreshStoreErrorPrefix); err != nil {
+		return fmt.Errorf("refresh_store.suspend tenant=%s: %w", tenantID, err)
+	}
 	if err := db.WithContext(ctx).Model(&refreshTokenRecord{}).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "revoked_at_unix", Value: 0}).Update("revoked_at_unix", time.Now().UTC().Unix()).Error; err != nil {
 		return fmt.Errorf("refresh_store.suspend tenant=%s: %w", tenantID, err)
 	}
@@ -268,7 +284,13 @@ func RevokeTenantSessions(ctx context.Context, db *gorm.DB, tenantID string) err
 
 // PurgeUser removes all application refresh-token rows for one tenant and user.
 func (store *DatabaseRefreshTokenStore) PurgeUser(ctx context.Context, tenantID, userID string) error {
-	if err := store.db.WithContext(ctx).Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: userID}).Delete(&refreshTokenRecord{}).Error; err != nil {
+	err := store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockTransientCapacity(tx, refreshStoreErrorPrefix); err != nil {
+			return err
+		}
+		return tx.Where(clause.Eq{Column: "tenant_id", Value: tenantID}, clause.Eq{Column: "user_id", Value: userID}).Delete(&refreshTokenRecord{}).Error
+	})
+	if err != nil {
 		return fmt.Errorf("refresh_store.user_purge: %w", err)
 	}
 	return nil

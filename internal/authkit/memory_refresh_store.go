@@ -161,8 +161,8 @@ func (store *MemoryRefreshTokenStore) Revoke(ctx context.Context, tenantID strin
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 
-	rec := store.byID[tokenID]
 	store.cleanupExpiredLocked(store.now().Unix())
+	rec := store.byID[tokenID]
 	if rec == nil {
 		return fmt.Errorf("refresh_store.revoke.memory: %w", ErrRefreshTokenNotFound)
 	}
