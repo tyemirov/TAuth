@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Features
+- Added the optional `X-TAuth-Expected-User` request header for `/auth/account` and `/auth/account/*`. TAuth returns `412` with `expected_user_mismatch` and changes no account when the session belongs to another user.
+- Added a 10-second overlap for application refresh tokens. The immediately previous token renews only the session cookie, so concurrent refreshes no longer end the session. Other reuse still revokes the family. Logout now revokes the whole refresh-token family.
 - Added GitHub session login, account linking, and OAuth login continuation with separate PKCE exchanges.
 - Added browser-bound login transactions with five-minute expiry and database persistence.
 - Added scope-controlled GitHub identity claims and typed Go validator output.
