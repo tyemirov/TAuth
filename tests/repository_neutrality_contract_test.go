@@ -76,18 +76,11 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		t.Fatal("CI must enable ordered make ci")
 	}
 	timeouts := mappingField(t, mappingField(t, lifecycle, "defaults"), "timeouts")
-	for _, name := range []string{"startup", "completion", "readiness", "request", "shutdown"} {
-		if durationField(t, timeouts, name) <= 0 {
-			t.Fatalf("nonpositive %s timeout", name)
-		}
+	if len(timeouts) != 1 || timeouts["request"] != "15s" {
+		t.Fatalf("default timeouts must declare only the request limit: %v", timeouts)
 	}
 	for _, raw := range listField(t, lifecycle, "operations") {
 		operation := raw.(map[string]any)
-		if rawTimeouts, ok := operation["timeouts"]; ok {
-			if durationField(t, rawTimeouts.(map[string]any), "completion") <= 0 {
-				t.Fatal("nonpositive operation timeout")
-			}
-		}
 		if rawPolling, ok := operation["polling"]; ok {
 			polling := rawPolling.(map[string]any)
 			initial, maximum, increment := durationField(t, polling, "initial"), durationField(t, polling, "maximum"), durationField(t, polling, "increment")
@@ -99,10 +92,9 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 		}
 	}
 	operations := listField(t, lifecycle, "operations")
-	deployPolicy := identifiedManifestEntry(t, operations, "name", "app-deploy")
-	releasePolicy := identifiedManifestEntry(t, operations, "name", "app-release")
-	publishPolicy := identifiedManifestEntry(t, operations, "name", "app-publish")
-	ciPolicy := identifiedManifestEntry(t, operations, "name", "ci")
+	for _, name := range []string{"app-deploy", "app-release", "app-publish", "ci"} {
+		identifiedManifestEntry(t, operations, "name", name)
+	}
 	for _, operation := range operations {
 		if operation.(map[string]any)["name"] == "deploy" {
 			t.Fatal("CLI command names must not replace internal lifecycle policy names")
@@ -166,16 +158,9 @@ func TestRepositoryOwnsVersionlessApplicationResources(t *testing.T) {
 	}
 	route := identifiedManifestEntry(t, listField(t, mappingField(t, mappingField(t, targets, "ingress"), "caddy"), "routes"), "id", "public-api")
 	routePolicy := identifiedManifestEntry(t, listField(t, route, "operations"), "name", "app-deploy")
-	// FWD starts the app-deploy budget after publication. CI, preparation, and publication use their own budgets.
-	precedingBudgets := durationField(t, mappingField(t, releasePolicy, "timeouts"), "completion") +
-		durationField(t, mappingField(t, publishPolicy, "timeouts"), "completion") +
-		durationField(t, mappingField(t, ciPolicy, "timeouts"), "completion")
-	deployBudget := durationField(t, mappingField(t, deployPolicy, "timeouts"), "completion")
-	if deployBudget < durationField(t, mappingField(t, routePolicy, "timeouts"), "completion") {
-		t.Fatal("deployment budget must cover the route budget")
-	}
-	if deployBudget >= precedingBudgets {
-		t.Fatal("deployment budget must exclude CI, preparation, and publication")
+	routeTimeouts := mappingField(t, routePolicy, "timeouts")
+	if len(routeTimeouts) != 1 || routeTimeouts["request"] != "30s" {
+		t.Fatalf("public API route timeouts must declare only the request limit: %v", routeTimeouts)
 	}
 	web := identifiedManifestEntry(t, listField(t, artifacts, "web_bundles"), "id", "browser-helper")
 	source := mappingField(t, web, "source")

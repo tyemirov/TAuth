@@ -235,7 +235,6 @@ Before claiming completion:
 - Call the installed `fwd deploy --app-root` coordinator from that command.
 - Let FWD complete missing preparation, publication, deployment, and verification for one selected version.
 - Keep `app-release`, `app-publish`, and `app-deploy` as internal manifest policy identifiers.
-- Give `app-deploy` a completion budget for deployment only. FWD starts it after publication and budgets CI, preparation, and publication separately.
 - Seal release artifacts and publish them without a rebuild.
 - Keep `make deploy` a direct call to FWD. Leave runtime, manifest, environment, version, and provider checks to FWD.
 - Use the selected `resources.yml` as the only deployment specification.
