@@ -56,11 +56,7 @@ mprlab_resources:
       enabled: true
     defaults:
       timeouts:
-        completion: 2m
-        readiness: 2m
         request: 15s
-        shutdown: 5s
-        startup: 30s
     observations:
       http:
       - expected_status: 200
@@ -76,8 +72,6 @@ mprlab_resources:
         initial: 2s
         maximum: 10s
         multiplier: 2
-      timeouts:
-        completion: 1h
     - name: app-plan-deploy
       polling:
         attempt_limit: 4
@@ -85,8 +79,6 @@ mprlab_resources:
         initial: 2s
         maximum: 10s
         multiplier: 2
-      timeouts:
-        completion: 2m
     - name: app-plan-publish
       polling:
         attempt_limit: 4
@@ -94,8 +86,6 @@ mprlab_resources:
         initial: 2s
         maximum: 10s
         multiplier: 2
-      timeouts:
-        completion: 2m
     - name: app-plan-release
       polling:
         attempt_limit: 4
@@ -103,8 +93,6 @@ mprlab_resources:
         initial: 2s
         maximum: 10s
         multiplier: 2
-      timeouts:
-        completion: 2m
     - name: app-publish
       polling:
         attempt_limit: 4
@@ -112,8 +100,6 @@ mprlab_resources:
         initial: 2s
         maximum: 10s
         multiplier: 2
-      timeouts:
-        completion: 4h
     - name: app-release
       polling:
         attempt_limit: 4
@@ -121,8 +107,6 @@ mprlab_resources:
         initial: 2s
         maximum: 10s
         multiplier: 2
-      timeouts:
-        completion: 30m
     - name: app_deploy.health.same_host
       polling:
         attempt_limit: 3
@@ -146,8 +130,6 @@ mprlab_resources:
         maximum: 10s
         multiplier: 2
     - name: ci
-      timeouts:
-        completion: 350s
     - name: deployment.resource.recovery
       polling:
         attempt_limit: 3
@@ -317,11 +299,7 @@ mprlab_resources:
               maximum: 10s
               multiplier: 2
             timeouts:
-              completion: 30m
-              readiness: 5m
               request: 30s
-              shutdown: 30s
-              startup: 1m
           listener: https
           tls:
             mode: automatic

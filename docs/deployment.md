@@ -24,8 +24,7 @@ Publication uses the sealed artifacts without a rebuild.
 
 The manifest retains `app-release`, `app-publish`, and `app-deploy` as internal phase policy identifiers.
 These identifiers are not CLI commands.
-FWD starts the `app-deploy` completion budget after publication. The budget is `1h` and covers the `30m` budget of the public API route.
-CI, preparation, and publication use the `ci`, `app-release`, and `app-publish` budgets.
+The manifest limits only individual requests. CI, preparation, publication, and deployment have no completion budget.
 The public API route retains its shared Caddy execution policy.
 
 The selected `resources.yml` supplies the deployment specification.

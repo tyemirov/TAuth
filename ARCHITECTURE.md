@@ -376,7 +376,7 @@ The complete production command is `make deploy`.
 It calls the installed `fwd deploy --app-root` coordinator with the selected application Git root.
 The coordinator completes missing preparation, publication, deployment, and verification for one selected version.
 Internal manifest phase policies retain the identifiers `app-release`, `app-publish`, and `app-deploy`.
-FWD starts the `app-deploy` budget after publication. CI, preparation, and publication have their own budgets.
+The manifest limits only individual requests. CI, preparation, publication, and deployment have no completion budget.
 
 The service image contains the ordinary TAuth executable.
 Completed cutover tools are removed. Their receipts remain historical evidence.
