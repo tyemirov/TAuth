@@ -112,6 +112,10 @@ FWD_EXECUTABLE ?= fwd
 
 .PHONY: deploy
 
+.PHONY: validate
+validate:
+	@"$(FWD_EXECUTABLE)" app-validate --app-root "$(CURDIR)" </dev/null
+
 deploy:
 	@application_root="$$(git rev-parse --show-toplevel)"; \
 	exec "$(FWD_EXECUTABLE)" deploy --app-root "$${application_root}"
