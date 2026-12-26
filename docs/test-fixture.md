@@ -106,7 +106,7 @@ Without recovery, the tool stores Argon2id hashes in the encrypted tenant passwo
 The plaintext passwords and hashes never appear in the receipt or service YAML.
 Each password-user alias appears in the existing receipt `accounts` mapping with its canonical public user ID.
 Omitting `password_users` creates no seeded password accounts.
-Application signup stays disabled. Account management is enabled when `password_recovery` is supplied.
+Application signup and full account management stay disabled, including when `password_recovery` is supplied.
 This fixture preparation is separate from development or production owner enrollment.
 
 The optional `password_invitation` object has this shape:
@@ -138,9 +138,9 @@ Both fields are required. The reset path follows the same origin and path rules 
 The notification address uses exact `localhost` or a literal loopback IP address and a numeric port from 1 through 65535.
 The ordinary service sends recovery email to that address with the fixed synthetic bearer key `test-only`.
 Run a Pingwin-compatible recorder in the same network namespace and retain captured messages in ignored test output.
-Recovery enables password authentication and account management. The tenant keeps public signup disabled and retains any configured invitation URL.
+Recovery enables password authentication and independent password recovery. The tenant retains any configured invitation URL.
 With recovery enabled, the tool creates `password_users` as verified accounts outside the tenant's startup password seeds. A completed reset therefore keeps the new password across service restarts.
-The fixture selects `/_tauth-test-fixture/verify-email` and `/_tauth-test-fixture/link-password` as unused challenge paths required by the tenant configuration contract.
+The fixture leaves the email verification and password link URLs empty.
 The recovery message carries the actual reset token. Read its setup link from the notification recorder for browser acceptance.
 The ordinary reset-start response returns `202` with `{"status":"accepted"}` for both eligible and unknown accounts.
 Successful reset consumes the challenge, changes the password, revokes earlier refresh credentials, and issues fresh cookies. Existing signed session cookies retain their expiry.

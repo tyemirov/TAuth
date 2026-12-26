@@ -1076,7 +1076,7 @@ Consumes a signup verification challenge, activates the account, mints cookies, 
 
 ### 6.2h `POST /auth/password/reset/start`
 
-Requests password recovery. The public response does not wait for account lookup or email delivery.
+Requests password recovery. Both reset endpoints require email and password sign-in and either full account management or [independent password recovery](tenant-console-operations.md#password-recovery-for-invited-users). The public response does not wait for account lookup or email delivery.
 
 - **Request body**:
 

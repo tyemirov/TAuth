@@ -301,7 +301,7 @@ Send `PATCH` to the same resource with `If-Match` and the fields to change. Cons
 
 - `google_native_clients` replaces the complete native Google audience list, including a standalone desktop audience previously configured through `google_native_client_id`. Omitting the list preserves it. Each entry accepts optional `acquisition_flow`, which defaults to `authorization_code` on every platform and retains configured code-flow redirects. Explicit `google_credential_manager` requires Android, a server/Web audience, and no redirects. All audiences for one normalized platform must use the same flow. Responses include the effective flow even when the input omitted it.
 - `apple` accepts partial `enabled`, `client_id` (Services ID), `native_client_ids` (App IDs), `android_redirect_uris` (Android return addresses), `team_id`, `key_id`, and write-only `private_key` fields. The read-only `redirect_uri` is the derived Return URL. An Apple change without a customer API origin returns 409 `customer_api_configuration_required`. Omitted fields preserve stored values. Use the [owner sign-in switch](#sign-in-availability) to disable sign-in while keeping a configured Apple provider. TAuth owns the Apple network endpoints, scopes, and server-event settings.
-- `password` accepts explicit `enabled` and `account_management_enabled` booleans. Existing signup policy and configured user records are retained.
+- `password` accepts `enabled`, `account_management_enabled` and `recovery_enabled` booleans. The last setting permits existing password users to recover access independently of full account management. It defaults to false. Full account management includes password recovery. Existing signup policy and configured user records are retained.
 - `email_delivery` accepts a write-only `api_key` and public challenge URLs including `password_invitation_url`. Omit the key to retain it. The service configuration owns the Pingwin address and deadlines, and a request that names them returns `400`. The view reports `key_configured` and, when the operator configures it, the `key_setup_url` page where owners create a Pingwin API key.
 
 Unknown fields and explicit `null` values return `400`. Empty keys and invalid canonical tenant settings return `422`. Error responses, audit events, and retry receipts contain no key material.
@@ -309,6 +309,14 @@ Unknown fields and explicit `null` values return `400`. Empty keys and invalid c
 A successful change returns `200` with one new encrypted draft revision and its ETag. Both console and bearer mutations are draft-only. Activate the returned revision through the existing activation resource with a fresh configuration ETag and `Idempotency-Key`; bearer activation separately requires `activate`. Provider edits preserve suspension. Failed runtime construction preserves the active revision and records the failed activation.
 
 A valid no-op returns the existing revision. Missing preconditions return `428`; stale preconditions return `412`, including no-op requests. A pending draft can be edited only when the same provider resource created it. Unrelated pending drafts return `409 management.configuration_draft_conflict`. Contribution-bound tenants return `409 management.configuration_provisioning_bound`: existing credentials do not prove control of the contribution owner/ID tuple. Scoped reads remain available.
+
+### Password recovery for invited users
+
+In **Invitations**, expand **Delivery setup**. Enter the **Password reset URL** and enable **Allow password recovery**. The form saves automatically. Wait for **saved but not active**. In **Configuration**, review the draft and select **Activate configuration**.
+
+For an application that uses invitation-only enrollment, enable email and password sign-in and configure Pingwin. In the provider draft, set `email_delivery.password_reset_url` to the application's reset page. Use HTTPS and an exact tenant frontend origin. A fixed query is allowed. TAuth adds the single-use token in the URL fragment. Set `password.recovery_enabled` to true, keep `password.account_management_enabled` false and activate the reviewed revision. The same email delivery key supports invitations and resets.
+
+Verify the reset page with a test account. Confirm the user can set a new password and sign in to the original account. A successful reset request acknowledges receipt. Delivery and completion require their own checks. To suspend independent recovery, turn off `password.recovery_enabled` and activate that revision.
 
 ### Account invitations
 

@@ -36,10 +36,12 @@ type googleWebProviderView struct {
 type passwordProviderPatch struct {
 	Enabled                  *bool `json:"enabled"`
 	AccountManagementEnabled *bool `json:"account_management_enabled"`
+	RecoveryEnabled          *bool `json:"recovery_enabled"`
 }
 type passwordProviderView struct {
 	Enabled                  bool `json:"enabled"`
 	AccountManagementEnabled bool `json:"account_management_enabled"`
+	RecoveryEnabled          bool `json:"recovery_enabled"`
 }
 type appleProviderPatch struct {
 	Enabled             *bool     `json:"enabled"`
@@ -158,6 +160,7 @@ func publicProviders(file tenants.FileTenant, revision int64, customerAPIOrigin,
 		Password: passwordProviderView{
 			Enabled:                  bool(file.PasswordAuth.Enabled),
 			AccountManagementEnabled: bool(file.AccountManagement.Enabled),
+			RecoveryEnabled:          bool(file.AccountManagement.PasswordRecoveryEnabled),
 		},
 	}
 }
@@ -287,6 +290,13 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id, keySetupURL stri
 				file.AccountManagement.Enabled = true
 			} else {
 				file.AccountManagement.Enabled = false
+			}
+		}
+		if password.RecoveryEnabled != nil {
+			if *password.RecoveryEnabled {
+				file.AccountManagement.PasswordRecoveryEnabled = true
+			} else {
+				file.AccountManagement.PasswordRecoveryEnabled = false
 			}
 		}
 	}

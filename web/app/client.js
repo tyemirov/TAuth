@@ -175,11 +175,14 @@ export function providerSettings(value) {
   const view = object(value);
   const googleWeb = object(view.google_web);
   const apple = object(view.apple);
+  const password = object(view.password);
   const delivery = object(view.email_delivery);
   if (
     typeof googleWeb.client_secret_configured !== "boolean" ||
     typeof apple.enabled !== "boolean" ||
     typeof apple.key_configured !== "boolean" ||
+    typeof password.recovery_enabled !== "boolean" ||
+    typeof password.account_management_enabled !== "boolean" ||
     typeof delivery.key_configured !== "boolean" ||
     !Array.isArray(view.google_native_clients)
   )
@@ -199,6 +202,9 @@ export function providerSettings(value) {
       keyConfigured: apple.key_configured,
     },
     delivery: {
+      recoveryEnabled: password.recovery_enabled,
+      accountManagementEnabled: password.account_management_enabled,
+      resetURL: text(delivery.password_reset_url),
       invitationURL:
         delivery.password_invitation_url === undefined
           ? ""

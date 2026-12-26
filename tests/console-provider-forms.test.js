@@ -10,9 +10,10 @@ async function moduleFrom(name) {
 }
 
 const origins = ['https://app.example.test'];
-const unconfiguredDelivery = { invitationURL: '', keyConfigured: false, keySetupURL: '' };
-const configuredDelivery = { invitationURL: 'https://app.example.test/invite', keyConfigured: true, keySetupURL: 'https://pingwin.example.test/' };
-const deliveryValues = (overrides = {}) => ({ invitationURL: 'https://app.example.test/invite', apiKey: '', ...overrides });
+const resetURL = 'https://app.example.test/password/reset';
+const unconfiguredDelivery = { invitationURL: '', keyConfigured: false, keySetupURL: '', resetURL: '', recoveryEnabled: false, accountManagementEnabled: false, passwordEnabled: true };
+const configuredDelivery = { ...unconfiguredDelivery, invitationURL: 'https://app.example.test/invite', keyConfigured: true, keySetupURL: 'https://pingwin.example.test/' };
+const deliveryValues = (overrides = {}) => ({ invitationURL: 'https://app.example.test/invite', apiKey: '', resetURL: '', recoveryEnabled: false, ...overrides });
 const returnURL = 'https://api.example.test/auth/apple/callback';
 const unconfiguredApple = { configured: false, clientID: '', nativeClientIDs: [], androidRedirectURIs: [], teamID: '', keyID: '', redirectURI: returnURL, keyConfigured: false };
 const configuredApple = { configured: true, clientID: 'com.example.web', nativeClientIDs: ['com.example.ios'], androidRedirectURIs: ['com.example.app:/apple'], teamID: 'TEAM123456', keyID: 'KEY1234567', redirectURI: returnURL, keyConfigured: true };
@@ -56,6 +57,67 @@ test('delivery rejects pages off the tenant origins', async () => {
   assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://localhost:3000/invite' }), ['http://localhost:3000'], true).problem, null);
   assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://localhost:3000/invite' }), ['http://localhost:3000'], false).problem.field, 'delivery-invitation-url');
   assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://app.example.test/invite' }), ['http://app.example.test'], true).problem.field, 'delivery-invitation-url');
+});
+
+test('provider settings require the recovery state and reset URL from TAuth', async () => {
+  const { providerSettings } = await moduleFrom('client.js');
+  const response = {
+    revision: 4, google_web: { client_secret_configured: false }, google_native_clients: [],
+    apple: { enabled: false, key_configured: false, client_id: '', native_client_ids: [], android_redirect_uris: [], team_id: '', key_id: '', redirect_uri: '' },
+    password: { enabled: true, account_management_enabled: false, recovery_enabled: true },
+    email_delivery: { key_configured: true, password_reset_url: resetURL },
+  };
+  assert.deepEqual(providerSettings(response).delivery, {
+    recoveryEnabled: true, accountManagementEnabled: false, resetURL, invitationURL: '', keyConfigured: true, keySetupURL: '',
+  });
+  for (const password of [{ ...response.password, recovery_enabled: 'false' }, { ...response.password, account_management_enabled: undefined }])
+    assert.throws(() => providerSettings({ ...response, password }), /Invalid provider settings/);
+  assert.throws(() => providerSettings({ ...response, email_delivery: { key_configured: true } }), /Invalid service text/);
+});
+
+test('password recovery needs a trusted reset page, password sign-in and a mail key', async () => {
+  const { deliveryPatch } = await moduleFrom('provider-payloads.js');
+  const values = (page) => deliveryValues({ resetURL: page, recoveryEnabled: true });
+  assert.equal(deliveryPatch(configuredDelivery, values(' '), origins, false).problem.field, 'delivery-reset-url');
+  for (const page of ['not a url', 'https://app.example.test:8443/reset', 'https://other.example.test/reset', 'https://app.example.test/reset#', 'https://app.example.test/reset#form', 'https://someone@app.example.test/reset', 'https://@app.example.test/reset']) {
+    const result = deliveryPatch(configuredDelivery, values(page), origins, false);
+    assert.equal(result.body, null, page);
+    assert.equal(result.problem.field, 'delivery-reset-url', page);
+    assert.equal(result.problem.missing, false, page);
+  }
+  const local = { ...unconfiguredDelivery, keyConfigured: true };
+  const localValues = (page) => ({ ...values(page), invitationURL: '' });
+  assert.equal(deliveryPatch(local, localValues('http://localhost:3000/reset'), ['http://localhost:3000'], true).problem, null);
+  assert.equal(deliveryPatch(local, localValues('http://localhost:3000/reset'), ['http://localhost:3000'], false).problem.field, 'delivery-reset-url');
+  assert.equal(deliveryPatch(local, localValues('http://app.example.test/reset'), ['http://app.example.test'], true).problem.field, 'delivery-reset-url');
+  assert.equal(deliveryPatch(unconfiguredDelivery, values(resetURL), origins, false).problem.field, 'delivery-api-key');
+  assert.equal(deliveryPatch({ ...configuredDelivery, passwordEnabled: false }, values(resetURL), origins, false).problem.field, 'delivery-recovery-enabled');
+});
+
+test('password recovery saves independently of invitations and full account management', async () => {
+  const { deliveryPatch } = await moduleFrom('provider-payloads.js');
+  const enabled = deliveryValues({ resetURL, recoveryEnabled: true });
+  const recovery = { password: { recovery_enabled: true }, email_delivery: { password_reset_url: resetURL } };
+  assert.deepEqual(deliveryPatch(configuredDelivery, enabled, origins, false), { body: recovery, problem: null });
+  const recoveryOnly = { ...enabled, invitationURL: '', apiKey: ' key ' };
+  assert.deepEqual(deliveryPatch(unconfiguredDelivery, recoveryOnly, origins, false).body,
+    { password: recovery.password, email_delivery: { password_reset_url: resetURL, api_key: 'key' } });
+  const saved = { ...configuredDelivery, resetURL, recoveryEnabled: true };
+  assert.deepEqual(deliveryPatch(saved, enabled, origins, false), { body: null, problem: null });
+  assert.deepEqual(deliveryPatch({ ...saved, recoveryEnabled: false }, deliveryValues({ resetURL: '' }), origins, false).body,
+    { email_delivery: { password_reset_url: '' } });
+  assert.deepEqual(deliveryPatch(configuredDelivery, deliveryValues({ resetURL }), origins, false).body,
+    { email_delivery: { password_reset_url: resetURL } });
+  assert.deepEqual(deliveryPatch(saved, { ...enabled, invitationURL: 'https://app.example.test/join' }, origins, false).body,
+    { email_delivery: { password_invitation_url: 'https://app.example.test/join' } });
+  assert.deepEqual(deliveryPatch({ ...saved, invitationURL: '', passwordEnabled: false },
+    deliveryValues({ invitationURL: '', resetURL }), origins, false).body, { password: { recovery_enabled: false } });
+  assert.deepEqual(deliveryPatch({ ...saved, recoveryEnabled: false }, enabled, origins, false).body,
+    { password: { recovery_enabled: true } });
+  const full = { ...configuredDelivery, accountManagementEnabled: true, resetURL };
+  assert.deepEqual(deliveryPatch(full, enabled, origins, false), { body: null, problem: null });
+  assert.deepEqual(deliveryPatch(full, { ...enabled, recoveryEnabled: false }, origins, false), { body: null, problem: null });
+  assert.deepEqual(deliveryPatch(full, { ...enabled, apiKey: 'next' }, origins, false).body, { email_delivery: { api_key: 'next' } });
 });
 
 test('the first Apple save enables Apple and sends every credential', async () => {

@@ -19,8 +19,6 @@ import (
 )
 
 const fixtureNotificationAPIKey = "test-only"
-const fixtureVerificationPath = "/_tauth-test-fixture/verify-email"
-const fixturePasswordLinkPath = "/_tauth-test-fixture/link-password"
 
 type fixturePasswordRecovery struct {
 	ResetPath           string `json:"reset_path"`
@@ -49,12 +47,10 @@ func addPasswordRecovery(request fixtureRequest, application *tenants.FileTenant
 		return errors.New("password_recovery.notification_address requires a port from 1 through 65535")
 	}
 	application.PasswordAuth.Enabled = true
-	application.AccountManagement.Enabled = true
+	application.AccountManagement.PasswordRecoveryEnabled = true
 	delivery := &application.AccountManagement.EmailDelivery
 	delivery.APIKey = fixtureNotificationAPIKey
 	delivery.PasswordResetURL = resetURL
-	delivery.EmailVerificationURL = request.Tenant.Origin + fixtureVerificationPath
-	delivery.PasswordLinkURL = request.Tenant.Origin + fixturePasswordLinkPath
 	return nil
 }
 

@@ -657,11 +657,9 @@
                 aria-busy="false"
               >
                 <p class="field-hint">
-                  TAuth emails each invitation through Pingwin. Pingwin sends
-                  from your own SMTP relay, such as Gmail, SES, or Postmark. In
-                  Pingwin, add your relay and create an API key, then enter the
-                  key here. The link opens your setup page, where the invited
-                  person chooses a password.
+                  TAuth sends invitations and password reset links through
+                  Pingwin. In Pingwin, add your SMTP relay, such as Gmail, SES,
+                  or Postmark, and create an API key. Enter the key here.
                 </p>
                 <div class="setting-fields">
                   <div class="span-fields">
@@ -679,6 +677,21 @@
                     <p id="delivery-url-help" class="field-hint">
                       A page on one of this tenant's frontend origins that
                       serves the invitation form.
+                    </p>
+                  </div>
+                  <div class="span-fields">
+                    <label for="delivery-reset-url">Password reset URL</label>
+                    <input
+                      id="delivery-reset-url"
+                      type="url"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="https://app.example.com/reset-password"
+                      aria-describedby="delivery-reset-help"
+                    />
+                    <p id="delivery-reset-help" class="field-hint">
+                      A page on one of this tenant's frontend origins where
+                      account holders choose a new password.
                     </p>
                   </div>
                   <div class="span-fields">
@@ -702,6 +715,16 @@
                     >
                   </div>
                 </div>
+                <label class="check">
+                  <input
+                    id="delivery-recovery-enabled"
+                    type="checkbox"
+                    role="switch"
+                    aria-describedby="delivery-recovery-help"
+                  />
+                  Allow password recovery
+                </label>
+                <p id="delivery-recovery-help" class="field-hint"></p>
               </fieldset>
               <p id="delivery-need" class="field-need" role="status" hidden></p>
               <p

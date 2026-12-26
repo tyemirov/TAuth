@@ -2533,6 +2533,7 @@ components:
           properties:
             enabled: {type: boolean}
             account_management_enabled: {type: boolean}
+            recovery_enabled: {type: boolean, description: Allow password reset independently of full account management. Requires a Pingwin key and a reset URL on a tenant frontend origin.}
     TenantProviders:
       type: object
       additionalProperties: false
@@ -2555,10 +2556,11 @@ components:
         password:
           type: object
           additionalProperties: false
-          required: [enabled, account_management_enabled]
+          required: [enabled, account_management_enabled, recovery_enabled]
           properties:
             enabled: {type: boolean}
             account_management_enabled: {type: boolean}
+            recovery_enabled: {type: boolean, description: Independent recovery setting. Full account management also permits password reset.}
         apple:
           type: object
           additionalProperties: false

@@ -14,7 +14,7 @@ const stored = {
   local_development: false, session_ttl: '15m', refresh_ttl: '720h', google_sign_in: true, apple_sign_in: false, password_sign_in: false,
   password_policy: { minimum_length: 0, require_character_mix: false },
 };
-const noFacts = { appleConfigured: false, appleNeedsOrigin: false, nativeGoogleConfigured: false, googleRedirectConfigured: false, invitationURL: '' };
+const noFacts = { appleConfigured: false, appleNeedsOrigin: false, nativeGoogleConfigured: false, googleRedirectConfigured: false, invitationURL: '', resetURL: '' };
 
 test('origins follow the rules that TAuth applies', async () => {
   const { cleanOrigin, originNeed } = await requirements();
@@ -55,11 +55,13 @@ test('Configuration names the field that an edit still needs', async () => {
     [{ frontend_origins: [] }], [{ session_ttl: '1h', refresh_ttl: '1h' }], [{ refresh_ttl: '2160h' }],
     [{ google_web_client_id: '', password_sign_in: true }], [{ google_web_client_id: '' }, { nativeGoogleConfigured: true }],
     [{ frontend_origins: ['https://app.example.com', 'https://two.example.com'] }, { invitationURL: 'https://app.example.com/join' }],
+    [{ frontend_origins: ['https://app.example.com', 'https://two.example.com'] }, { resetURL: 'https://app.example.com/reset' }],
   ])) assert.equal(need(change, facts), null, JSON.stringify(change));
   for (const [field, change, facts] of /** @type {[string,Record<string,unknown>,Record<string,unknown>?][]} */ ([
     ['frontend-origins', { frontend_origins: ['https://app.example.com', 'two'] }],
     ['frontend-origins', { frontend_origins: Array.from({ length: 21 }, (_, index) => `https://app${index}.example.com`) }],
     ['frontend-origins', { frontend_origins: ['https://two.example.com'] }, { invitationURL: 'https://app.example.com/join' }],
+    ['frontend-origins', { frontend_origins: ['https://two.example.com'] }, { resetURL: 'https://app.example.com/reset' }],
     ['api-base', { api_base_url: 'https://api.example.com/v1' }],
     ['api-base', { api_base_url: '' }, { appleNeedsOrigin: true }],
     ['api-base', { api_base_url: '' }, { googleRedirectConfigured: true }],

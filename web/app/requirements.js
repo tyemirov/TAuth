@@ -7,7 +7,7 @@
 /** A field to complete, and what it needs. @typedef {{field:string,message:string}} Need */
 /** @typedef {import('./client.js').ConfigurationInput} ConfigurationInput */
 /** @typedef {import('./client.js').SignInMethod} SignInMethod */
-/** Saved provider settings that Configuration edits depend on. @typedef {{appleConfigured:boolean,appleNeedsOrigin:boolean,nativeGoogleConfigured:boolean,googleRedirectConfigured:boolean,invitationURL:string}} ProviderFacts */
+/** Saved provider settings that Configuration edits depend on. @typedef {{appleConfigured:boolean,appleNeedsOrigin:boolean,nativeGoogleConfigured:boolean,googleRedirectConfigured:boolean,invitationURL:string,resetURL:string}} ProviderFacts */
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 const ORIGIN_LIMIT = 20;
@@ -19,7 +19,7 @@ const UNIT_SECONDS = { h: 3600, m: 60, s: 1, ms: 1e-3, us: 1e-6, ns: 1e-9 };
 export const API_ORIGIN_NEEDED =
   "Enter the Customer API origin under Application first. Apple returns users through it.";
 export const FRONTEND_ORIGIN_NEEDED =
-  "Enter a frontend origin under Application first. The invitation page must be on it.";
+  "Enter a frontend origin under Application first. Invitation and password reset pages must use a tenant frontend origin.";
 const LAST_METHOD =
   "Keep one sign-in method on. To stop all sign-ins, use Pause authentication.";
 
@@ -141,17 +141,21 @@ export function configurationNeed(values, stored, facts, github) {
       field: "api-base",
       message: "Google sign-in redirects need an HTTPS customer API origin.",
     };
-  const invitationOrigin = facts.invitationURL
-    ? new URL(facts.invitationURL).origin
-    : "";
-  if (
-    stored.frontend_origins.includes(invitationOrigin) &&
-    !values.frontend_origins.includes(invitationOrigin)
-  )
-    return {
-      field: "frontend-origins",
-      message: `Keep ${invitationOrigin}. The invitation page is on it. To remove it, change the setup page URL under Invitations first.`,
-    };
+  for (const [url, page, label] of [
+    [facts.invitationURL, "invitation", "setup page URL"],
+    [facts.resetURL, "password reset", "password reset URL"],
+  ]) {
+    if (!url) continue;
+    const origin = new URL(url).origin;
+    if (
+      stored.frontend_origins.includes(origin) &&
+      !values.frontend_origins.includes(origin)
+    )
+      return {
+        field: "frontend-origins",
+        message: `Keep ${origin}. The ${page} page is on it. To remove it, change the ${label} under Invitations first.`,
+      };
+  }
   if (
     values.google_sign_in &&
     !values.google_web_client_id &&

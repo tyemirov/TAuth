@@ -18,8 +18,8 @@ const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
 /** @typedef {{field:string,message:string,missing:boolean}} FieldProblem */
 /** @typedef {{body:Record<string,Record<string,unknown>>|null,problem:FieldProblem|null}} PatchResult */
-/** @typedef {{invitationURL:string,keyConfigured:boolean,keySetupURL:string}} StoredDelivery */
-/** @typedef {{invitationURL:string,apiKey:string}} DeliveryValues */
+/** @typedef {{invitationURL:string,resetURL:string,recoveryEnabled:boolean,accountManagementEnabled:boolean,passwordEnabled:boolean,keyConfigured:boolean,keySetupURL:string}} StoredDelivery */
+/** @typedef {{invitationURL:string,resetURL:string,recoveryEnabled:boolean,apiKey:string}} DeliveryValues */
 /** @typedef {{configured:boolean,clientID:string,nativeClientIDs:string[],androidRedirectURIs:string[],teamID:string,keyID:string,redirectURI:string,keyConfigured:boolean}} StoredApple */
 /** @typedef {{clientID:string,nativeClientIDs:string,androidRedirectURIs:string,teamID:string,keyID:string,privateKey:string}} AppleValues */
 
@@ -42,7 +42,12 @@ const invalid = (field, message) => ({
 function absoluteURL(value, local) {
   try {
     const url = new URL(value);
-    if (url.hash || url.username || url.password || !url.host) return null;
+    if (
+      !/^https?:\/\/[^/?#@]+(?:[/?]|$)/i.test(value) ||
+      /[#\\\s]/.test(value) ||
+      !url.host
+    )
+      return null;
     if (local) return ["https:", "http:"].includes(url.protocol) ? url : null;
     const literal =
       url.hostname === "localhost" ||
@@ -55,28 +60,53 @@ function absoluteURL(value, local) {
 }
 
 /**
- * Builds the email-delivery change for invitation setup.
+ * Invitations and password recovery share a mail key. The recovery permission
+ * is independent of sign-in, signup and full account management.
  * @param {StoredDelivery} stored @param {DeliveryValues} values @param {string[]} origins @param {boolean} local
  * @returns {PatchResult}
  */
 export function deliveryPatch(stored, values, origins, local) {
   const invitationURL = values.invitationURL.trim();
+  const resetURL = values.resetURL.trim();
   const apiKey = values.apiKey.trim();
-  if (!invitationURL)
+  const recovery = stored.accountManagementEnabled || values.recoveryEnabled;
+  const enabling =
+    recovery && !stored.accountManagementEnabled && !stored.recoveryEnabled;
+  if (enabling && !stored.passwordEnabled)
+    return missing(
+      "delivery-recovery-enabled",
+      "Turn on password sign-in under Configuration first.",
+    );
+  if (recovery && !resetURL)
+    return missing(
+      "delivery-reset-url",
+      "Enter the password reset URL to allow password recovery.",
+    );
+  if (!invitationURL && (stored.invitationURL || !resetURL))
     return missing(
       "delivery-invitation-url",
       "Enter the invitation setup URL to save delivery settings.",
     );
-  const page = absoluteURL(invitationURL, local);
-  if (
-    !page ||
-    !origins.includes(page.origin) ||
-    (page.protocol === "http:" && !LOOPBACK.includes(page.hostname))
-  )
-    return invalid(
+  for (const [field, value, changed] of /** @type {const} */ ([
+    [
       "delivery-invitation-url",
-      `Use an HTTPS page on one of this tenant's frontend origins: ${origins.join(", ")}.`,
-    );
+      invitationURL,
+      invitationURL !== stored.invitationURL,
+    ],
+    ["delivery-reset-url", resetURL, enabling || resetURL !== stored.resetURL],
+  ])) {
+    if (!value || !changed) continue;
+    const page = absoluteURL(value, local);
+    if (
+      !page ||
+      !origins.includes(page.origin) ||
+      (page.protocol === "http:" && !LOOPBACK.includes(page.hostname))
+    )
+      return invalid(
+        field,
+        `Use an HTTPS page on one of this tenant's frontend origins: ${origins.join(", ")}.`,
+      );
+  }
   if (!apiKey && !stored.keyConfigured)
     return missing(
       "delivery-api-key",
@@ -86,9 +116,15 @@ export function deliveryPatch(stored, values, origins, local) {
   const change = {};
   if (invitationURL !== stored.invitationURL)
     change.password_invitation_url = invitationURL;
+  if (resetURL !== stored.resetURL) change.password_reset_url = resetURL;
   if (apiKey) change.api_key = apiKey;
+  /** @type {Record<string,Record<string,unknown>>} */
+  const body = {};
+  if (Object.keys(change).length) body.email_delivery = change;
+  if (!stored.accountManagementEnabled && recovery !== stored.recoveryEnabled)
+    body.password = { recovery_enabled: recovery };
   return {
-    body: Object.keys(change).length ? { email_delivery: change } : null,
+    body: Object.keys(body).length ? body : null,
     problem: null,
   };
 }

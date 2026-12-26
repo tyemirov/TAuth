@@ -128,11 +128,12 @@ func (tenant Tenant) PasswordPolicy() PasswordPolicy {
 
 // AccountManagement represents tenant-level account lifecycle settings.
 type AccountManagement struct {
-	enabled               bool
-	passwordSignupEnabled bool
-	emailVerificationTTL  time.Duration
-	emailDelivery         EmailDelivery
-	passwordResetTTL      time.Duration
+	enabled                 bool
+	passwordRecoveryEnabled bool
+	passwordSignupEnabled   bool
+	emailVerificationTTL    time.Duration
+	emailDelivery           EmailDelivery
+	passwordResetTTL        time.Duration
 }
 
 // EmailDelivery represents tenant-level email settings. The operator's Pingwin service sends the
@@ -643,6 +644,11 @@ func (settings AccountManagement) Enabled() bool {
 	return settings.enabled
 }
 
+// PasswordRecoveryEnabled reports whether the tenant permits recovery when password sign-in is available.
+func (settings AccountManagement) PasswordRecoveryEnabled() bool {
+	return settings.passwordRecoveryEnabled
+}
+
 // PasswordSignupEnabled indicates whether public password signup is available.
 func (settings AccountManagement) PasswordSignupEnabled() bool {
 	return settings.passwordSignupEnabled
@@ -825,12 +831,9 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 		}
 	}
 	appleOAuth.signInDisabled = appleOAuth.enabled && !methods.Apple
-	accountManagement, accountManagementErr := parseAccountManagement(raw.AccountManagement, tenantID, bool(raw.AllowInsecureHTTP))
+	accountManagement, accountManagementErr := parseAccountManagement(raw.AccountManagement, tenantID, allowInsecureHTTP, origins)
 	if accountManagementErr != nil {
 		return Tenant{}, nil, accountManagementErr
-	}
-	if invitationURL := accountManagement.emailDelivery.passwordInvitationURL; invitationURL != "" && !validPasswordInvitationURL(invitationURL, allowInsecureHTTP, origins) {
-		return Tenant{}, nil, fmt.Errorf("%w: tenant.invalid_password_invitation_url tenant=%s", ErrInvalidTenantConfig, tenantID)
 	}
 	oauthAuthorization, oauthAuthorizationErr := parseOAuthAuthorization(raw.OAuth, tenantID, allowInsecureHTTP)
 	if oauthAuthorizationErr != nil {
@@ -1374,7 +1377,7 @@ func parsePasswordUser(raw FilePasswordUser, tenantID TenantID) (PasswordUser, e
 	}, nil
 }
 
-func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, allowInsecureHTTP bool) (AccountManagement, error) {
+func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, allowInsecureHTTP bool, origins []string) (AccountManagement, error) {
 	enabled := bool(raw.Enabled)
 	passwordSignupEnabled := bool(raw.PasswordSignup.Enabled)
 	if !enabled && passwordSignupEnabled {
@@ -1396,58 +1399,69 @@ func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, allowI
 		}
 		passwordResetTTL = parsedTTL
 	}
-	emailDelivery, emailDeliveryErr := parseEmailDelivery(raw.EmailDelivery, tenantID, allowInsecureHTTP, enabled)
+	emailDelivery, emailDeliveryErr := parseEmailDelivery(raw, tenantID, allowInsecureHTTP, origins)
 	if emailDeliveryErr != nil {
 		return AccountManagement{}, emailDeliveryErr
 	}
 	return AccountManagement{
-		enabled:               enabled,
-		passwordSignupEnabled: passwordSignupEnabled,
-		emailVerificationTTL:  emailVerificationTTL,
-		emailDelivery:         emailDelivery,
-		passwordResetTTL:      passwordResetTTL,
+		enabled:                 enabled,
+		passwordRecoveryEnabled: enabled || bool(raw.PasswordRecoveryEnabled),
+		passwordSignupEnabled:   passwordSignupEnabled,
+		emailVerificationTTL:    emailVerificationTTL,
+		emailDelivery:           emailDelivery,
+		passwordResetTTL:        passwordResetTTL,
 	}, nil
 }
 
-func parseEmailDelivery(raw FileEmailDelivery, tenantID TenantID, allowInsecureHTTP bool, required bool) (EmailDelivery, error) {
+func parseEmailDelivery(settings FileAccountManagement, tenantID TenantID, allowInsecureHTTP bool, origins []string) (EmailDelivery, error) {
+	raw := settings.EmailDelivery
 	apiKey := strings.TrimSpace(raw.APIKey)
 	emailVerificationURL := strings.TrimSpace(raw.EmailVerificationURL)
 	passwordResetURL := strings.TrimSpace(raw.PasswordResetURL)
 	passwordLinkURL := strings.TrimSpace(raw.PasswordLinkURL)
 	passwordInvitationURL := strings.TrimSpace(raw.PasswordInvitationURL)
 	configured := apiKey != "" || emailVerificationURL != "" || passwordResetURL != "" || passwordLinkURL != "" || passwordInvitationURL != ""
-	if !configured && !required {
+	if !configured && !bool(settings.Enabled) && !bool(settings.PasswordRecoveryEnabled) {
 		return EmailDelivery{}, nil
 	}
 	if apiKey == "" {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeInvalidEmailDelivery, tenantID)
 	}
+	if passwordInvitationURL != "" && !validPasswordChallengeURL(passwordInvitationURL, allowInsecureHTTP, origins) {
+		return EmailDelivery{}, fmt.Errorf("%w: tenant.invalid_password_invitation_url tenant=%s", ErrInvalidTenantConfig, tenantID)
+	}
+	fullDelivery := bool(settings.Enabled) || emailVerificationURL != "" || passwordLinkURL != ""
+	if bool(settings.PasswordRecoveryEnabled) || (!fullDelivery && passwordResetURL != "") {
+		if !validPasswordChallengeURL(passwordResetURL, allowInsecureHTTP, origins) {
+			return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordResetURL, tenantID)
+		}
+	} else if fullDelivery {
+		if _, err := normalizeAppleRedirectURI(passwordResetURL, allowInsecureHTTP); err != nil {
+			return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordResetURL, tenantID, passwordResetURL, err)
+		}
+	}
 	delivery := EmailDelivery{
 		apiKey:                apiKey,
 		passwordInvitationURL: passwordInvitationURL,
+		passwordResetURL:      passwordResetURL,
 	}
-	if !required && passwordInvitationURL != "" && emailVerificationURL == "" && passwordResetURL == "" && passwordLinkURL == "" {
+	if !fullDelivery && (passwordInvitationURL != "" || passwordResetURL != "") {
 		return delivery, nil
 	}
 	normalizedVerificationURL, verificationURLErr := normalizeAppleRedirectURI(emailVerificationURL, allowInsecureHTTP)
 	if verificationURLErr != nil {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidEmailVerificationURL, tenantID, emailVerificationURL, verificationURLErr)
 	}
-	normalizedPasswordResetURL, passwordResetURLErr := normalizeAppleRedirectURI(passwordResetURL, allowInsecureHTTP)
-	if passwordResetURLErr != nil {
-		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordResetURL, tenantID, passwordResetURL, passwordResetURLErr)
-	}
 	normalizedPasswordLinkURL, passwordLinkURLErr := normalizeAppleRedirectURI(passwordLinkURL, allowInsecureHTTP)
 	if passwordLinkURLErr != nil {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordLinkURL, tenantID, passwordLinkURL, passwordLinkURLErr)
 	}
 	delivery.emailVerificationURL = normalizedVerificationURL
-	delivery.passwordResetURL = normalizedPasswordResetURL
 	delivery.passwordLinkURL = normalizedPasswordLinkURL
 	return delivery, nil
 }
 
-func validPasswordInvitationURL(raw string, allowInsecureHTTP bool, origins []string) bool {
+func validPasswordChallengeURL(raw string, allowInsecureHTTP bool, origins []string) bool {
 	canonical, err := normalizeAppleRedirectURI(raw, allowInsecureHTTP)
 	if err != nil || strings.Contains(canonical, "#") {
 		return false
@@ -1922,11 +1936,12 @@ type FilePasswordUser struct {
 
 // FileAccountManagement represents the raw account-management tenant block.
 type FileAccountManagement struct {
-	Enabled              yamlBool           `json:"enabled" yaml:"enabled"`
-	PasswordSignup       FilePasswordSignup `json:"password_signup" yaml:"password_signup"`
-	EmailVerificationTTL string             `json:"email_verification_ttl" yaml:"email_verification_ttl"`
-	EmailDelivery        FileEmailDelivery  `json:"email_delivery" yaml:"email_delivery"`
-	PasswordResetTTL     string             `json:"password_reset_ttl" yaml:"password_reset_ttl"`
+	Enabled                 yamlBool           `json:"enabled" yaml:"enabled"`
+	PasswordRecoveryEnabled yamlBool           `json:"password_recovery_enabled,omitempty" yaml:"password_recovery_enabled,omitempty"`
+	PasswordSignup          FilePasswordSignup `json:"password_signup" yaml:"password_signup"`
+	EmailVerificationTTL    string             `json:"email_verification_ttl" yaml:"email_verification_ttl"`
+	EmailDelivery           FileEmailDelivery  `json:"email_delivery" yaml:"email_delivery"`
+	PasswordResetTTL        string             `json:"password_reset_ttl" yaml:"password_reset_ttl"`
 }
 
 // FileEmailDelivery represents raw tenant email settings. The service configuration owns the

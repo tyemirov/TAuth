@@ -15,7 +15,7 @@ import { serializeWrite } from "./write-queue.js";
 /** @typedef {ReturnType<typeof providerSettings>} ProviderView */
 /** @typedef {import('./provider-payloads.js').PatchResult} PatchResult */
 /** @typedef {""|"provisioned"|"conflict"|"origin"|"inactive"} Block */
-/** Form values captured when a save starts. @typedef {{fields:Record<string,string>,secret:string}} Entry */
+/** Form values captured when a save starts. @typedef {{fields:Record<string,string>,edited:Set<string>,secret:string}} Entry */
 /**
  * @typedef {{
  *   subject:string,
@@ -55,6 +55,7 @@ const field = (id) => /** @type {HTMLInputElement} */ (element(id));
 
 const appleKeyInput = field("apple-private-key");
 const apiKeyInput = field("delivery-api-key");
+const recoveryInput = field("delivery-recovery-enabled");
 const RETRY_DELAY = 5000;
 const STALE_RETRY_DELAY = 500;
 
@@ -71,7 +72,14 @@ let appleKeyIDTyped = false;
 /** @param {string} id @param {string} value */
 function show(id, value) {
   const node = field(id);
-  if (node.value !== value) node.value = value;
+  if (node.type === "checkbox") node.checked = value === "true";
+  else if (node.value !== value) node.value = value;
+}
+
+/** @param {string} id */
+function inputValue(id) {
+  const node = field(id);
+  return node.type === "checkbox" ? String(node.checked) : node.value;
 }
 
 /** TAuth accepts http and loopback addresses only for local development. */
@@ -86,7 +94,8 @@ function fillFields(form, current) {
 /** @param {ProviderForm} form @returns {Entry} */
 function read(form) {
   return {
-    fields: Object.fromEntries(form.inputs.map((id) => [id, field(id).value])),
+    fields: Object.fromEntries(form.inputs.map((id) => [id, inputValue(id)])),
+    edited: new Set(form.dirty),
     secret: form.secret(),
   };
 }
@@ -190,7 +199,11 @@ const delivery = {
   status: element("delivery-status"),
   need: element("delivery-need"),
   error: element("delivery-error"),
-  inputs: ["delivery-invitation-url"],
+  inputs: [
+    "delivery-invitation-url",
+    "delivery-reset-url",
+    "delivery-recovery-enabled",
+  ],
   dirty: new Set(),
   block: "",
   conflictRevision: 0,
@@ -206,22 +219,45 @@ const delivery = {
   clearSecret: (sent) => {
     if (apiKeyInput.value === sent) apiKeyInput.value = "";
   },
-  build: (current, { fields, secret }) =>
-    deliveryPatch(
-      current.delivery,
+  build: (current, { fields, edited, secret }) => {
+    // A newer draft may have changed an unrelated delivery setting.
+    const stored = delivery.stored(current);
+    /** @param {string} id */
+    const value = (id) => (edited.has(id) ? fields[id] : stored[id]);
+    return deliveryPatch(
       {
-        invitationURL: fields["delivery-invitation-url"],
+        ...current.delivery,
+        passwordEnabled: Boolean(selection?.config.password_sign_in),
+      },
+      {
+        invitationURL: value("delivery-invitation-url"),
+        resetURL: value("delivery-reset-url"),
+        recoveryEnabled: value("delivery-recovery-enabled") === "true",
         apiKey: secret,
       },
       selection ? selection.config.frontend_origins : [],
       local(),
-    ),
+    );
+  },
   stored: ({ delivery: stored }) => ({
     "delivery-invitation-url": stored.invitationURL,
+    "delivery-reset-url": stored.resetURL,
+    "delivery-recovery-enabled": String(
+      stored.accountManagementEnabled || stored.recoveryEnabled,
+    ),
   }),
   fill: (current) => {
     const stored = current.delivery;
     fillFields(delivery, current);
+    const signIn = selection?.config.password_sign_in;
+    recoveryInput.disabled =
+      stored.accountManagementEnabled || (!signIn && !recoveryInput.checked);
+    element("delivery-recovery-help").textContent =
+      stored.accountManagementEnabled
+        ? "Full account management includes password recovery."
+        : !signIn
+          ? "Turn on password sign-in under Configuration to use recovery."
+          : "Existing users can request a reset link. This leaves signup and account management unchanged.";
     element("delivery-key-state").textContent = stored.keyConfigured
       ? "A key is saved. Enter a new key only to replace it."
       : "TAuth stores the key encrypted and never shows it again.";
@@ -265,6 +301,7 @@ export function providerState() {
       nativeGoogleConfigured: view?.nativeGoogleConfigured ?? false,
       googleRedirectConfigured: view?.googleRedirectConfigured ?? false,
       invitationURL: view?.delivery.invitationURL ?? "",
+      resetURL: view?.delivery.resetURL ?? "",
     },
   };
 }
@@ -316,7 +353,7 @@ function unsaved(form) {
   if (form.secret()) return true;
   if (!view) return false;
   const stored = form.stored(view);
-  return [...form.dirty].some((id) => field(id).value !== stored[id]);
+  return [...form.dirty].some((id) => inputValue(id) !== stored[id]);
 }
 
 /** @param {ProviderForm} form @param {unknown} error @param {number} revision */
@@ -434,7 +471,7 @@ async function save(form) {
     form.clearSecret(entry.secret);
     form.leaveWarned = false;
     for (const name of [...form.dirty])
-      if (field(name).value === entry.fields[name]) form.dirty.delete(name);
+      if (inputValue(name) === entry.fields[name]) form.dirty.delete(name);
     for (const each of forms) each.fill(view);
     if (result.saved)
       document.dispatchEvent(
@@ -507,7 +544,7 @@ function clearForms() {
     form.queued = false;
     form.leaveWarned = false;
     form.details.open = false;
-    for (const id of form.inputs) field(id).value = "";
+    for (const id of form.inputs) show(id, "");
     showProblem(form, null);
   }
   element("apple-key-state").textContent = "";
@@ -516,6 +553,7 @@ function clearForms() {
   element("apple-return-help").textContent = "";
   element("api-base-help").textContent = "";
   element("delivery-key-state").textContent = "";
+  element("delivery-recovery-help").textContent = "";
   element("delivery-key-setup").hidden = true;
 }
 

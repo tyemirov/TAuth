@@ -415,7 +415,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 			application := document.Tenants[0]
 			account := application.AccountManagement
 			delivery := account.EmailDelivery
-			if !bool(application.PasswordAuth.Enabled) || !bool(account.Enabled) || bool(account.PasswordSignup.Enabled) {
+			if !bool(application.PasswordAuth.Enabled) || !bool(account.PasswordRecoveryEnabled) || bool(account.Enabled) || bool(account.PasswordSignup.Enabled) {
 				t.Fatal("recovery fixture has unexpected account settings")
 			}
 			if len(application.PasswordAuth.Users) != 0 {
@@ -424,8 +424,8 @@ func TestPublicFixtureCLI(t *testing.T) {
 			if delivery.PasswordResetURL != "http://localhost:32123/app/?auth=reset" || delivery.APIKey != "test-only" {
 				t.Fatal("recovery fixture has unexpected reset or notification settings")
 			}
-			if delivery.EmailVerificationURL != "http://localhost:32123/_tauth-test-fixture/verify-email" || delivery.PasswordLinkURL != "http://localhost:32123/_tauth-test-fixture/link-password" {
-				t.Fatal("recovery fixture must reserve distinct unused challenge paths")
+			if delivery.EmailVerificationURL != "" || delivery.PasswordLinkURL != "" {
+				t.Fatal("recovery fixture must leave verification and password linking unconfigured")
 			}
 			if scenario.invitation {
 				if delivery.PasswordInvitationURL != "http://localhost:32123/app/?auth=invitation" {

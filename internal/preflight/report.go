@@ -108,6 +108,7 @@ type tenantPayload struct {
 	PasswordAuthEnabled        bool                        `json:"password_auth_enabled"`
 	PasswordUserCount          int                         `json:"password_user_count"`
 	AccountManagementEnabled   bool                        `json:"account_management_enabled"`
+	PasswordRecoveryEnabled    bool                        `json:"password_recovery_enabled"`
 	PasswordSignupEnabled      bool                        `json:"password_signup_enabled"`
 	EmailVerificationTTL       string                      `json:"email_verification_ttl"`
 	EmailDeliveryConfigured    bool                        `json:"email_delivery_configured"`
@@ -301,6 +302,7 @@ func buildTenantPayloads(config tenants.Config, registry authkit.TenantRegistry,
 			PasswordAuthEnabled:        tenant.PasswordAuthEnabled(),
 			PasswordUserCount:          len(tenant.PasswordUsers()),
 			AccountManagementEnabled:   tenant.AccountManagement().Enabled(),
+			PasswordRecoveryEnabled:    tenant.AccountManagement().PasswordRecoveryEnabled(),
 			PasswordSignupEnabled:      tenant.AccountManagement().PasswordSignupEnabled(),
 			EmailVerificationTTL:       tenant.AccountManagement().EmailVerificationTTL().String(),
 			EmailDeliveryConfigured:    tenant.AccountManagement().EmailDelivery().Enabled(),

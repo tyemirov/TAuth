@@ -131,6 +131,7 @@ type testTenantPayload struct {
 	PasswordAuthEnabled        bool                            `json:"password_auth_enabled"`
 	PasswordUserCount          int                             `json:"password_user_count"`
 	AccountManagementEnabled   bool                            `json:"account_management_enabled"`
+	PasswordRecoveryEnabled    bool                            `json:"password_recovery_enabled"`
 	PasswordSignupEnabled      bool                            `json:"password_signup_enabled"`
 	EmailVerificationTTL       string                          `json:"email_verification_ttl"`
 	EmailDeliveryConfigured    bool                            `json:"email_delivery_configured"`
@@ -226,11 +227,34 @@ func TestBuildRedactedReportRedactsOrigins(testingHandle *testing.T) {
 	if tenant.PasswordAuthEnabled || tenant.PasswordUserCount != 0 {
 		testingHandle.Fatalf("unexpected password auth report fields")
 	}
-	if tenant.AccountManagementEnabled || tenant.PasswordSignupEnabled {
+	if tenant.AccountManagementEnabled || tenant.PasswordRecoveryEnabled || tenant.PasswordSignupEnabled {
 		testingHandle.Fatalf("unexpected account management report fields")
 	}
 	if tenant.EmailVerificationTTL == "" || tenant.PasswordResetTTL == "" {
 		testingHandle.Fatalf("expected account management TTL fields")
+	}
+}
+
+func TestBuildReportShowsIndependentPasswordRecovery(t *testing.T) {
+	config := buildConfigPayload("") + `    password_auth:
+      enabled: true
+    account_management:
+      password_recovery_enabled: true
+      email_delivery:
+        api_key: fixture-recovery-mail
+        password_reset_url: "https://demo.localhost/reset"
+`
+	report, err := BuildRedactedReport(writeConfigFile(t, config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload testReportPayload
+	if err := json.Unmarshal(report, &payload); err != nil {
+		t.Fatal(err)
+	}
+	tenant := payload.EffectiveConfig.Tenants[0]
+	if !tenant.PasswordRecoveryEnabled || tenant.AccountManagementEnabled || tenant.PasswordSignupEnabled || strings.Contains(string(report), "fixture-recovery-mail") {
+		t.Fatal("unexpected independent password recovery report")
 	}
 }
 
