@@ -289,6 +289,27 @@ export class Client {
     const { value } = await this.request("GET", invitationsPath(id), signal);
     return invitationList(value);
   }
+  /** @param {string} id @param {AbortSignal} signal */
+  async applicationInvitationPolicy(id, signal) {
+    const { value, etag } = await this.request(
+      "GET",
+      applicationInvitationsPath(id),
+      signal,
+    );
+    return invitationPolicy(value, etag);
+  }
+  /** @param {string} id @param {string} etag @param {InvitationPolicyAction} action @param {string} key @param {AbortSignal} signal */
+  async changeApplicationInvitationPolicy(id, etag, action, key, signal) {
+    const response = await this.request(
+      "POST",
+      applicationInvitationsPath(id),
+      signal,
+      { action },
+      etag,
+      key,
+    );
+    return invitationPolicy(response.value, response.etag, action);
+  }
   /** @param {string} id @param {string} email @param {string} key @param {AbortSignal} signal */
   async invite(id, email, key, signal) {
     const { value } = await this.request(
@@ -518,8 +539,42 @@ export function app(value) {
   return { id: text(v.id), name: text(v.name), version: integer(v.version) };
 }
 
-/** @typedef {{id:string,email:string,created_at:string,expires_at:string,accepted_at?:string,delivery_status:"sending"|"queued"|"sent"|"failed"|"uncertain",notification_id?:string}} Invitation */
+/** @typedef {"enable"|"disable"|"rotate"|"revoke"} InvitationPolicyAction */
+/** @typedef {{enabled:boolean,credential_configured:boolean,version:number,etag:string}} InvitationPolicy */
+/** @param {string} id */
+function applicationInvitationsPath(id) {
+  return tenantPath(id) + "/application-invitations";
+}
+
+/** @param {Record<string,unknown>} value @param {string} etag @param {InvitationPolicyAction} [action]
+ * @returns {InvitationPolicy & {credential?:string}} */
+function invitationPolicy(value, etag, action) {
+  if (
+    !etag ||
+    typeof value.enabled !== "boolean" ||
+    typeof value.credential_configured !== "boolean"
+  )
+    throw new Error("Invalid application invitation policy");
+  const policy = {
+    enabled: value.enabled,
+    credential_configured: value.credential_configured,
+    version: integer(value.version),
+    etag,
+  };
+  if (value.credential === undefined) return policy;
+  if (
+    action !== "rotate" ||
+    !policy.credential_configured ||
+    typeof value.credential !== "string" ||
+    !/^tauthi_[0-9a-f]{64}$/.test(value.credential)
+  )
+    throw new Error("Invalid application invitation credential");
+  return { ...policy, credential: value.credential };
+}
+
+/** @typedef {{id:string,email:string,created_at:string,expires_at:string,accepted_at?:string,expired?:boolean,delivery_status:"registered"|"sending"|"queued"|"sent"|"failed"|"uncertain",notification_id?:string,delivery_attempt_id?:string}} Invitation */
 export const INVITATION_STATUSES = Object.freeze({
+  registered: "Registered · email pending",
   sending: "Sending",
   queued: "Queued",
   sent: "Sent",
@@ -539,7 +594,16 @@ function timestamp(value) {
 export function invitation(value) {
   const item = object(value);
   const status = text(item.delivery_status);
-  if (!["sending", "queued", "sent", "failed", "uncertain"].includes(status))
+  if (
+    ![
+      "registered",
+      "sending",
+      "queued",
+      "sent",
+      "failed",
+      "uncertain",
+    ].includes(status)
+  )
     throw new Error("Invalid invitation delivery status");
   const result = /** @type {Invitation} */ ({
     id: text(item.id),
@@ -552,6 +616,13 @@ export function invitation(value) {
     result.accepted_at = timestamp(item.accepted_at);
   if (item.notification_id !== undefined)
     result.notification_id = text(item.notification_id);
+  if (item.delivery_attempt_id !== undefined)
+    result.delivery_attempt_id = text(item.delivery_attempt_id);
+  if (item.expired !== undefined) {
+    if (typeof item.expired !== "boolean")
+      throw new Error("Invalid invitation expiration");
+    result.expired = item.expired;
+  }
   return result;
 }
 /** Invitation setup steps in the order the console shows them. */
@@ -588,7 +659,7 @@ export function invitationList(value) {
 /** @param {Invitation} item @param {number} now @returns {keyof typeof INVITATION_STATUSES} */
 export function invitationStatus(item, now) {
   if (item.accepted_at) return "accepted";
-  if (Date.parse(item.expires_at) <= now) return "expired";
+  if (item.expired || Date.parse(item.expires_at) <= now) return "expired";
   return item.delivery_status;
 }
 /** @param {string} id */

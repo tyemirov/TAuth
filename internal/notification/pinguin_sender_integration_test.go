@@ -32,7 +32,8 @@ func TestInvitationDeliveryOutcome(t *testing.T) {
 	}{
 		{name: "queued", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_QUEUED, NotificationId: "queued-id"}, expected: authkit.PasswordInvitationDeliveryQueued, id: "queued-id"},
 		{name: "sent", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_SENT, NotificationId: "sent-id"}, expected: authkit.PasswordInvitationDeliverySent, id: "sent-id"},
-		{name: "provider retains failed send", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_ERRORED, NotificationId: "failed-id"}, expected: authkit.PasswordInvitationDeliveryFailed, id: "failed-id"},
+		{name: "provider can retry an errored send", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_ERRORED, NotificationId: "retry-id"}, expected: authkit.PasswordInvitationDeliveryUncertain, id: "retry-id"},
+		{name: "cancelled send", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_CANCELLED, NotificationId: "cancelled-id"}, expected: authkit.PasswordInvitationDeliveryFailed, id: "cancelled-id"},
 		{name: "missing receipt", reply: &grpcapi.NotificationResponse{Status: grpcapi.Status_SENT}, expected: authkit.PasswordInvitationDeliveryUncertain},
 		{name: "timeout", err: status.Error(codes.DeadlineExceeded, "no confirmation"), expected: authkit.PasswordInvitationDeliveryUncertain},
 		{name: "unauthenticated", err: status.Error(codes.Unauthenticated, "invalid key"), expected: authkit.PasswordInvitationDeliveryFailed},

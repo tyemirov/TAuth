@@ -636,6 +636,61 @@
                 role="alert"
               ></p>
             </section>
+            <details id="application-invitations" class="configuration-group">
+              <summary>Application invitations</summary>
+              <label class="check">
+                <input
+                  id="application-invitations-enabled"
+                  type="checkbox"
+                  role="switch"
+                  aria-describedby="application-invitations-help"
+                  disabled
+                />
+                Allow application invitations
+              </label>
+              <p id="application-invitations-help" class="field-hint">
+                A backend with this tenant's credential can register invitations
+                and release them for delivery. Turning this off keeps status
+                reads available. Changes apply immediately.
+              </p>
+              <div class="owner-method-actions">
+                <button id="issue-invitation-credential" type="button" disabled>
+                  Issue credential
+                </button>
+                <button
+                  id="revoke-invitation-credential"
+                  type="button"
+                  disabled
+                >
+                  Revoke credential
+                </button>
+              </div>
+              <p
+                id="application-invitations-status"
+                class="field-hint"
+                role="status"
+              ></p>
+              <div id="invitation-credential-panel" hidden>
+                <label for="application-invitation-credential"
+                  >Backend invitation credential</label
+                >
+                <input
+                  id="application-invitation-credential"
+                  type="text"
+                  readonly
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-describedby="invitation-credential-help"
+                />
+                <p id="invitation-credential-help" class="field-hint">
+                  TAuth shows this credential once. Store it in your backend's
+                  secret store, then clear it.
+                </p>
+                <button id="clear-invitation-credential" type="button">
+                  Clear credential
+                </button>
+              </div>
+            </details>
             <details id="invitation-delivery" class="configuration-group">
               <summary>Delivery setup</summary>
               <p

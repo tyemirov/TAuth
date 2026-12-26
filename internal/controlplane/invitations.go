@@ -26,8 +26,14 @@ type SendInvitation func(context.Context, tenants.FileEmailDelivery, authkit.Ema
 
 // InviteAccounts supplies persistent invitation operations and email dispatch.
 type InviteAccounts struct {
-	store authkit.PasswordInvitationStore
-	send  SendInvitation
+	store  authkit.PasswordInvitationStore
+	send   SendInvitation
+	lookup func(context.Context, tenants.FileEmailDelivery, string, string) authkit.PasswordInvitationDeliveryStatus
+}
+
+// SetInvitationStatusLookup allows an authorized backend to reconcile a known delivery.
+func (management *Management) SetInvitationStatusLookup(lookup func(context.Context, tenants.FileEmailDelivery, string, string) authkit.PasswordInvitationDeliveryStatus) {
+	management.invitations.lookup = lookup
 }
 
 // SetInvitations gives the management API access to application account invitations.
@@ -181,7 +187,7 @@ func (management *Management) createInvitation(ctx *gin.Context, ownerID, tenant
 	delivery := config.AccountManagement.EmailDelivery
 	landingURL := strings.TrimSpace(delivery.PasswordInvitationURL)
 	email := strings.ToLower(strings.TrimSpace(input.Email))
-	if len(config.AllowedUsers) > 0 && !slices.ContainsFunc(config.AllowedUsers, func(allowed string) bool {
+	if config.AllowedUsers != nil && !slices.ContainsFunc(config.AllowedUsers, func(allowed string) bool {
 		return strings.EqualFold(strings.TrimSpace(allowed), email)
 	}) {
 		return resourceResult{}, failure(http.StatusForbidden, "invitation_recipient_not_allowed")
@@ -224,6 +230,8 @@ func mapInvitationError(err error) error {
 		return failure(http.StatusConflict, "invitation_conflict")
 	case errors.Is(err, authkit.ErrPasswordInvitationInvalid):
 		return failure(http.StatusBadRequest, "invitation_invalid")
+	case errors.Is(err, authkit.ErrPasswordInvitationNotAllowed):
+		return failure(http.StatusForbidden, "invitation_recipient_not_allowed")
 	case errors.Is(err, authkit.ErrAuthenticationRateLimited), errors.Is(err, authkit.ErrTransientCapacity):
 		return failure(http.StatusTooManyRequests, "invitation_rate_exceeded")
 	default:

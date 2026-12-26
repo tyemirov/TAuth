@@ -1,6 +1,7 @@
 // @ts-check
 import { Client, INVITATION_STATUSES, invitationStatus } from "./client.js";
 import { Invitations } from "./invitations.js";
+import { ApplicationInvitations } from "./application-invitations.js";
 import { providerState } from "./provider-settings.js";
 import { recipientNeed } from "./requirements.js";
 /** @typedef {import('./integration.js').Selection} Selection */
@@ -15,6 +16,81 @@ function element(id) {
 const form = /** @type {HTMLFormElement} */ (element("invitation-form"));
 const email = /** @type {HTMLInputElement} */ (element("invitation-email"));
 const submit = /** @type {HTMLButtonElement} */ (element("send-invitation"));
+const accessPanel = /** @type {HTMLDetailsElement} */ (
+  element("application-invitations")
+);
+const permission = /** @type {HTMLInputElement} */ (
+  element("application-invitations-enabled")
+);
+const issue = /** @type {HTMLButtonElement} */ (
+  element("issue-invitation-credential")
+);
+const revoke = /** @type {HTMLButtonElement} */ (
+  element("revoke-invitation-credential")
+);
+const credential = /** @type {HTMLInputElement} */ (
+  element("application-invitation-credential")
+);
+/** @param {string} value */
+function revealCredential(value) {
+  credential.value = value;
+  element("invitation-credential-panel").hidden = !value;
+  if (value) {
+    credential.focus();
+    credential.select();
+  }
+}
+const applicationInvitations = new ApplicationInvitations({
+  reveal: revealCredential,
+  newKey: () => crypto.randomUUID(),
+  onUnauthorized: () =>
+    document.dispatchEvent(new CustomEvent("mpr-ui:auth:unauthenticated")),
+  render: ({ policy, busy, message }) => {
+    accessPanel.setAttribute("aria-busy", String(busy));
+    permission.checked = Boolean(policy?.enabled);
+    permission.disabled = issue.disabled = busy || !policy;
+    revoke.disabled = busy || !policy?.credential_configured;
+    issue.textContent = policy?.credential_configured
+      ? "Rotate credential"
+      : "Issue credential";
+    element("application-invitations-status").textContent = message;
+  },
+});
+function syncInvitationAccess() {
+  void applicationInvitations.setVisible(
+    accessPanel.open && !element("invitations").hidden,
+  );
+}
+accessPanel.addEventListener("toggle", syncInvitationAccess);
+permission.addEventListener(
+  "change",
+  () =>
+    void applicationInvitations.change(
+      permission.checked ? "enable" : "disable",
+    ),
+);
+issue.addEventListener("click", () => {
+  if (
+    applicationInvitations.policy?.credential_configured &&
+    !window.confirm(
+      "Rotate this credential? The current credential will stop working immediately.",
+    )
+  )
+    return;
+  void applicationInvitations.change("rotate");
+});
+revoke.addEventListener("click", () => {
+  if (
+    window.confirm(
+      "Revoke this credential? The backend will lose access to invitations and their status immediately.",
+    )
+  )
+    void applicationInvitations.change("revoke");
+});
+element("clear-invitation-credential").addEventListener("click", () => {
+  revealCredential("");
+  issue.focus();
+});
 let client = /** @type {Client|null} */ (null);
 let tenantState = /** @type {Selection['tenant']['state']} */ ("draft");
 let provisioned = false;
@@ -198,12 +274,18 @@ document.addEventListener("tauth-console:selected", (event) => {
   provisioned = selected.config.provisioned;
   client = new Client(selected.apiOrigin);
   void invitations.select(selected.tenant.id, selected.signal);
+  void applicationInvitations.select(
+    selected.tenant.id,
+    selected.signal,
+    selected.client,
+  );
 });
 document.addEventListener("tauth-console:clear-secrets", () => {
   activating = false;
   element("invitation-setup-error").textContent = "";
   clearGuide();
   invitations.clear();
+  applicationInvitations.clear();
 });
 function clearGuide() {
   deliveryGuide.textContent = "";
@@ -259,12 +341,15 @@ document.addEventListener("tauth-console:activation", (event) => {
   if (!message) void invitations.refresh();
 });
 document.addEventListener(SECTION_EVENT, (event) => {
+  syncInvitationAccess();
   void invitations.setVisible(
     /** @type {CustomEvent<string>} */ (event).detail === "invitations",
   );
 });
 function synchronize() {
-  if (!document.hidden) void invitations.refresh();
+  if (document.hidden) return;
+  void invitations.refresh();
+  void applicationInvitations.refresh();
 }
 window.addEventListener("focus", synchronize);
 window.addEventListener("online", synchronize);
@@ -273,6 +358,7 @@ const timer = window.setInterval(synchronize, REFRESH_INTERVAL);
 window.addEventListener("pagehide", () => {
   clearInterval(timer);
   invitations.clear();
+  applicationInvitations.clear();
   window.removeEventListener("focus", synchronize);
   window.removeEventListener("online", synchronize);
   document.removeEventListener("visibilitychange", synchronize);

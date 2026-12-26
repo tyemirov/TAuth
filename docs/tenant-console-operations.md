@@ -329,12 +329,25 @@ Open the tenant's **Invitations** section. Until invitations work, **Finish invi
 
 **Add key** and **Enter URL** open **Delivery setup** in the same section, highlight the field, and state why invitations need it. Delivery setup saves when every value is valid, after an edit is committed or Enter is pressed, and creates a draft revision. A contribution-bound tenant shows that its deployment manifest manages the delivery steps. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.
 
-The API key field is write-only. The console sends a typed key once and clears the field after TAuth stores it, when the tenant changes, and when the page closes. Delivery setup leaves the email verification, password reset, and link URLs unchanged; account management requires those URLs and they come from the provider resource or the deployment contribution. The same resource also accepts these settings through `email_delivery`.
+The API key field is write-only. The console sends a typed key once and clears the field after TAuth stores it, when the tenant changes, and when the page closes. Invitation edits preserve the password reset URL. The provider resource and deployment contribution also support email verification and account linking URLs through `email_delivery`.
 
 Open the active tenant's **Invitations** section, enter the recipient email, and select **Send invitation**. TAuth records the invitation before requesting delivery and creates the credential at acceptance. The owner view shows the latest invitations and the recorded Pingwin outcome. A queued or sent result is evidence of transport handoff. Check the destination inbox for receipt.
 The invitations resource reports `requirements`, every remaining step for the latest saved revision, and `enabled` for the active configuration. A saved change that awaits activation keeps the steps visible as **Apply saved invitation changes**. Existing invitation records remain visible.
 
-The setup link expires after 48 hours and can be used once. The recipient selects a password and receives the normal application session after acceptance. For an expired invitation or a confirmed failure without a Pingwin notification ID, select **Send invitation** again to issue a fresh link. A request with the same idempotency key reads the existing invitation. A dispatch left in progress for more than one minute appears as uncertain. Use the Pingwin event log to reconcile it.
+The setup link expires after 48 hours and can be used once. The recipient selects a password and receives the normal application session after acceptance. For an expired invitation or a confirmed failure without a Pingwin notification ID, select **Send invitation** again to issue a fresh link. An application invitation to the same address also replaces such a failure. A request with the same idempotency key reads the existing invitation. A dispatch left in progress for more than one minute appears as uncertain. Use the Pingwin event log to reconcile it.
+
+### Application invitations
+
+Use **Invitations → Application invitations** to let a trusted backend register recipients and release their invitations for delivery. Only the tenant owner can change this permission. It starts off. The permission and credential apply immediately, independently of configuration revisions, provisioning, public signup, and password recovery.
+
+1. Complete the [account invitation setup](#account-invitations) for the active tenant.
+2. Select **Issue credential**. Store the value in the backend's secret store, then select **Clear credential**. TAuth shows it once. Closing the section, switching tenants, or signing out clears the field.
+3. Configure the backend's Go invitation client with the HTTPS TAuth API origin, App ID, tenant ID, and invitation credential. Keep the credential out of browser configuration and logs.
+4. Turn on **Allow application invitations**. The backend can register a recipient for 24 hours. **Registered · email pending** means TAuth has reserved the address. Only release creates the single-use setup link and requests email delivery. The 48-hour link lifetime starts at release.
+
+Turn off **Allow application invitations** to pause registrations and releases. The backend can still read its own invitation status. **Revoke credential** removes that access too. **Rotate credential** immediately replaces the current credential. Use it if the first response was lost. Update the backend's secret store after rotation. The replacement credential can resume the same requests. These actions leave released links subject to the tenant's sign-in policy and the original expiration.
+
+The owner API uses `GET /api/management/tenants/{tenant_id}/application-invitations` to read the permission, credential status, and version. Send `POST` to the same resource with the owner session, console Origin, `X-TAuth-CSRF: 1`, the current ETag in `If-Match`, and a new `Idempotency-Key` for each decision. The JSON body has one `action` field. Use `enable`, `disable`, `rotate` (including initial issuance), or `revoke`. Replaying the same request returns the recorded metadata. Only a new rotation returns the credential. On `412`, read the current state and review the change again.
 
 ### Application origins
 
@@ -483,7 +496,7 @@ Sign-out clears the destination from an established session.
 The service authorizes each selected tenant before its details appear.
 
 Configuration shows **Application** and each sign-in method in separate rows. The Application row contains frontend origins, the customer API origin, and local development settings.
-The **Google sign-in**, **Email and password**, and **Apple sign-in** rows each show their **Allow sign-in** switch. Expand **Google sign-in** for the web client ID and the authorized JavaScript origins. Expand **Apple sign-in** for the Apple form, which shows whether a private key is saved. **Invitations** contains delivery setup, invitation sending, and the invitation list. The delivery form stays locked until the tenant has a frontend origin. **Send invitation** stays disabled until the address is complete and has no open invitation.
+The **Google sign-in**, **Email and password**, and **Apple sign-in** rows each show their **Allow sign-in** switch. Expand **Google sign-in** for the web client ID and the authorized JavaScript origins. Expand **Apple sign-in** for the Apple form, which shows whether a private key is saved. **Invitations** contains [application invitations](#application-invitations), delivery setup, invitation sending, and the invitation list. The delivery form stays locked until the tenant has a frontend origin. **Send invitation** stays disabled until the address is complete and has no open invitation.
 Google sign-in, email and password, Apple sign-in, session settings, and browser and backend integration stay collapsed until selected.
 Browser and backend integration contains code examples, session-key export, and setup checks.
 Valid Configuration edits apply automatically unless the tenant is suspended.

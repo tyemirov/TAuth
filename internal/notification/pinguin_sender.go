@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	pinguinclient "github.com/tyemirov/pingwin/pkg/client"
@@ -164,11 +165,41 @@ func invitationDeliveryOutcome(response *grpcapi.NotificationResponse, err error
 		return authkit.PasswordInvitationDeliveryQueued, notificationID
 	case grpcapi.Status_SENT:
 		return authkit.PasswordInvitationDeliverySent, notificationID
-	case grpcapi.Status_ERRORED, grpcapi.Status_CANCELLED:
+	case grpcapi.Status_CANCELLED:
 		return authkit.PasswordInvitationDeliveryFailed, notificationID
+	case grpcapi.Status_ERRORED:
+		// Pingwin may retry an errored notification. Its public response
+		// does not say whether the retry budget has been exhausted.
+		return authkit.PasswordInvitationDeliveryUncertain, notificationID
 	default:
 		return authkit.PasswordInvitationDeliveryUncertain, notificationID
 	}
+}
+
+// PasswordInvitationStatus checks only the recorded notification. A failed lookup
+// cannot establish that the original message failed and must not authorize a resend.
+func PasswordInvitationStatus(ctx context.Context, logger *slog.Logger, config PinguinTenantConfig, notificationID string) authkit.PasswordInvitationDeliveryStatus {
+	sender, err := NewPinguinEmailChallengeSender(logger, []PinguinTenantConfig{config})
+	if err != nil {
+		return authkit.PasswordInvitationDeliveryUncertain
+	}
+	closeSender := sync.OnceFunc(func() {
+		if err := sender.Close(); err != nil {
+			logger.Error("close invitation status client", "tenant", config.TenantID, "error", err)
+		}
+	})
+	defer closeSender()
+	client := sender.clients[config.TenantID].client
+	// The Pingwin SDK applies the configured deadline to status calls. Closing
+	// this operation's dedicated connection also stops the call on cancellation.
+	stop := context.AfterFunc(ctx, closeSender)
+	defer stop()
+	response, err := client.GetNotificationStatus(notificationID)
+	if err != nil || response.GetNotificationId() != notificationID || response.GetNotificationType() != grpcapi.NotificationType_EMAIL {
+		return authkit.PasswordInvitationDeliveryUncertain
+	}
+	outcome, _ := invitationDeliveryOutcome(response, nil)
+	return outcome
 }
 
 // Close releases all Pinguin connections.

@@ -18,6 +18,7 @@ const (
 	baselineMigrationID          = "202612110000_baseline_v2_2_38"
 	dropDeploymentMigrationsID   = "202612110001_drop_deployment_migrations"
 	refreshRotationID            = "202612190000_refresh_rotation"
+	applicationInvitationsID     = "202612200000_application_invitations"
 	refreshRotationField         = "RotatedAtUnix"
 	deploymentMigrationsTable    = "deployment_migrations"
 	legacyStoreNameColumn        = "store_name"
@@ -42,6 +43,7 @@ func Migrations() []*gormigrate.Migration {
 		{ID: baselineMigrationID, Migrate: migrateBaseline},
 		{ID: dropDeploymentMigrationsID, Migrate: dropDeploymentMigrations},
 		{ID: refreshRotationID, Migrate: addRefreshRotation},
+		{ID: applicationInvitationsID, Migrate: addApplicationInvitations},
 	}
 }
 

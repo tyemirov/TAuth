@@ -292,6 +292,9 @@ func runServer(command *cobra.Command, arguments []string) error {
 		deps.management.SetInvitations(invitations, func(ctx context.Context, delivery tenants.FileEmailDelivery, request authkit.EmailChallengeRequest, tenantName string) (authkit.PasswordInvitationDeliveryStatus, string) {
 			return notification.SendPasswordInvitation(ctx, mailLogger, pinguinTenantConfig(request.TenantID, delivery.APIKey, appConfig.EmailDelivery), request, tenantName)
 		})
+		deps.management.SetInvitationStatusLookup(func(ctx context.Context, delivery tenants.FileEmailDelivery, tenantID, notificationID string) authkit.PasswordInvitationDeliveryStatus {
+			return notification.PasswordInvitationStatus(ctx, mailLogger, pinguinTenantConfig(tenantID, delivery.APIKey, appConfig.EmailDelivery), notificationID)
+		})
 	}
 	initial, err := builder(shutdownContext, tenantConfig)
 	if err != nil {

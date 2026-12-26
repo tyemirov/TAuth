@@ -60,6 +60,12 @@ func (management *Management) checkMutationRate(tx *gorm.DB, ownerID string) err
 }
 
 func (receiptRecord) TableName() string { return "management_receipts" }
+
+func lockManagementWriters(tx *gorm.DB) error {
+	// The singleton row serializes writers across management processes.
+	return tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error
+}
+
 func respond(ctx *gin.Context, result resourceResult) {
 	if result.Location != "" {
 		ctx.Header("Location", result.Location)
@@ -185,7 +191,12 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 		if path != "" {
 			parts = strings.Split(strings.TrimPrefix(path, "/"), "/")
 		}
+		policy := !apps && len(parts) == 2 && parts[1] == "application-invitations"
 		if principal := provisioningPrincipal(ctx); principal != nil {
+			if policy {
+				respondError(ctx, failure(403, "operation_denied"))
+				return
+			}
 			if err := authorizeProvisioning(principal, ctx.Request.Method, parts); err != nil {
 				respondError(ctx, err)
 				return
@@ -207,7 +218,7 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 		}
 		methods := ""
 		switch {
-		case len(parts) == 2 && parts[1] == invitationsSegment:
+		case policy, len(parts) == 2 && parts[1] == invitationsSegment:
 			methods = "GET, HEAD, POST, OPTIONS"
 		case len(parts) == 3 && parts[1] == invitationsSegment:
 			methods = "GET, HEAD, OPTIONS"
@@ -261,6 +272,8 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 			var err error
 			if apps {
 				result, err = management.readApps(ctx, owner.ID, parts)
+			} else if policy {
+				result, err = management.store.applicationInvitationPolicy(ctx.Request.Context(), owner.ID, parts[0])
 			} else {
 				result, err = management.read(ctx, owner.ID, parts)
 			}
@@ -282,8 +295,7 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 		var prepared PreparedRuntime
 		var suspended string
 		err = management.store.db.WithContext(ctx.Request.Context()).Transaction(func(tx *gorm.DB) error {
-			// The singleton row also serializes writers outside this HTTP process.
-			if err := tx.Model(&consoleBootstrap{}).Where(clause.Eq{Column: "id", Value: ConsoleTenantID}).Update("id", ConsoleTenantID).Error; err != nil {
+			if err := lockManagementWriters(tx); err != nil {
 				return err
 			}
 			store := management.store.local(tx)
@@ -323,6 +335,16 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 						return failure(409, "idempotency_conflict")
 					}
 					result = resourceResult{Status: receipt.Status, Location: receipt.Location, Body: json.RawMessage(receipt.Response)}
+					if policy {
+						if _, err := store.ownerInvitationIssuer(ctx.Request.Context(), owner.ID, parts[0]); err != nil {
+							return err
+						}
+						var saved applicationInvitationPolicyView
+						if err := json.Unmarshal([]byte(receipt.Response), &saved); err != nil {
+							return err
+						}
+						result.ETag = applicationInvitationPolicyETag(saved.Version)
+					}
 					return nil
 				}
 				if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -334,6 +356,8 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 			}
 			if apps {
 				result, err = management.writeApp(ctx, store, owner.ID, parts, data)
+			} else if policy {
+				result, err = management.writeApplicationInvitationPolicy(ctx, store, owner.ID, parts[0], data)
 			} else {
 				result, prepared, suspended, err = management.write(ctx, store, owner.ID, parts, data)
 			}
@@ -381,6 +405,7 @@ func (management *Management) Mount(router *gin.Engine, config authkit.ServerCon
 	router.Any(AppsPath+"/*app", handler)
 	router.Any(TenantsPath, handler)
 	router.Any(TenantsPath+"/*resource", handler)
+	management.mountApplicationInvitations(router, config)
 	return nil
 }
 

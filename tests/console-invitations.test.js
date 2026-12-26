@@ -144,9 +144,14 @@ test('invitation resource validation keeps safe fields and derives accepted and 
   assert.throws(() => invitationList({ enabled: false, unavailable_reason: 'password_disabled', items: [] }));
   assert.throws(() => invitationList({ enabled: 'yes', items: [], requirements: [] }));
   assert.throws(() => invitation(resource({ delivery_status: 'made-up' })));
+  assert.throws(() => invitation(resource({ expired: 'false' })));
+  assert.throws(() => invitation(resource({ delivery_attempt_id: 17 })));
   assert.throws(() => invitation(resource({ expires_at: 'invalid' })));
   const now = Date.parse('2026-12-02T00:00:00Z');
-  for (const delivery_status of ['sending', 'queued', 'sent', 'failed', 'uncertain']) {
+  const released = resource({ expired: false, delivery_attempt_id: 'attempt-id' });
+  assert.deepEqual(invitation(released), released);
+  assert.equal(invitationStatus(invitation(resource({ expired: true })), now), 'expired');
+  for (const delivery_status of ['registered', 'sending', 'queued', 'sent', 'failed', 'uncertain']) {
     assert.equal(invitationStatus(resource({ delivery_status }), now), delivery_status);
   }
   assert.equal(invitationStatus(resource({ expires_at: '2026-12-02T00:00:00Z' }), now), 'expired');
