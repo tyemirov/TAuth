@@ -22,6 +22,7 @@ type ServerConfig struct {
 	PasswordAuthEnabled      bool
 	PasswordPolicy           tenants.PasswordPolicy
 	AccountManagementEnabled bool
+	PasswordRecoveryEnabled  bool
 	PasswordSignupEnabled    bool
 	EmailDeliveryEnabled     bool
 	AppJWTSigningKey         []byte

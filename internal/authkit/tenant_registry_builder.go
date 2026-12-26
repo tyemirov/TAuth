@@ -52,6 +52,7 @@ func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSit
 		tenantServerConfig.PasswordPolicy = tenant.PasswordPolicy()
 		accountManagement := tenant.AccountManagement()
 		tenantServerConfig.AccountManagementEnabled = accountManagement.Enabled()
+		tenantServerConfig.PasswordRecoveryEnabled = accountManagement.PasswordRecoveryEnabled()
 		tenantServerConfig.PasswordSignupEnabled = accountManagement.PasswordSignupEnabled()
 		tenantServerConfig.EmailDeliveryEnabled = accountManagement.EmailDelivery().Enabled()
 		tenantServerConfig.AppJWTSigningKey = tenant.SigningKey()

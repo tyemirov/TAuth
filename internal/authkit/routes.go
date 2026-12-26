@@ -1196,7 +1196,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			return
 		}
 		config := registry.Config(tenantID)
-		store, ok := requireAccountManagementStore(contextGin, config, accountStore)
+		store, ok := requirePasswordRecoveryStore(contextGin, config, accountStore)
 		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
@@ -1218,7 +1218,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			return
 		}
 		config := registry.Config(tenantID)
-		store, ok := requireAccountManagementStore(contextGin, config, accountStore)
+		store, ok := requirePasswordRecoveryStore(contextGin, config, accountStore)
 		if !ok || !requirePasswordSignIn(contextGin, config) {
 			return
 		}
@@ -2266,7 +2266,15 @@ func effectiveDuration(value time.Duration, fallback time.Duration) time.Duratio
 }
 
 func requireAccountManagementStore(contextGin *gin.Context, config ServerConfig, accountStore AccountManagementStore) (AccountManagementStore, bool) {
-	if !config.AccountManagementEnabled {
+	return requireAccountStore(contextGin, config.AccountManagementEnabled, accountStore)
+}
+
+func requirePasswordRecoveryStore(contextGin *gin.Context, config ServerConfig, accountStore AccountManagementStore) (AccountManagementStore, bool) {
+	return requireAccountStore(contextGin, config.AccountManagementEnabled || config.PasswordRecoveryEnabled, accountStore)
+}
+
+func requireAccountStore(contextGin *gin.Context, enabled bool, accountStore AccountManagementStore) (AccountManagementStore, bool) {
+	if !enabled {
 		contextGin.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": errorAccountManagementNotConfigured})
 		return nil, false
 	}

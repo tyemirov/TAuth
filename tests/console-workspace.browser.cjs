@@ -2917,10 +2917,16 @@ test(
       await page.evaluate(() => [
         document.getElementById("delivery-lock").textContent,
         document.getElementById("delivery-invitation-url").matches(":disabled"),
+        document.getElementById("delivery-reset-url").matches(":disabled"),
+        document
+          .getElementById("delivery-recovery-enabled")
+          .matches(":disabled"),
         document.getElementById("delivery-api-key").matches(":disabled"),
       ]),
       [
-        "Enter a frontend origin under Application first. The invitation page must be on it.",
+        "Enter a frontend origin under Application first. Invitation and password reset pages must use a tenant frontend origin.",
+        true,
+        true,
         true,
         true,
       ],
@@ -3316,6 +3322,11 @@ test(
     await page.waitForFunction(
       () => document.getElementById("invitation-delivery").open,
     );
+    assert.equal(
+      await page.$eval("#delivery-recovery-enabled", (node) => node.disabled),
+      true,
+    );
+    await waitForText("delivery-recovery-help", "password sign-in");
     await commit(
       "#delivery-invitation-url",
       "https://elsewhere.example.com/invite",
@@ -3563,6 +3574,65 @@ test(
       tenantID,
     );
 
+    // Recovery uses the saved Pingwin key and its own trusted page. It never
+    // changes how the tenant handles invitations or enables account management.
+    assert.equal(patches.length, 9);
+    const openDelivery = async () => {
+      await page.click('[data-section="invitations"]');
+      await page.waitForSelector("#delivery-recovery-enabled:enabled");
+      if (!(await page.$eval("#invitation-delivery", (node) => node.open)))
+        await page.click("#invitation-delivery > summary");
+    };
+    const activateRecoveryChange = async () => {
+      await page.click('[data-section="configuration"]');
+      await page.waitForSelector("#activate-configuration", { visible: true });
+      await page.click("#activate-configuration");
+      await page.waitForSelector("#configuration-status[hidden]");
+      const saved = await readTenant();
+      assert.equal(saved.activeRevision, saved.revision);
+    };
+    await openDelivery();
+    await page.click("#delivery-recovery-enabled");
+    await waitForNeed("delivery", "delivery-reset-url", "password reset URL");
+    await commit("#delivery-reset-url", "https://elsewhere.example.com/reset");
+    await waitForNeed(
+      "delivery",
+      "delivery-reset-url",
+      "https://next.example.com",
+    );
+    assert.equal(patches.length, 9);
+    const resetURL = "https://next.example.com/reset";
+    await commit("#delivery-reset-url", resetURL);
+    await waitForText("delivery-status", "is saved but not active");
+    assert.deepEqual(patches[9], {
+      password: { recovery_enabled: true },
+      email_delivery: { password_reset_url: resetURL },
+    });
+    await activateRecoveryChange();
+    await page.reload();
+    await waitForText("tenant-id", tenantID);
+    await openDelivery();
+    assert.equal(
+      await page.$eval("#delivery-recovery-enabled", (node) => node.checked),
+      true,
+    );
+    assert.equal(
+      await page.$eval("#delivery-reset-url", (node) => node.value),
+      resetURL,
+    );
+    assert.equal(
+      await page.$eval("#delivery-invitation-url", (node) => node.value),
+      "https://next.example.com/invite",
+    );
+    await page.click("#delivery-recovery-enabled");
+    await waitForText("delivery-status", "is saved but not active");
+    assert.deepEqual(patches[10], { password: { recovery_enabled: false } });
+    await activateRecoveryChange();
+    assert.equal(
+      await page.$eval("#delivery-reset-url", (node) => node.value),
+      resetURL,
+    );
+
     // A deployment contribution owns the Return URL of a bound tenant, so the
     // console sends an empty customer API origin.
     await page.evaluateOnNewDocument((path) => {
@@ -3612,7 +3682,7 @@ test(
         false,
       );
     }
-    assert.equal(patches.length, 9);
+    assert.equal(patches.length, 11);
     assert.deepEqual(errors, []);
   },
 );
