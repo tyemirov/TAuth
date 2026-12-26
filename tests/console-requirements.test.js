@@ -114,6 +114,8 @@ test('dialogs and invitations name the next missing value', async () => {
   assert.match(recipientNeed('', false, [], now), /Enter the recipient/);
   assert.match(recipientNeed('reader@', false, [], now), /complete email address/);
   assert.match(recipientNeed(' Reader@example.com', true, invitation({}), now), /already has an invitation/);
+  assert.match(recipientNeed('reader@example.com', true, invitation({ delivery_status: 'registered' }), now), /already has an invitation/);
+  assert.equal(recipientNeed('reader@example.com', true, invitation({ expired: true }), now), '');
   for (const change of [{ expires_at: '2026-12-01T12:00:00Z' }, { accepted_at: '2026-12-01T12:00:00Z' }, { delivery_status: 'failed' }, { email: 'other@example.com' }])
     assert.equal(recipientNeed('reader@example.com', true, invitation(change), now), '', JSON.stringify(change));
   assert.match(recipientNeed('reader@example.com', true, invitation({ delivery_status: 'failed', notification_id: 'n1' }), now), /already has an invitation/);

@@ -542,6 +542,114 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Integration"}
         default: {$ref: "#/components/responses/ManagementFailure"}
+  /api/management/tenants/{tenant_id}/application-invitations:
+    parameters:
+      - {$ref: "#/components/parameters/ConsoleOrigin"}
+      - {name: tenant_id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: readApplicationInvitationPolicy
+      description: Read the owner-controlled policy and its current ETag. New tenants start with application invitations disabled.
+      security: [{ConsoleSession: []}]
+      responses:
+        "200": {$ref: "#/components/responses/ApplicationInvitationPolicy"}
+        default: {$ref: "#/components/responses/ManagementFailure"}
+    post:
+      operationId: changeApplicationInvitationPolicy
+      description: >-
+        Change the policy independently of provider revisions. Only the tenant owner can
+        enable or disable writes, issue or replace the credential with rotate, or revoke it.
+        A successful rotation returns the new credential once. A replay omits the credential.
+      security: [{ConsoleSession: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ConsoleCSRF"}
+        - {$ref: "#/components/parameters/RevisionMatch"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: {type: string, enum: [enable, disable, rotate, revoke]}
+      responses:
+        "200": {$ref: "#/components/responses/ApplicationInvitationPolicy"}
+        default: {$ref: "#/components/responses/ManagementFailure"}
+  /api/management/application-invitations/apps/{app_id}/tenants/{tenant_id}/invitations:
+    parameters:
+      - {$ref: "#/components/parameters/InvitationAppID"}
+      - {$ref: "#/components/parameters/InvitationTenantID"}
+    post:
+      operationId: registerApplicationInvitation
+      description: >-
+        Register a mailbox for 24 hours. Registration creates no account, password, session
+        or redeemable link and sends no email. Use the same key for the same mailbox on retry.
+        A different mailbox under the same key or an existing account returns 409.
+      security: [{InvitationBearer: []}]
+      parameters:
+        - {$ref: "#/components/parameters/InvitationKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {type: string, format: email}
+      responses:
+        "201": {$ref: "#/components/responses/ApplicationInvitation"}
+        "200": {$ref: "#/components/responses/ApplicationInvitation"}
+        default: {$ref: "#/components/responses/ManagementFailure"}
+  /api/management/application-invitations/apps/{app_id}/tenants/{tenant_id}/invitations/{invitation_id}:
+    parameters:
+      - {$ref: "#/components/parameters/InvitationAppID"}
+      - {$ref: "#/components/parameters/InvitationTenantID"}
+      - {$ref: "#/components/parameters/ApplicationInvitationID"}
+    get:
+      operationId: readApplicationInvitation
+      description: Read the issuer's invitation, including when the owner has disabled new invitations. A revoked credential cannot read status.
+      security: [{InvitationBearer: []}]
+      responses:
+        "200": {$ref: "#/components/responses/ApplicationInvitation"}
+        default: {$ref: "#/components/responses/ManagementFailure"}
+    head:
+      operationId: readApplicationInvitationHeaders
+      security: [{InvitationBearer: []}]
+      responses:
+        "200":
+          description: Invitation status headers.
+          headers:
+            Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
+            Location: {schema: {type: string}}
+        default: {description: The invitation status request failed.}
+  /api/management/application-invitations/apps/{app_id}/tenants/{tenant_id}/invitations/{invitation_id}/releases:
+    parameters:
+      - {$ref: "#/components/parameters/InvitationAppID"}
+      - {$ref: "#/components/parameters/InvitationTenantID"}
+      - {$ref: "#/components/parameters/ApplicationInvitationID"}
+    post:
+      operationId: releaseApplicationInvitation
+      description: >-
+        Release a registered invitation through the tenant's delivery profile. The request
+        body is an empty JSON object. The idempotency key identifies this delivery attempt.
+        A new attempt returns 201. Replaying that key returns 200 and the recorded attempt
+        without sending another message. A new link expires 48 hours after release.
+      security: [{InvitationBearer: []}]
+      parameters:
+        - {$ref: "#/components/parameters/InvitationKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "201": {$ref: "#/components/responses/ApplicationInvitation"}
+        "200": {$ref: "#/components/responses/ApplicationInvitation"}
+        default: {$ref: "#/components/responses/ManagementFailure"}
   /api/management/tenants/{tenant_id}/invitations:
     parameters:
       - {$ref: "#/components/parameters/ConsoleOrigin"}
@@ -1936,6 +2044,26 @@ paths:
           $ref: "#/components/responses/OAuthError"
 components:
   parameters:
+    InvitationAppID:
+      name: app_id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    InvitationTenantID:
+      name: tenant_id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    ApplicationInvitationID:
+      name: invitation_id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    InvitationKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
     ConsoleOrigin:
       name: Origin
       in: header
@@ -2044,6 +2172,12 @@ components:
         type: string
         format: uri
   securitySchemes:
+    InvitationBearer:
+      type: http
+      scheme: bearer
+      description: >-
+        Backend credential for one issuer, App and tenant. Supply it over HTTPS.
+        Origin, Cookie and Sec-Fetch-Site headers are prohibited.
     ProvisioningBearer:
       type: http
       scheme: bearer
@@ -2053,6 +2187,30 @@ components:
       in: cookie
       name: tauth_console_session
   responses:
+    ApplicationInvitationPolicy:
+      description: Current owner policy. Only a fresh rotation returns a credential.
+      headers:
+        Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [enabled, credential_configured, version]
+            properties:
+              enabled: {type: boolean}
+              credential_configured: {type: boolean}
+              version: {type: integer, minimum: 1}
+              credential: {type: string, readOnly: true}
+    ApplicationInvitation:
+      description: The issuer's invitation and the location of its status resource.
+      headers:
+        Cache-Control: {schema: {type: string, const: "no-store, no-transform"}}
+        Location: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApplicationInvitation"}
     ExpectedUserMismatch:
       description: >-
         X-TAuth-Expected-User does not name the user of the authenticated session.
@@ -2595,6 +2753,25 @@ components:
             password_reset_url: {type: string}
             password_link_url: {type: string}
             password_invitation_url: {type: string}
+    InvitationDeliveryStatus:
+      type: string
+      enum: [registered, sending, queued, sent, failed, uncertain]
+    ApplicationInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, email, created_at, expires_at, delivery_status, expired, enabled]
+      properties:
+        id: {type: string}
+        email: {type: string, format: email}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        accepted_at: {type: string, format: date-time}
+        delivery_status: {$ref: "#/components/schemas/InvitationDeliveryStatus"}
+        delivery_attempt_id: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+        expired: {type: boolean}
+        enabled:
+          type: boolean
+          description: True when the active tenant and its owner permit application invitation writes for this issuer.
     PasswordInvitation:
       type: object
       additionalProperties: false
@@ -2605,7 +2782,9 @@ components:
         created_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}
         accepted_at: {type: string, format: date-time}
-        delivery_status: {type: string, enum: [sending, queued, sent, failed, uncertain]}
+        delivery_status: {$ref: "#/components/schemas/InvitationDeliveryStatus"}
+        delivery_attempt_id: {type: string}
+        expired: {type: boolean}
         notification_id: {type: string}
     GoogleTenantConfigurationInput:
       type: object

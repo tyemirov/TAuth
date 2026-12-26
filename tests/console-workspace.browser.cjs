@@ -195,6 +195,75 @@ test(
       () => document.querySelectorAll("#invitation-list li").length === 2,
     );
     assert.equal(invitationRequests.at(-1).key, uncertainKey);
+    const pending = {
+      ...invitationFixture.get(invitationTenant)[0],
+      id: "registered-by-application",
+      delivery_status: "registered",
+      email: "registered@example.test",
+    };
+    invitationFixture.get(invitationTenant).push(pending);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForSelector('#invitation-list [data-status="registered"]');
+    assert.match(
+      await page.$eval(
+        '#invitation-list [data-status="registered"]',
+        (node) => node.textContent,
+      ),
+      /Registered.*pending/,
+    );
+
+    // The owner permission uses the actual service, separately from the
+    // invitation list fixture. Issuing a credential does not opt in the App.
+    const policyToggle = "#application-invitations-enabled";
+    const credentials = "#application-invitation-credential";
+    const openPolicy = async () => {
+      const selector = "#application-invitations";
+      if (!(await page.$eval(selector, (node) => node.open)))
+        await page.click(selector + " > summary");
+      await page.waitForSelector(policyToggle + ":enabled", { visible: true });
+    };
+    const waitForPolicy = (enabled, configured) =>
+      page.waitForFunction(
+        (allow, configured) => {
+          const toggle = document.getElementById(
+            "application-invitations-enabled",
+          );
+          const rotate = document.getElementById("issue-invitation-credential");
+          return (
+            !toggle.disabled &&
+            toggle.checked === allow &&
+            rotate.textContent.trim() ===
+              (configured ? "Rotate credential" : "Issue credential")
+          );
+        },
+        {},
+        enabled,
+        configured,
+      );
+    await openPolicy();
+    await waitForPolicy(false, false);
+    await page.click("#issue-invitation-credential");
+    await waitForPolicy(false, true);
+    await page.waitForSelector(credentials, { visible: true });
+    assert.equal(
+      await page.$eval(
+        credentials,
+        (node) =>
+          node.value.startsWith("tauthi_") &&
+          node.readOnly &&
+          !document.documentElement.outerHTML.includes(node.value) &&
+          !JSON.stringify(sessionStorage).includes(node.value) &&
+          !JSON.stringify(localStorage).includes(node.value),
+      ),
+      true,
+    );
+    await page.click("#clear-invitation-credential");
+    assert.equal(await page.$eval(credentials, (node) => node.value.length), 0);
+    await page.click(policyToggle);
+    await waitForPolicy(true, true);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.click("#issue-invitation-credential");
+    await page.waitForSelector(credentials, { visible: true });
     await page.type("#invitation-email", "private-draft@example.test");
     await page.click('[data-tenant="unnamed-browser"]');
     await page.waitForFunction(
@@ -202,6 +271,9 @@ test(
         document.getElementById("tenant-id").textContent === "unnamed-browser",
     );
     await waitForRecipient("Enter the recipient's email address.");
+    assert.equal(await page.$eval(credentials, (node) => node.value.length), 0);
+    await openPolicy();
+    await waitForPolicy(false, false);
     assert.equal(
       await page.$eval("#invitation-email", (node) => node.value),
       "",
@@ -216,6 +288,14 @@ test(
       {},
       invitationTenant,
     );
+    await openPolicy();
+    await waitForPolicy(true, true);
+    assert.equal(await page.$eval(credentials, (node) => node.value.length), 0);
+    await page.click(policyToggle);
+    await waitForPolicy(false, true);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.click("#revoke-invitation-credential");
+    await waitForPolicy(false, false);
     await page.click('[data-section="configuration"]');
     assert.equal(
       await page.$eval("#configuration", (node) => node.hidden),

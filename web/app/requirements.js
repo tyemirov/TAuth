@@ -264,6 +264,7 @@ export function recipientNeed(email, valid, items, now) {
     (item) =>
       item.email.toLowerCase() === address &&
       !item.accepted_at &&
+      !item.expired &&
       Date.parse(item.expires_at) > now &&
       !(item.delivery_status === "failed" && !item.notification_id),
   )

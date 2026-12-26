@@ -21,7 +21,7 @@ Owners manage Apps and tenants through a web console.
 | Tenant isolation | Separate accounts, provider bindings, origins, keys, cookie names, sessions, and account policies. |
 | Owner console | Account → Apps → tenants, tenant sign-in switches, password invitations, automatic configuration updates, integration examples, and protected key export. |
 | Resource authorization | Authorization code with PKCE `S256`, resource-bound grants, consent, ES256 access tokens, and rotating refresh tokens. |
-| Backend integration | Go packages for [session cookies](pkg/sessionvalidator/README.md) and [OAuth access tokens](pkg/oauthvalidator/README.md). |
+| Backend integration | Go packages for [session cookies](pkg/sessionvalidator/README.md), [OAuth access tokens](pkg/oauthvalidator/README.md), and [application invitations](docs/application-invitations.md). |
 
 Owners can sign in to the tenant console with Google. An operator can enable Apple and email/password for the console.
 Existing owners can add a method under **Sign-in methods** in the avatar menu to keep the same workspace. [Console sign-in setup](docs/tenant-console-operations.md#console-owner-sign-in)

@@ -13,11 +13,13 @@ import (
 type PasswordInvitationDeliveryStatus string
 
 const (
-	PasswordInvitationDeliverySending   PasswordInvitationDeliveryStatus = "sending"
-	PasswordInvitationDeliveryQueued    PasswordInvitationDeliveryStatus = "queued"
-	PasswordInvitationDeliverySent      PasswordInvitationDeliveryStatus = "sent"
-	PasswordInvitationDeliveryFailed    PasswordInvitationDeliveryStatus = "failed"
-	PasswordInvitationDeliveryUncertain PasswordInvitationDeliveryStatus = "uncertain"
+	// PasswordInvitationDeliveryRegistered reserves a recipient before any setup link exists.
+	PasswordInvitationDeliveryRegistered PasswordInvitationDeliveryStatus = "registered"
+	PasswordInvitationDeliverySending    PasswordInvitationDeliveryStatus = "sending"
+	PasswordInvitationDeliveryQueued     PasswordInvitationDeliveryStatus = "queued"
+	PasswordInvitationDeliverySent       PasswordInvitationDeliveryStatus = "sent"
+	PasswordInvitationDeliveryFailed     PasswordInvitationDeliveryStatus = "failed"
+	PasswordInvitationDeliveryUncertain  PasswordInvitationDeliveryStatus = "uncertain"
 )
 
 var (
@@ -41,6 +43,9 @@ type PasswordInvitation struct {
 	AcceptedAt     *time.Time                       `json:"accepted_at,omitempty"`
 	DeliveryStatus PasswordInvitationDeliveryStatus `json:"delivery_status"`
 	NotificationID string                           `json:"notification_id,omitempty"`
+	AttemptID      string                           `json:"delivery_attempt_id,omitempty"`
+	Expired        bool                             `json:"expired,omitempty"`
+	Created        bool                             `json:"-"`
 }
 
 // IssuedPasswordInvitation includes the token only for the fresh internal dispatch.
@@ -74,13 +79,21 @@ type passwordInvitationRecord struct {
 	InvalidatedAt  *time.Time
 	DeliveryStatus PasswordInvitationDeliveryStatus `gorm:"not null"`
 	NotificationID string                           `gorm:"not null"`
+	AttemptID      string                           `gorm:"column:delivery_attempt_id;not null;default:''"`
+	ReleasedAt     *time.Time
 }
 
 func (passwordInvitationRecord) TableName() string { return "password_invitations" }
 
 func (record passwordInvitationRecord) metadata(now time.Time) PasswordInvitation {
 	invitation := PasswordInvitation{ID: record.ID, Email: record.Email, CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, DeliveryStatus: record.DeliveryStatus, NotificationID: record.NotificationID}
-	if invitation.DeliveryStatus == PasswordInvitationDeliverySending && !record.CreatedAt.Add(passwordInvitationSendingTTL).After(now) {
+	invitation.Expired = record.AcceptedAt == nil && !record.ExpiresAt.After(now)
+	invitation.AttemptID = record.AttemptID
+	dispatched := record.CreatedAt
+	if record.ReleasedAt != nil {
+		dispatched = *record.ReleasedAt
+	}
+	if invitation.DeliveryStatus == PasswordInvitationDeliverySending && !dispatched.Add(passwordInvitationSendingTTL).After(now) {
 		invitation.DeliveryStatus = PasswordInvitationDeliveryUncertain
 	}
 	if record.AcceptedAt != nil {

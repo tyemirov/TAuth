@@ -193,7 +193,12 @@ func (store *DatabaseUserStore) completeAccountErasure(ctx context.Context, job 
 			return err
 		}
 		// Remove the account's accepted link and recipient history in this tenant.
-		if err := tx.Where(invitationTenant(job.TenantID)).Where(clause.Or(clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "email", Value: normalizeUserEmail(profile.UserEmail)})).Delete(&passwordInvitationRecord{}).Error; err != nil {
+		recipient := clause.Or(clause.Eq{Column: "account_id", Value: accountID}, clause.Eq{Column: "email", Value: normalizeUserEmail(profile.UserEmail)})
+		invitations := newSubquery(tx).Model(&passwordInvitationRecord{}).Select("id").Where(invitationTenant(job.TenantID), recipient)
+		if err := tx.Where(invitationTenant(job.TenantID), inSubquery("invitation_id", invitations)).Delete(&applicationInvitationAttempt{}).Error; err != nil {
+			return fmt.Errorf("account.erasure.invitation_attempt_purge: %w", err)
+		}
+		if err := tx.Where(invitationTenant(job.TenantID), recipient).Delete(&passwordInvitationRecord{}).Error; err != nil {
 			return fmt.Errorf("account.erasure.invitation_purge: %w", err)
 		}
 		models := []struct {

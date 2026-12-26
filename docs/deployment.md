@@ -175,6 +175,7 @@ On a new database, it makes that schema. On the production database, it runs the
 Before the first schema migration, the service drops the per-store schema versions that v2.2.38 kept in a `schema_migrations` table.
 The second schema migration removes the orphaned `deployment_migrations` table.
 The third schema migration, `202612190000_refresh_rotation`, adds `refresh_tokens.rotated_at_unix`. It keeps existing sessions and changes no row.
+The fourth schema migration, `202612200000_application_invitations`, adds issuer grants and delivery attempts. It adds the current delivery attempt ID and release time to `password_invitations`. Existing invitation links keep their tokens and expiration times. Every tenant starts with application invitations off. The owner can [authorize a backend](application-invitations.md#authorize-the-backend) after deployment.
 A database from v2.2.38 that does not have the production schema fails the baseline check. A local database is an example.
 
 To change the schema, add a schema migration at the end of the sequence:

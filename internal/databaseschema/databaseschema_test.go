@@ -45,6 +45,16 @@ type currentRefreshTokenRecord struct {
 
 func (currentRefreshTokenRecord) TableName() string { return baselineRefreshTokenRecord{}.TableName() }
 
+type currentPasswordInvitation struct {
+	Original          baselinePasswordInvitationRecord `gorm:"embedded"`
+	DeliveryAttemptID string                           `gorm:"not null;default:''"`
+	ReleasedAt        *time.Time
+}
+
+func (currentPasswordInvitation) TableName() string {
+	return baselinePasswordInvitationRecord{}.TableName()
+}
+
 // currentBaselineModels lists the baseline tables as they are after every schema migration.
 func currentBaselineModels() []interface{} {
 	var models []interface{}
@@ -53,11 +63,46 @@ func currentBaselineModels() []interface{} {
 		case *baselineDeploymentMigration:
 		case *baselineRefreshTokenRecord:
 			models = append(models, &currentRefreshTokenRecord{})
+		case *baselinePasswordInvitationRecord:
+			models = append(models, &currentPasswordInvitation{})
 		default:
 			models = append(models, model)
 		}
 	}
-	return models
+	return append(models, &frozenApplicationIssuer{}, &frozenApplicationAttempt{})
+}
+
+func TestApplicationInvitationMigrationPreservesManualLinks(t *testing.T) {
+	database := openSchemaTestDatabase(t)
+	sequence := Migrations()
+	if err := database.Transaction(func(tx *gorm.DB) error {
+		return schemamigration.ApplyMigrations(tx, sequence[:len(sequence)-1])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	manual := baselinePasswordInvitationRecord{
+		ID: "manual", TenantID: "tenant", OwnerID: "owner", IdempotencyKey: "request",
+		Email: "recipient@example.com", Purpose: "password_invitation", TokenHash: "fixture",
+		CreatedAt: now, ExpiresAt: now.Add(48 * time.Hour), DeliveryStatus: "sent", NotificationID: "receipt",
+	}
+	if err := database.Create(&manual).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := database.Transaction(func(tx *gorm.DB) error {
+			return MigrateAndCheck(tx, currentBaselineModels())
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var migrated currentPasswordInvitation
+	if err := database.Take(&migrated).Error; err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Original != manual || migrated.DeliveryAttemptID != "" || migrated.ReleasedAt != nil {
+		t.Fatal("the application invitation migration changed an existing manual invitation")
+	}
 }
 
 // seedV2238Database makes the production schema of v2.2.38: the baseline tables, the per-store

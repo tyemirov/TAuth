@@ -10,6 +10,7 @@ func SchemaModels() []interface{} {
 		&databaseAppleGrant{}, &databaseErasureProvider{}, &databaseAppleEventReceipt{},
 		&databaseAppleErasureSubject{}, &githubTransaction{}, &databaseGitHubCredential{},
 		&abuseBudgetRecord{}, &abuseBudgetLock{}, &passwordFailureRecord{}, &passwordInvitationRecord{},
+		&applicationInvitationAttempt{},
 		&nonceRecord{}, &transientCapacityLock{},
 	}
 }
