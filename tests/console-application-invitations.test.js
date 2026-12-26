@@ -211,3 +211,94 @@ test("application invitation rotation replay tells the owner to replace an unava
   assert.equal(revealed(), false);
   assert.match(events.at(-1).message, /Rotate/);
 });
+
+test("application invitation background reads keep the credential, controls and warnings", async () => {
+  let read = async () => metadata;
+  let current = metadata;
+  const { access, events, revealed } = await harness({
+    applicationInvitationPolicy: async () => read(),
+    changeApplicationInvitationPolicy: async (tenant, etag, action) => {
+      assert.equal(etag, current.etag);
+      const version = current.version + 1;
+      current = {
+        ...current,
+        version,
+        etag: `"application-invitations-${version}"`,
+        enabled: action === "enable" || current.enabled,
+        credential_configured: true,
+      };
+      return action === "rotate"
+        ? { ...current, credential: token() }
+        : current;
+    },
+  });
+  read = async () => current;
+  await access.change("rotate");
+  await access.change("enable");
+  assert.equal(revealed(), true, "enabling erased the credential");
+  assert.equal(events.at(-1).policy.enabled, true);
+
+  const rendered = events.length;
+  await access.refresh();
+  assert.equal(events.length, rendered, "an unchanged read rendered again");
+  assert.equal(revealed(), true);
+
+  read = async () => {
+    throw new Error("offline");
+  };
+  await access.refresh();
+  assert.equal(revealed(), true, "a failed read erased the credential");
+  assert.equal(events.at(-1).policy, null);
+  assert.match(events.at(-1).message, /Could not read/);
+  read = async () => current;
+  await access.refresh();
+  assert.equal(revealed(), true);
+  assert.equal(events.at(-1).message, "");
+  assert.equal(events.at(-1).policy.version, current.version);
+
+  await access.change("revoke");
+  assert.equal(revealed(), false);
+});
+
+test("application invitation warnings remain after an unchanged background read", async () => {
+  const { access, events } = await harness({
+    changeApplicationInvitationPolicy: async () => {
+      throw { status: 412 };
+    },
+  });
+  await access.change("rotate");
+  await access.refresh();
+  assert.match(events.at(-1).message, /changed/);
+  assert.equal(events.at(-1).busy, false);
+});
+
+test("application invitation owner changes supersede a background read in progress", async () => {
+  let finish;
+  let read = async () => metadata;
+  let writes = 0;
+  const { access, events, revealed } = await harness({
+    applicationInvitationPolicy: () => read(),
+    changeApplicationInvitationPolicy: async () => {
+      writes++;
+      return {
+        ...metadata,
+        credential_configured: true,
+        version: 2,
+        etag: '"application-invitations-2"',
+        credential: token(),
+      };
+    },
+  });
+  read = () =>
+    new Promise((resolve) => {
+      finish = () => resolve(metadata);
+    });
+  const pending = access.refresh();
+  assert.equal(events.at(-1).busy, false);
+  await access.change("rotate");
+  finish();
+  await pending;
+  assert.equal(writes, 1);
+  assert.equal(revealed(), true);
+  assert.equal(events.at(-1).policy.version, 2);
+});
