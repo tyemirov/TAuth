@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tyemirov/tauth/internal/authkit"
+	"github.com/tyemirov/tauth/internal/invitationmodel"
 	"github.com/tyemirov/tauth/internal/tenants"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -72,7 +73,7 @@ var controlModels = []interface{}{
 	&Owner{}, &ownerBinding{}, &consoleBootstrap{}, &appRecord{}, &tenantRecord{}, &configurationRecord{},
 	&secretRecord{}, &originRecord{}, &provisioningCredential{}, &receiptRecord{}, &accountAuditEvent{},
 	&originProof{}, &originVerification{}, &activation{}, &provisioningBinding{}, &reauthentication{},
-	&keyExport{}, &setupCheck{},
+	&keyExport{}, &setupCheck{}, &invitationmodel.Issuer{},
 }
 
 // SchemaModels returns the current control-plane models in the TAuth database. The schema check

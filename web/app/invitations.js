@@ -104,7 +104,7 @@ export class Invitations {
         const newest = result.items.find(
           (item) => item.email.toLowerCase() === recipient,
         );
-        if (newest && Date.parse(newest.expires_at) <= now)
+        if (newest && (newest.expired || Date.parse(newest.expires_at) <= now))
           this.keys.delete(recipient);
       }
       this.state = {

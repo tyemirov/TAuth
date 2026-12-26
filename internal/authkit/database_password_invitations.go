@@ -48,7 +48,7 @@ func (store *DatabaseUserStore) IssuePasswordInvitation(ctx context.Context, ten
 			return err
 		}
 		var previous passwordInvitationRecord
-		err := tx.Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "owner_id", Value: ownerID}).Where(clause.Eq{Column: "idempotency_key", Value: key}).Take(&previous).Error
+		err := tx.Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "purpose", Value: passwordInvitationPurpose}).Where(clause.Eq{Column: "owner_id", Value: ownerID}).Where(clause.Eq{Column: "idempotency_key", Value: key}).Take(&previous).Error
 		if err == nil {
 			if previous.Email != record.Email {
 				return ErrPasswordInvitationConflict
@@ -59,44 +59,11 @@ func (store *DatabaseUserStore) IssuePasswordInvitation(ctx context.Context, ten
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		pending := func() *gorm.DB {
-			return tx.Model(&passwordInvitationRecord{}).Where(clause.Eq{Column: "accepted_at", Value: nil}).Where(clause.Eq{Column: "invalidated_at", Value: nil}).Where(clause.Gt{Column: "expires_at", Value: now})
-		}
-		// A new explicit request may replace a definitive undelivered attempt.
-		// This invalidation rolls back with any failed issuance or budget admission.
-		if err := pending().Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "email", Value: record.Email}).Where(clause.Eq{Column: "delivery_status", Value: PasswordInvitationDeliveryFailed}).Where(clause.Eq{Column: "notification_id", Value: ""}).Update("invalidated_at", now).Error; err != nil {
+		if err := admitPasswordInvitation(tx, record, now); err != nil {
 			return err
-		}
-		var count int64
-		if err := pending().Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "email", Value: record.Email}).Count(&count).Error; err != nil {
-			return err
-		}
-		if count > 0 {
-			return ErrPasswordInvitationConflict
-		}
-		if err := cleanupDatabaseAccounts(tx, now.Unix()); err != nil {
-			return err
-		}
-		if err := invitationAccountConflict(tx, tenantID, record.Email); err != nil {
-			return err
-		}
-		if err := pending().Count(&count).Error; err != nil {
-			return err
-		}
-		if count >= transientGlobalCapacity {
-			return ErrTransientCapacity
-		}
-		if err := pending().Where(invitationTenant(tenantID)).Count(&count).Error; err != nil {
-			return err
-		}
-		if count >= transientTenantCapacity {
-			return ErrTransientCapacity
 		}
 		token, err := record.issueToken()
 		if err != nil {
-			return err
-		}
-		if err := reservePasswordInvitationBudget(tx, tenantID, ownerID, now); err != nil {
 			return err
 		}
 		if err := tx.Create(&record).Error; err != nil {
@@ -109,6 +76,52 @@ func (store *DatabaseUserStore) IssuePasswordInvitation(ctx context.Context, ten
 		return IssuedPasswordInvitation{}, fmt.Errorf("password_invitation.issue: %w", err)
 	}
 	return issued, nil
+}
+
+func pendingInvitations(tx *gorm.DB, now time.Time) *gorm.DB {
+	return tx.Model(&passwordInvitationRecord{}).Where(clause.Eq{Column: "accepted_at", Value: nil}).Where(clause.Eq{Column: "invalidated_at", Value: nil}).Where(clause.Gt{Column: "expires_at", Value: now})
+}
+
+// Manual and application issuance share the capacity lock, pending rows and budgets.
+// Either kind replaces a manual invitation that failed before it reached Pingwin.
+// The caller's transaction restores that invitation if admission or issuance fails.
+func admitPasswordInvitation(tx *gorm.DB, record passwordInvitationRecord, now time.Time) error {
+	if err := pendingInvitations(tx, now).Where(invitationTenant(record.TenantID)).Where(clause.Eq{Column: "purpose", Value: passwordInvitationPurpose}).Where(clause.Eq{Column: "email", Value: record.Email}).Where(clause.Eq{Column: "delivery_status", Value: PasswordInvitationDeliveryFailed}).Where(clause.Eq{Column: "notification_id", Value: ""}).Update("invalidated_at", now).Error; err != nil {
+		return err
+	}
+	pending := func() *gorm.DB {
+		query := pendingInvitations(tx, now)
+		if record.ID != "" {
+			query = query.Where(clause.Neq{Column: "id", Value: record.ID})
+		}
+		return query
+	}
+	var count int64
+	if err := pending().Where(invitationTenant(record.TenantID)).Where(clause.Eq{Column: "email", Value: record.Email}).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrPasswordInvitationConflict
+	}
+	if err := cleanupDatabaseAccounts(tx, now.Unix()); err != nil {
+		return err
+	}
+	if err := invitationAccountConflict(tx, record.TenantID, record.Email); err != nil {
+		return err
+	}
+	if err := pending().Count(&count).Error; err != nil {
+		return err
+	}
+	if count >= transientGlobalCapacity {
+		return ErrTransientCapacity
+	}
+	if err := pending().Where(invitationTenant(record.TenantID)).Count(&count).Error; err != nil {
+		return err
+	}
+	if count >= transientTenantCapacity {
+		return ErrTransientCapacity
+	}
+	return reservePasswordInvitationBudget(tx, record.TenantID, record.OwnerID, now)
 }
 
 func reservePasswordInvitationBudget(tx *gorm.DB, tenantID, ownerID string, now time.Time) error {
@@ -163,7 +176,7 @@ func (store *DatabaseUserStore) RecordPasswordInvitationDelivery(ctx context.Con
 		if err := lockAccountCapacity(tx); err != nil {
 			return err
 		}
-		if err := tx.Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "id", Value: invitationID}).Take(&record).Error; err != nil {
+		if err := tx.Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "purpose", Value: passwordInvitationPurpose}).Where(clause.Eq{Column: "id", Value: invitationID}).Take(&record).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrAccountChallengeInvalid
 			}
@@ -296,7 +309,7 @@ func (store *DatabaseUserStore) CompletePasswordInvitation(ctx context.Context, 
 
 func validDatabasePasswordInvitation(tx *gorm.DB, tenantID, token string, now time.Time) (passwordInvitationRecord, error) {
 	var record passwordInvitationRecord
-	err := tx.Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "token_hash", Value: hashOpaque(strings.TrimSpace(token))}).Where(clause.Eq{Column: "purpose", Value: passwordInvitationPurpose}).Where(clause.Eq{Column: "accepted_at", Value: nil}).Where(clause.Eq{Column: "invalidated_at", Value: nil}).Where(clause.Gt{Column: "expires_at", Value: now}).Take(&record).Error
+	err := pendingInvitations(tx, now).Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "token_hash", Value: hashOpaque(strings.TrimSpace(token))}).Where(clause.IN{Column: "purpose", Values: []any{passwordInvitationPurpose, applicationInvitationPurpose}}).Take(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return passwordInvitationRecord{}, ErrAccountChallengeInvalid
 	}
