@@ -259,14 +259,19 @@ export function recipientNeed(email, valid, items, now) {
   if (!address) return "Enter the recipient's email address.";
   if (!valid)
     return "Enter a complete email address, such as name@example.com.";
-  // TAuth replaces an attempt that failed before it reached the mail service.
+  // TAuth replaces a manual attempt that failed before it reached the mail
+  // service. Only the application backend can replace its own attempt.
   return items.some(
     (item) =>
       item.email.toLowerCase() === address &&
       !item.accepted_at &&
       !item.expired &&
       Date.parse(item.expires_at) > now &&
-      !(item.delivery_status === "failed" && !item.notification_id),
+      !(
+        item.delivery_status === "failed" &&
+        !item.notification_id &&
+        !item.delivery_attempt_id
+      ),
   )
     ? "This person already has an invitation."
     : "";

@@ -16,17 +16,27 @@ export class ApplicationInvitations {
     this.id = "";
     this.visible = false;
     this.busy = false;
+    this.reading = false;
+    this.turn = 0;
+    this.etag = "";
     this.policy = /** @type {Policy|null} */ (null);
     this.handleAbort = () => this.clear();
   }
   /** @param {string} [message] */
   publish(message = "") {
-    this.dependencies.render({ policy: this.policy, busy: this.busy, message });
+    this.dependencies.render({
+      policy: this.policy,
+      busy: this.busy || (this.reading && !this.policy),
+      message,
+    });
   }
   reset() {
     this.controller.abort();
     this.controller = new AbortController();
     this.busy = false;
+    this.reading = false;
+    this.turn++;
+    this.etag = "";
     this.policy = null;
     this.dependencies.reveal("");
     this.publish();
@@ -70,27 +80,36 @@ export class ApplicationInvitations {
     }
     return false;
   }
-  /** @param {string} [message] */
+  /**
+   * Reads without disabling loaded controls. An owner change supersedes the read.
+   * @param {string} [message]
+   */
   async refresh(message = "") {
-    if (!this.client || !this.visible || this.busy) return;
+    if (!this.client || !this.visible || this.busy || this.reading) return;
     const { signal } = this.controller;
-    this.busy = true;
-    this.publish(this.policy ? "" : "Loading application invitations…");
+    const turn = ++this.turn;
+    this.reading = true;
+    if (!this.policy) this.publish("Loading application invitations…");
     try {
       const policy = await this.client.applicationInvitationPolicy(
         this.id,
         signal,
       );
-      if (signal.aborted) return;
-      if (this.policy?.etag !== policy.etag) this.dependencies.reveal("");
+      if (signal.aborted || turn !== this.turn) return;
+      this.reading = false;
+      const changed = this.etag !== policy.etag;
+      const render = changed || !this.policy || message !== "";
+      if (changed) this.dependencies.reveal("");
       this.policy = policy;
-      this.busy = false;
-      this.publish(message);
+      this.etag = policy.etag;
+      // An unchanged background read keeps the last warning on screen.
+      if (render) this.publish(message);
     } catch (error) {
-      if (signal.aborted || this.unauthorized(error)) return;
-      this.busy = false;
+      if (signal.aborted || turn !== this.turn || this.unauthorized(error))
+        return;
+      this.reading = false;
       this.policy = null;
-      this.dependencies.reveal("");
+      // A failed read says nothing about the credential, which TAuth shows once.
       this.publish(
         "Could not read application invitations. TAuth will check again.",
       );
@@ -100,8 +119,11 @@ export class ApplicationInvitations {
   async change(action) {
     if (!this.client || !this.policy || !this.visible || this.busy) return;
     const { signal } = this.controller;
+    this.turn++;
+    this.reading = false;
     this.busy = true;
-    this.dependencies.reveal("");
+    if (action === "rotate" || action === "revoke")
+      this.dependencies.reveal("");
     this.publish("Updating application invitations…");
     try {
       const { credential, ...policy } =
@@ -114,6 +136,7 @@ export class ApplicationInvitations {
         );
       if (signal.aborted) return;
       this.policy = policy;
+      this.etag = policy.etag;
       this.busy = false;
       this.publish(
         action === "rotate" && !credential
