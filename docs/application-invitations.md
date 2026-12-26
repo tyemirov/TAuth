@@ -35,7 +35,7 @@ Use an HTTPS origin without a path, query or fragment. The client also accepts a
 | Check | `client.Status(ctx, id)` | Check `Enabled`, `Expired`, `DeliveryStatus` and `AcceptedAt` before proceeding. Confirm the mailbox matches the intended recipient. |
 | Release | `client.Release(ctx, id, attemptID)` | Store the result under the saved attempt ID. TAuth selects the original mailbox, tenant setup page and delivery profile. Each new link lasts 48 hours from release. |
 
-Persist the application request ID before registration. Use the same ID and mailbox to recover a missing response. TAuth trims the address, lowercases it and keeps plus tags. For a funded invitation, reconcile the grant against that exact mailbox before release. Record the delivery attempt ID before sending. Each key accepts 1 to 128 letters, digits, underscores or hyphens. Use opaque IDs without recipient details.
+Persist the application request ID before registration. Use the same ID and mailbox to recover a missing response. TAuth trims the address, lowercases it and keeps plus tags. For a funded invitation, reconcile the grant against that exact mailbox before release. Record the delivery attempt ID before sending. Registration, renewal and release replace an owner's manual invitation to the same address if it failed before it reached Pingwin. Any other pending invitation to that address returns `409`. Each key accepts 1 to 128 letters, digits, underscores or hyphens. Use opaque IDs without recipient details.
 
 ## Handle delivery and retries
 

@@ -586,7 +586,9 @@ paths:
       description: >-
         Register a mailbox for 24 hours. Registration creates no account, password, session
         or redeemable link and sends no email. Use the same key for the same mailbox on retry.
-        A different mailbox under the same key or an existing account returns 409.
+        A different mailbox under the same key or an existing account returns 409. Registration
+        replaces a manual invitation that failed before it reached Pingwin. Another pending
+        invitation for the mailbox returns 409.
       security: [{InvitationBearer: []}]
       parameters:
         - {$ref: "#/components/parameters/InvitationKey"}
@@ -637,7 +639,8 @@ paths:
         Release a registered invitation through the tenant's delivery profile. The request
         body is an empty JSON object. The idempotency key identifies this delivery attempt.
         A new attempt returns 201. Replaying that key returns 200 and the recorded attempt
-        without sending another message. A new link expires 48 hours after release.
+        without sending another message. A new link expires 48 hours after release. A new attempt
+        replaces a manual invitation that failed before it reached Pingwin.
       security: [{InvitationBearer: []}]
       parameters:
         - {$ref: "#/components/parameters/InvitationKey"}
