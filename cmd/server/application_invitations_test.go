@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tyemirov/pingwin/pkg/grpcapi"
 	"github.com/tyemirov/tauth/internal/controlplane"
@@ -56,11 +57,26 @@ type invitationMailbox struct {
 	outcome atomic.Int32
 	sends   atomic.Int32
 	lookups atomic.Int32
+	held    atomic.Bool
+	refused atomic.Bool
+	resume  chan struct{}
+	aborted chan struct{}
 }
 
-func (m *invitationMailbox) SendNotification(_ context.Context, request *grpcapi.NotificationRequest) (*grpcapi.NotificationResponse, error) {
+func (m *invitationMailbox) SendNotification(ctx context.Context, request *grpcapi.NotificationRequest) (*grpcapi.NotificationResponse, error) {
+	if m.refused.Load() {
+		return nil, status.Error(codes.Unauthenticated, "invalid key")
+	}
 	id := fmt.Sprintf("notification-%d", m.sends.Add(1))
 	m.requests <- request
+	if m.held.Load() {
+		select {
+		case <-m.resume:
+		case <-ctx.Done():
+			close(m.aborted)
+			return nil, ctx.Err()
+		}
+	}
 	return &grpcapi.NotificationResponse{NotificationId: id, NotificationType: grpcapi.NotificationType_EMAIL, Status: grpcapi.Status_QUEUED}, nil
 }
 
@@ -88,7 +104,7 @@ func withReviewerTenant(t *testing.T, scenario func(reviewerTenant)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mailbox := &invitationMailbox{mainRecordingNotificationService: mainRecordingNotificationService{requests: make(chan *grpcapi.NotificationRequest, 8)}}
+	mailbox := &invitationMailbox{mainRecordingNotificationService: mainRecordingNotificationService{requests: make(chan *grpcapi.NotificationRequest, 8)}, resume: make(chan struct{}), aborted: make(chan struct{})}
 	mailbox.outcome.Store(int32(grpcapi.Status_SENT))
 	server := grpc.NewServer()
 	grpcapi.RegisterNotificationServiceServer(server, mailbox)
@@ -480,5 +496,129 @@ func TestApplicationInvitationPingwinRetry(t *testing.T) {
 			}
 		}
 		f.user.request("POST", "/auth/password/invitation-acceptances", map[string]string{"token": original, "password": "Original setup password"}, 200)
+	})
+}
+
+func TestApplicationInvitationSurvivesCallerDisconnect(t *testing.T) {
+	withReviewerTenant(t, func(f reviewerTenant) {
+		f.policy("enable", "allow")
+		client := f.client(f.app, f.tenant, f.policy("rotate", "issue"))
+		pending, err := client.Register(t.Context(), "one", "disconnect@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mail.held.Store(true)
+		ctx, disconnect := context.WithCancel(t.Context())
+		defer disconnect()
+		released := make(chan error, 1)
+		go func() {
+			_, err := client.Release(ctx, pending.ID, "first")
+			released <- err
+		}()
+		setup := receivedAccountToken(t, f.mail.requests, pending.Email, f.landing)
+		disconnect()
+		if err := <-released; !errors.Is(err, context.Canceled) {
+			t.Fatalf("caller did not disconnect: %v", err)
+		}
+		select {
+		case <-f.mail.aborted:
+			t.Fatal("caller disconnect aborted a committed send")
+		case <-time.After(500 * time.Millisecond):
+		}
+		f.mail.held.Store(false)
+		close(f.mail.resume)
+		current, err := client.Status(t.Context(), pending.ID)
+		for deadline := time.Now().Add(5 * time.Second); err == nil && current.DeliveryStatus == "sending" && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+			current, err = client.Status(t.Context(), pending.ID)
+		}
+		if err != nil || current.DeliveryStatus != "sent" || current.DeliveryAttemptID != "first" {
+			t.Fatalf("delivery receipt lost: %q %v", current.DeliveryStatus, err)
+		}
+		if _, err := client.Release(t.Context(), pending.ID, "first"); err != nil || f.mail.sends.Load() != 1 {
+			t.Fatalf("replay after disconnect: %d sends, %v", f.mail.sends.Load(), err)
+		}
+		f.user.request("POST", "/auth/password/invitation-acceptances", map[string]string{"token": setup, "password": "Disconnected setup password"}, 200)
+	})
+}
+
+func TestApplicationInvitationUsesProvisionedSetupPage(t *testing.T) {
+	withReviewerTenant(t, func(f reviewerTenant) {
+		credential, _ := f.owner.request("POST", "/api/management/provisioning-credentials", map[string]any{
+			"app_id": f.app, "name": "Invitation Gateway", "operations": []string{"read", "configure", "activate"}, "tenant_ids": []string{}, "allow_create": true,
+		}, 201, "Idempotency-Key", "invitation-gateway")
+		machine := f.owner
+		transport := *f.owner.client
+		transport.Jar = nil
+		machine.client, machine.origin = &transport, ""
+		auth := []string{"Authorization", "Bearer " + credential["token"].(string)}
+		const id, origin = "invitation-gateway-app", "https://provisioned.example.com"
+		_, created := machine.request("POST", controlplane.TenantsPath, map[string]any{"id": id, "name": "Provisioned reviews"}, 201, append(auth, "Idempotency-Key", id)...)
+		path := created.Get("Location")
+		_, tag := machine.request("GET", path+"/configuration", nil, 200, auth...)
+		reference := func(output string) map[string]string {
+			return map[string]string{"resource": "private", "output": output}
+		}
+		landing := origin + "/invitation"
+		contribution := map[string]any{
+			"owner": "invitation-application", "id": "authentication", "kind": "tauth_tenant",
+			"desired": map[string]any{"kind": "tauth_tenant", "id": "authentication", "capability": "tauth.tenants", "version": 1, "tenant": map[string]any{
+				"id": id, "display_name": "Provisioned reviews", "origins": []string{origin},
+				"google_web_client_id": reference("client"), "jwt_signing_key": reference("key"),
+				"cookie":        map[string]string{"domain": "", "session_name": "invitation_session", "refresh_name": "invitation_refresh"},
+				"password_auth": map[string]bool{"enabled": true},
+				"account_management": map[string]any{"enabled": false, "email_delivery": map[string]any{
+					"api_key": reference("mail"), "password_invitation_url": " " + landing + " ",
+				}},
+			}},
+			"outputs": map[string]any{
+				"google-web-client-id": map[string]string{"value": "invitation-client"}, "jwt-signing-key": map[string]string{"value": "invitation-signing-key"},
+				"email-delivery-api-key": map[string]string{"value": "local-mailbox"},
+			},
+		}
+		saved, tag := machine.request("PUT", path+"/configuration", map[string]any{"provisioning": map[string]any{"generation": 1, "contribution": contribution}}, 200, append(auth, "If-Match", tag.Get("ETag"))...)
+		machine.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, append(auth, "If-Match", tag.Get("ETag"), "Idempotency-Key", "invitation-activation")...)
+		f.path, f.tenant = path, id
+		f.policy("enable", "provisioned-allow")
+		client := f.client(f.app, f.tenant, f.policy("rotate", "provisioned-issue"))
+		pending, err := client.Register(t.Context(), "one", "provisioned@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent, err := client.Release(t.Context(), pending.ID, "first")
+		if err != nil || sent.DeliveryStatus != "queued" {
+			t.Fatalf("release: %q %v", sent.DeliveryStatus, err)
+		}
+		receivedAccountToken(t, f.mail.requests, pending.Email, landing)
+	})
+}
+
+func TestApplicationInvitationReplacesRefusedManualInvitation(t *testing.T) {
+	withReviewerTenant(t, func(f reviewerTenant) {
+		f.policy("enable", "allow")
+		client := f.client(f.app, f.tenant, f.policy("rotate", "issue"))
+		for _, test := range []struct {
+			email   string
+			refused bool
+			status  string
+		}{{"refused@example.com", true, "failed"}, {"delivered@example.com", false, "queued"}} {
+			f.mail.refused.Store(test.refused)
+			manual, _ := f.owner.request("POST", f.path+"/invitations", map[string]string{"email": test.email}, 201, "Idempotency-Key", test.status)
+			if manual["delivery_status"] != test.status {
+				t.Fatalf("manual delivery status = %v, want %s", manual["delivery_status"], test.status)
+			}
+		}
+		receivedAccountToken(t, f.mail.requests, "delivered@example.com", f.landing)
+		_, err := client.Register(t.Context(), "delivered", "delivered@example.com")
+		checkInvitationFailure(t, err, 409)
+		registered, err := client.Register(t.Context(), "refused", "refused@example.com")
+		if err != nil {
+			t.Fatalf("undelivered manual invitation blocked registration: %v", err)
+		}
+		if _, err := client.Release(t.Context(), registered.ID, "first"); err != nil {
+			t.Fatal(err)
+		}
+		setup := receivedAccountToken(t, f.mail.requests, registered.Email, f.landing)
+		f.user.request("POST", "/auth/password/invitation-acceptances", map[string]string{"token": setup, "password": "Replacement setup password"}, 200)
 	})
 }
