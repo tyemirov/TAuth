@@ -59,11 +59,6 @@ func (store *DatabaseUserStore) IssuePasswordInvitation(ctx context.Context, ten
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		// A new explicit request may replace a definitive undelivered attempt.
-		// This invalidation rolls back with any failed issuance or budget admission.
-		if err := pendingInvitations(tx, now).Where(invitationTenant(tenantID)).Where(clause.Eq{Column: "purpose", Value: passwordInvitationPurpose}).Where(clause.Eq{Column: "email", Value: record.Email}).Where(clause.Eq{Column: "delivery_status", Value: PasswordInvitationDeliveryFailed}).Where(clause.Eq{Column: "notification_id", Value: ""}).Update("invalidated_at", now).Error; err != nil {
-			return err
-		}
 		if err := admitPasswordInvitation(tx, record, now); err != nil {
 			return err
 		}
@@ -88,7 +83,12 @@ func pendingInvitations(tx *gorm.DB, now time.Time) *gorm.DB {
 }
 
 // Manual and application issuance share the capacity lock, pending rows and budgets.
+// Either kind replaces a manual invitation that failed before it reached Pingwin.
+// The caller's transaction restores that invitation if admission or issuance fails.
 func admitPasswordInvitation(tx *gorm.DB, record passwordInvitationRecord, now time.Time) error {
+	if err := pendingInvitations(tx, now).Where(invitationTenant(record.TenantID)).Where(clause.Eq{Column: "purpose", Value: passwordInvitationPurpose}).Where(clause.Eq{Column: "email", Value: record.Email}).Where(clause.Eq{Column: "delivery_status", Value: PasswordInvitationDeliveryFailed}).Where(clause.Eq{Column: "notification_id", Value: ""}).Update("invalidated_at", now).Error; err != nil {
+		return err
+	}
 	pending := func() *gorm.DB {
 		query := pendingInvitations(tx, now)
 		if record.ID != "" {

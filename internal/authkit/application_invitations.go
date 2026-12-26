@@ -167,15 +167,15 @@ func ReleaseApplicationInvitation(tx *gorm.DB, tenantID, issuerID, id, attemptID
 	if err != nil {
 		return IssuedPasswordInvitation{}, err
 	}
-	if !isAllowedUser(record.Email, allowed) {
-		return IssuedPasswordInvitation{}, ErrPasswordInvitationNotAllowed
-	}
 	attempt, found, err := findApplicationAttempt(tx, tenantID, issuerID, id, attemptID)
 	if err != nil {
 		return IssuedPasswordInvitation{}, err
 	}
 	if found {
 		return IssuedPasswordInvitation{Invitation: attempt.metadata(record, now)}, nil
+	}
+	if !isAllowedUser(record.Email, allowed) {
+		return IssuedPasswordInvitation{}, ErrPasswordInvitationNotAllowed
 	}
 	if record.AcceptedAt != nil || record.InvalidatedAt != nil {
 		return IssuedPasswordInvitation{}, ErrPasswordInvitationConflict

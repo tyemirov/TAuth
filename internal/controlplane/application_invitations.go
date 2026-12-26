@@ -266,15 +266,15 @@ func (management *Management) dispatchApplicationInvitation(ctx context.Context,
 	delivery := access.readiness.active.AccountManagement.EmailDelivery
 	tenant := access.readiness.tenant
 	inv := issued.Invitation
-	link, err := authkit.BuildEmailChallengeURL(delivery.PasswordInvitationURL, issued.Token)
+	link, err := authkit.BuildEmailChallengeURL(strings.TrimSpace(delivery.PasswordInvitationURL), issued.Token)
 	if err != nil {
 		return authkit.PasswordInvitation{}, err
 	}
-	dispatch, cancel := context.WithTimeout(ctx, invitationDispatchLimit)
+	// The attempt is committed, so neither its delivery nor its receipt depends
+	// on the caller's connection or on a credential rotated during delivery.
+	dispatch, cancel := context.WithTimeout(context.WithoutCancel(ctx), invitationDispatchLimit)
 	status, notificationID := management.invitations.send(dispatch, delivery, authkit.EmailChallengeRequest{TenantID: tenant.ID, Recipient: inv.Email, PublicURL: link, ExpiresAt: inv.ExpiresAt}, tenant.Name)
 	cancel()
-	// This receipt belongs to the committed attempt even if the caller
-	// disconnects or the owner rotates its credential during delivery.
 	record, stop := context.WithTimeout(context.WithoutCancel(ctx), invitationRecordLimit)
 	defer stop()
 	var updated authkit.PasswordInvitation

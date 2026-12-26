@@ -238,6 +238,14 @@ func TestApplicationInvitationAttemptHistory(t *testing.T) {
 			if err != nil || replay.Token != "" || replay.Invitation.AttemptID != "first" || replay.Invitation.DeliveryStatus != PasswordInvitationDeliveryFailed || replay.Invitation.NotificationID != test.notification {
 				t.Fatalf("original attempt replay: %+v %v", replay.Invitation, err)
 			}
+			nobody := AllowedUserLookup([]string{})
+			replay, err = fixture.release(id, "first", nobody)
+			if err != nil || replay.Token != "" || replay.Invitation.AttemptID != "first" {
+				t.Fatalf("recipient policy change hid a recorded attempt: %+v %v", replay.Invitation, err)
+			}
+			if _, err := fixture.release(id, "third", nobody); !errors.Is(err, ErrPasswordInvitationNotAllowed) {
+				t.Fatalf("new attempt ignored the recipient policy: %v", err)
+			}
 			if err := fixture.record(id, "first", PasswordInvitationDeliverySent, test.notification); !errors.Is(err, ErrPasswordInvitationConflict) {
 				t.Fatalf("late attempt changed the replacement: %v", err)
 			}
@@ -384,4 +392,104 @@ func TestApplicationInvitationCompetingWriters(t *testing.T) {
 	if tokens != 1 {
 		t.Fatalf("dispatch tokens from one attempt: %d", tokens)
 	}
+}
+
+func TestApplicationInvitationReplacesUndeliveredManualInvitation(t *testing.T) {
+	const recipient = "undelivered@example.com"
+	manual := func(t *testing.T, fixture *applicationInvitationFixture, status PasswordInvitationDeliveryStatus, notification string) string {
+		t.Helper()
+		issued, err := fixture.store.IssuePasswordInvitation(t.Context(), "tenant", "owner", "manual", recipient, fixture.now.Add(48*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.store.RecordPasswordInvitationDelivery(t.Context(), "tenant", issued.Invitation.ID, status, notification); err != nil {
+			t.Fatal(err)
+		}
+		return issued.Token
+	}
+	preview := func(fixture *applicationInvitationFixture, token string) error {
+		_, err := fixture.store.PreviewPasswordInvitation(context.Background(), "tenant", token, nil)
+		return err
+	}
+	for _, test := range []struct {
+		status       PasswordInvitationDeliveryStatus
+		notification string
+		want         error
+	}{
+		{PasswordInvitationDeliveryFailed, "", nil},
+		{PasswordInvitationDeliveryFailed, "receipt", ErrPasswordInvitationConflict},
+		{PasswordInvitationDeliveryUncertain, "", ErrPasswordInvitationConflict},
+		{PasswordInvitationDeliveryQueued, "receipt", ErrPasswordInvitationConflict},
+		{PasswordInvitationDeliverySending, "", ErrPasswordInvitationConflict},
+	} {
+		t.Run(fmt.Sprintf("%s %q", test.status, test.notification), func(t *testing.T) {
+			fixture := newApplicationInvitationFixture(t)
+			token := manual(t, fixture, test.status, test.notification)
+			registered, err := fixture.register("request", recipient, nil)
+			if !errors.Is(err, test.want) || registered.Created != (test.want == nil) {
+				t.Fatalf("registration: %+v %v", registered, err)
+			}
+			if err := preview(fixture, token); errors.Is(err, ErrAccountChallengeInvalid) != (test.want == nil) {
+				t.Fatalf("manual setup link: %v", err)
+			}
+		})
+	}
+	t.Run("renewal and replacement", func(t *testing.T) {
+		fixture := newApplicationInvitationFixture(t)
+		registered, err := fixture.register("request", recipient, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.now = registered.ExpiresAt
+		manual(t, fixture, PasswordInvitationDeliveryFailed, "")
+		if _, err := fixture.register("request", recipient, nil); err != nil {
+			t.Fatalf("renewal: %v", err)
+		}
+		released, err := fixture.release(registered.ID, "first", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.now = released.Invitation.ExpiresAt
+		issued, err := fixture.store.IssuePasswordInvitation(t.Context(), "tenant", "owner", "second", recipient, fixture.now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.store.RecordPasswordInvitationDelivery(t.Context(), "tenant", issued.Invitation.ID, PasswordInvitationDeliveryFailed, ""); err != nil {
+			t.Fatal(err)
+		}
+		if next, err := fixture.release(registered.ID, "second", nil); err != nil || next.Token == "" {
+			t.Fatalf("release after an undelivered manual invitation: %v", err)
+		}
+		if err := preview(fixture, issued.Token); !errors.Is(err, ErrAccountChallengeInvalid) {
+			t.Fatalf("manual setup link survived replacement: %v", err)
+		}
+	})
+	t.Run("rejected registration", func(t *testing.T) {
+		fixture := newApplicationInvitationFixture(t)
+		token := manual(t, fixture, PasswordInvitationDeliveryFailed, "")
+		for index := range 60 {
+			if _, err := fixture.register(fmt.Sprint(index), fmt.Sprintf("reviewer%d@example.com", index), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := fixture.register("request", recipient, nil); !errors.Is(err, ErrAuthenticationRateLimited) {
+			t.Fatalf("issuer budget: %v", err)
+		}
+		if err := preview(fixture, token); err != nil {
+			t.Fatalf("rejected registration retired the manual invitation: %v", err)
+		}
+	})
+	t.Run("other tenant", func(t *testing.T) {
+		fixture := newApplicationInvitationFixture(t)
+		token := manual(t, fixture, PasswordInvitationDeliveryFailed, "")
+		if err := fixture.store.db.Transaction(func(tx *gorm.DB) error {
+			_, err := RegisterApplicationInvitation(tx, "other", "issuer", "request", recipient, nil, fixture.now)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := preview(fixture, token); err != nil {
+			t.Fatalf("another tenant retired the manual invitation: %v", err)
+		}
+	})
 }
