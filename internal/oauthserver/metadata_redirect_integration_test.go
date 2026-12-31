@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tyemirov/tauth/internal/tenants"
+	"github.com/tyemirov/tauth/pkg/oauthvalidator"
 )
 
 // documentMetadataResolver injects provider documents while retaining their real parser.
@@ -63,7 +64,16 @@ func TestMetadataRedirectAuthorization(t *testing.T) {
 		{"undeclared IPv6", "http://127.0.0.1/callback", "http://[::1]:51196/callback", "native", false},
 		{"undeclared IPv4", "http://[::1]/callback", "http://127.0.0.1:51196/callback", "native", false},
 		{"IPv6 spelling", "http://[::1]/callback", "http://[0:0:0:0:0:0:0:1]:51196/callback", "native", false},
-		{"localhost port", "http://localhost/callback", "http://localhost:51196/callback", "native", false},
+		{"localhost port", "http://localhost/callback", "http://localhost:51196/callback", "native", true},
+		{"localhost declared port", "http://localhost:49152/callback", "http://localhost:61234/callback", "native", true},
+		{"localhost to IP", "http://localhost/callback", "http://127.0.0.1:51196/callback", "native", false},
+		{"IP to localhost", "http://127.0.0.1/callback", "http://localhost:51196/callback", "native", false},
+		{"localhost trailing dot", "http://localhost/callback", "http://localhost.:51196/callback", "native", false},
+		{"localhost lookalike", "http://localhost/callback", "http://localhost.example:51196/callback", "native", false},
+		{"localhost path", "http://localhost/callback", "http://localhost:51196/other", "native", false},
+		{"localhost query", "http://localhost/callback", "http://localhost:51196/callback?x=1", "native", false},
+		{"localhost web", "http://localhost/callback", "http://localhost:51196/callback", "web", false},
+		{"localhost HTTPS", "https://localhost/callback", "https://localhost:51196/callback", "native", false},
 		{"scheme", "http://127.0.0.1/callback", "https://127.0.0.1:51196/callback", "native", false},
 		{"scheme spelling", "http://127.0.0.1/callback", "HTTP://127.0.0.1:51196/callback", "native", false},
 		{"uppercase scheme changed", "HTTP://127.0.0.1/callback", "http://127.0.0.1:51196/callback", "native", false},
@@ -233,5 +243,70 @@ func TestMetadataInvalidDeclaredRedirect(t *testing.T) {
 				pkceChallenge(strings.Repeat("a", 43)), "state", redirect, testOAuthResource, testOAuthScope, testMetadataClient), nil)
 			assertOAuthError(t, response, "unauthorized_client")
 		})
+	}
+}
+
+func TestMetadataNativeMCPReconnect(t *testing.T) {
+	const origin = "https://api.example"
+	const endpoint = origin + "/mcp"
+	fixture := newGitHubOAuthFixture(t, "sqlite", true, func(document *tenants.FileDocument) {
+		policy := &document.Tenants[0].OAuth
+		resource := policy.Resources[0]
+		resource.Identifier = endpoint
+		policy.Resources = append(policy.Resources, resource)
+	})
+	fixture.server.metadataResolver = documentMetadataResolver{
+		testMetadataClient: nativeMetadataDocument(testMetadataClient, "http://localhost/callback", "http://127.0.0.1/callback"),
+	}
+	// Sign in once, then connect and reconnect the native client with independent PKCE challenges.
+	callback, _ := fixture.begin(t, "sign-in", strings.Repeat("a", 43), testOAuthClient, testOAuthRedirect)
+	fixture.approve(t, fixture.complete(t, callback))
+	validator, err := oauthvalidator.New(oauthvalidator.Config{
+		Issuer: fixture.issuer, JWKSURL: fixture.issuer + "/oauth/jwks", HTTPClient: fixture.listener.Client(),
+		Audience: endpoint, RequiredScopes: []string{testOAuthScope},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange := func(form url.Values) tokenResponsePayload {
+		t.Helper()
+		for _, target := range []string{origin, origin + "/", endpoint + "/"} {
+			form.Set("resource", target)
+			assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_target")
+		}
+		form.Set("resource", endpoint)
+		response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+		assertStatus(t, response, http.StatusOK)
+		tokens := decodeTokenResponse(t, response)
+		claims, err := validator.ValidateToken(t.Context(), tokens.AccessToken)
+		if err != nil || claims.ClientID != testMetadataClient || claims.TenantID != "demo" {
+			t.Fatalf("wrong client, tenant or MCP audience: %v", err)
+		}
+		return tokens
+	}
+	for index, redirect := range []string{"http://localhost:51196/callback", "http://localhost:61234/callback"} {
+		state := fmt.Sprintf("connect-%d", index)
+		verifier := strings.Repeat("b", 43) + state
+		request := authorizationURL(fixture.issuer, pkceChallenge(verifier), state, redirect, endpoint, testOAuthScope, testMetadataClient)
+		response := doRequest(t, fixture.client, http.MethodGet, request, nil)
+		assertStatus(t, response, http.StatusSeeOther)
+		destination := response.Header.Get("Location")
+		readBody(t, response)
+		if index == 0 {
+			if !strings.HasPrefix(destination, fixture.issuer+"/oauth/consent?") {
+				t.Fatal("new MCP grant did not request consent")
+			}
+			destination = fixture.approve(t, destination)
+		}
+		if !strings.HasPrefix(destination, redirect+"?") || queryValue(t, destination, "state") != state {
+			t.Fatal("MCP callback did not retain this request's port and state")
+		}
+		form := codeTokenForm(queryValue(t, destination, "code"), verifier)
+		form.Set("client_id", testMetadataClient)
+		tokens := exchange(form)
+		rotated := exchange(url.Values{"grant_type": {"refresh_token"}, "client_id": {testMetadataClient}, "refresh_token": {tokens.RefreshToken}})
+		if rotated.RefreshToken == tokens.RefreshToken {
+			t.Fatal("MCP refresh token did not rotate")
+		}
 	}
 }
