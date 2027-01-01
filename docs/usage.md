@@ -631,6 +631,13 @@ The login and consent forms accept POST requests only from the exact issuer
 origin. The client callback includes the one-time code, `state`, and issuer
 identifier `iss`.
 
+For MCP, use the exact endpoint URL in the protected resource metadata, tenant
+resource identifier, explicit client grants, and token audience. For example,
+an MCP client that connects to `https://api.example.com/mcp` sends that full
+URL as `resource` during authorization, code exchange, and refresh.
+TAuth returns `invalid_target` for an unknown resource before login.
+See [RFC 9728, section 3.3](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3).
+
 The OAuth login page shows controls for enabled Google, GitHub, and password providers. Google Identity Services returns an ID token only to
 the issuer page. The page sends it directly to TAuth with a one-time nonce.
 TAuth returns the normal HttpOnly cookies. The page stores no ID token or OAuth
@@ -682,18 +689,19 @@ rejects redirects, oversized documents, unsafe network addresses, redirects
 during fetch, and invalid cache directives. Dynamic Client Registration is not
 available.
 
-For a metadata client with `application_type: native`, an HTTP loopback IP
-callback can use any selected port from 1 through 65535.
+For a metadata client with `application_type: native`, an HTTP callback on
+`localhost` or a loopback IP address can use a port from 1 through 65535.
 For example, `http://127.0.0.1/callback` accepts `http://127.0.0.1:51196/callback`.
 A declared port can also change.
 The host, path, query, and all other URI text must stay the same.
-IPv4 and IPv6 callbacks each need their own declaration.
+Declare `localhost`, IPv4, and IPv6 callbacks separately for each host the client uses.
 
-The port rule does not apply to `localhost`, HTTPS callbacks, or web clients.
+HTTPS callbacks and web clients require an exact match.
 Explicitly registered clients keep their configured port limits.
 TAuth rejects malformed ports, user information, and fragments.
 The pending request and authorization code keep the selected callback port.
-See [RFC 8252, section 7.3](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
+See [RFC 9700, section 4.1.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.1.3)
+and [RFC 8252, section 7.3](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
 for the native loopback port requirement.
 
 Use `GET /.well-known/oauth-authorization-server` for issuer discovery and the

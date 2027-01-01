@@ -85,3 +85,31 @@ func TestClientMetadataNetworkAndCacheBoundaries(t *testing.T) {
 		t.Fatal("metadata cache did not evict the earliest expiry")
 	}
 }
+
+func TestMetadataNativeLocalhostPort(t *testing.T) {
+	const declared = "http://localhost/callback?app=mcp"
+	client := Client{Source: clientSourceMetadata, ApplicationType: "native", RedirectURIs: []string{declared}}
+	for _, port := range []string{"1", "51196", "65535"} {
+		if !redirectMatches(client, "http://localhost:"+port+"/callback?app=mcp") {
+			t.Errorf("native localhost callback rejected port %s", port)
+		}
+	}
+	for _, redirect := range []string{
+		"http://localhost:0/callback?app=mcp",
+		"http://localhost:65536/callback?app=mcp",
+		"http://localhost:bad/callback?app=mcp",
+		"http://localhost:51196/callback?app=mcp#",
+		"http://user@localhost:51196/callback?app=mcp",
+		"http://LOCALHOST:51196/callback?app=mcp",
+		"http://localhost:51196/callback?app=other",
+		"http://localhost:51196/%63allback?app=mcp",
+	} {
+		if redirectMatches(client, redirect) {
+			t.Errorf("unexpected callback accepted: %s", redirect)
+		}
+	}
+	client.Source = clientSourceRegistered
+	if redirectMatches(client, "http://localhost:51196/callback?app=mcp") {
+		t.Error("registered client without a port range accepted a variable port")
+	}
+}

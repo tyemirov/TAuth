@@ -2,8 +2,6 @@ package oauthserver
 
 import (
 	"errors"
-	"net"
-	"net/netip"
 	"net/url"
 	"slices"
 	"sort"
@@ -177,8 +175,7 @@ func metadataLoopbackRedirectMatches(registeredURI string, requestedURI string) 
 	if registeredErr != nil || requestedErr != nil || registered.Scheme != "http" || requested.Scheme != "http" || requested.User != nil || strings.Contains(requestedURI, "#") {
 		return false
 	}
-	address, addressErr := netip.ParseAddr(registered.Hostname())
-	if addressErr != nil || !address.IsLoopback() {
+	if !metadataLoopbackHost(registered.Hostname()) {
 		return false
 	}
 	if _, portErr := parsePort(requested.Port()); portErr != nil {
@@ -190,7 +187,8 @@ func metadataLoopbackRedirectMatches(registeredURI string, requestedURI string) 
 	if !strings.HasPrefix(registeredURI, registeredPrefix) {
 		return false
 	}
-	return requestedURI == schemePrefix+net.JoinHostPort(registered.Hostname(), requested.Port())+strings.TrimPrefix(registeredURI, registeredPrefix)
+	authority := strings.TrimSuffix(registered.Host, ":"+registered.Port())
+	return requestedURI == schemePrefix+authority+":"+requested.Port()+strings.TrimPrefix(registeredURI, registeredPrefix)
 }
 
 func loopbackRedirectMatches(registeredURI string, requestedURI string, minimum int, maximum int) bool {

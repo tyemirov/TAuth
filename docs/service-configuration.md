@@ -114,13 +114,14 @@ TAuth requires authorization code with PKCE `S256`, one RFC 8707 resource, exact
 
 Registered native clients can declare a bounded loopback-port range.
 Public clients can use a validated HTTPS Client ID Metadata Document.
-Native metadata callbacks permit ports 1 through 65535 for a declared HTTP loopback IP address.
-
+Native metadata callbacks permit ports 1 through 65535 for a declared HTTP callback on `localhost` or a loopback IP address.
 All other URI text must remain the same.
-This rule excludes `localhost`.
+Each hostname and IP address needs its own declaration.
 Dynamic Client Registration is unavailable.
 
 See the [OAuth usage guide](usage.md#56-oauth-resource-authorization) for request and callback rules.
+For MCP, set the resource identifier and each corresponding client grant to the full MCP endpoint URL.
+See [MCP resource activation](oauth-operations.md#mcp-resource-activation) for existing tenants.
 
 ```yaml
 oauth:
