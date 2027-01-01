@@ -15,18 +15,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tyemirov/tauth/internal/tenants"
+	"github.com/tyemirov/tauth/internal/testsupport"
 )
 
 func TestGitHubOAuthBrowserFixture(t *testing.T) {
 	if os.Getenv("TAUTH_GITHUB_OAUTH_BROWSER_FIXTURE") != "1" {
 		t.Skip("fixture runs through test-github-oauth-browser-server")
 	}
-	const resourceID = "https://resource.example/"
+	const resourceID = testOAuthResource
 	fixture := newGitHubOAuthFixture(t, "sqlite", true, func(document *tenants.FileDocument) {
 		document.Tenants[0].AllowInsecureHTTP = false
-		document.Tenants[0].TenantOrigins = []string{"https://app.example.com"}
-		document.Tenants[0].OAuth.Resources[0].Identifier = resourceID
-		document.Tenants[0].OAuth.Clients[0].Grants[0].Resource = resourceID
+		document.Tenants[0].TenantOrigins = []string{testsupport.LLMProxyWebsite}
 	})
 	if fixture.server.config.AllowInsecureHTTP() {
 		t.Fatal("browser fixture permits insecure OAuth HTTP")

@@ -54,11 +54,11 @@ func TestGitHubResourceCredentialsRequireServiceAndUserAuthority(t *testing.T) {
 			for _, cookie := range fixture.client.Jar.Cookies(sessionRequest.URL) {
 				sessionRequest.AddCookie(cookie)
 			}
-			accountID, authenticated, err := fixture.sessions.Resolve(sessionRequest, "demo")
+			accountID, authenticated, err := fixture.sessions.Resolve(sessionRequest, testOAuthTenant)
 			if err != nil || !authenticated {
 				t.Fatalf("resolve account: authenticated=%v err=%v", authenticated, err)
 			}
-			if _, err := fixture.accounts.LinkProviderIdentity(t.Context(), "demo", accountID, authkit.AccountProviderIdentity{Provider: "github", Subject: "1", UserEmail: "second@example.com"}); err != nil {
+			if _, err := fixture.accounts.LinkProviderIdentity(t.Context(), testOAuthTenant, accountID, authkit.AccountProviderIdentity{Provider: "github", Subject: "1", UserEmail: "second@example.com"}); err != nil {
 				t.Fatal(err)
 			}
 			destination := fixture.approve(t, consent)
@@ -152,11 +152,11 @@ func TestGitHubResourceCredentialsRequireServiceAndUserAuthority(t *testing.T) {
 					requestCredential(t, serviceKey, token, scenario.status)
 				})
 			}
-			if _, err := fixture.accounts.UnlinkIdentity(t.Context(), "demo", accountID, "github", "9007199254740993"); err != nil {
+			if _, err := fixture.accounts.UnlinkIdentity(t.Context(), testOAuthTenant, accountID, "github", "9007199254740993"); err != nil {
 				t.Fatal(err)
 			}
 			requestCredential(t, serviceKey, tokens.AccessToken, http.StatusForbidden)
-			if _, err := fixture.accounts.LinkProviderIdentity(t.Context(), "demo", accountID, authkit.AccountProviderIdentity{Provider: "github", Subject: "9007199254740993", UserEmail: "private@example.com"}); err != nil {
+			if _, err := fixture.accounts.LinkProviderIdentity(t.Context(), testOAuthTenant, accountID, authkit.AccountProviderIdentity{Provider: "github", Subject: "9007199254740993", UserEmail: "private@example.com"}); err != nil {
 				t.Fatal(err)
 			}
 			requestCredential(t, serviceKey, tokens.AccessToken, http.StatusOK)

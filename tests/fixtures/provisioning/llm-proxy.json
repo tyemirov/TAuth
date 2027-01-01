@@ -1,0 +1,59 @@
+{
+  "owner": "llm-proxy",
+  "id": "authentication",
+  "kind": "tauth_tenant",
+  "desired": {
+    "kind": "tauth_tenant",
+    "id": "authentication",
+    "capability": "tauth.tenants",
+    "version": 1,
+    "tenant": {
+      "id": "llm-proxy",
+      "display_name": "LLM Proxy",
+      "origins": [
+        "https://llm-proxy.mprlab.com"
+      ],
+      "google_web_client_id": {
+        "resource": "private",
+        "output": "google-web-client-id"
+      },
+      "jwt_signing_key": {
+        "resource": "private",
+        "output": "jwt-signing-key"
+      },
+      "cookie": {
+        "domain": ".mprlab.com",
+        "session_name": "app_session_llm_proxy",
+        "refresh_name": "app_refresh_llm_proxy"
+      },
+      "oauth": {
+        "access_token_ttl": "5m",
+        "refresh_token_ttl": "720h",
+        "consent_ttl": "720h",
+        "allow_client_metadata_documents": true,
+        "resources": [
+          {
+            "identifier": "https://llm-proxy-api.mprlab.com/mcp",
+            "display_name": "LLM Proxy API",
+            "scopes": [
+              {
+                "identifier": "llm-proxy:use",
+                "display_name": "Use LLM Proxy",
+                "description": "Use the LLM Proxy API."
+              }
+            ]
+          }
+        ],
+        "clients": []
+      }
+    }
+  },
+  "outputs": {
+    "google-web-client-id": {
+      "value": "925457785190-3frk7j3bsr3ucidtkcohrp2sl07e0paa.apps.googleusercontent.com"
+    },
+    "jwt-signing-key": {
+      "value": "fixture-signing-key-at-least-32-characters"
+    }
+  }
+}

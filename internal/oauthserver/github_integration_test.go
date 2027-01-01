@@ -114,7 +114,7 @@ func newGitHubOAuthHostFixture(t *testing.T, host, storage string, disclose bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(config.OAuthServer(), config.TransportPolicy(), oauthRegistry, store, signer, fixtureMetadataResolver{}, sessions)
+	server, err := NewServer(config.OAuthServer(), config.TransportPolicy(), oauthRegistry, store, signer, publishedMetadataResolver(config), sessions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func testGitHubOAuthFlow(t *testing.T, storage string, disclose bool) {
 	if !strings.Contains(claims.Scope, testOAuthScope) || claims.Subject == "" {
 		t.Fatal("resource grant changed")
 	}
-	if active, err := sessions.ActiveUser(context.Background(), "demo", claims.Subject); err != nil || !active {
+	if active, err := sessions.ActiveUser(context.Background(), testOAuthTenant, claims.Subject); err != nil || !active {
 		t.Fatal("OAuth subject does not resolve browser account")
 	}
 	if disclose {
@@ -253,10 +253,10 @@ func testGitHubOAuthFlow(t *testing.T, storage string, disclose bool) {
 	response = doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(refreshForm.Encode()))
 	assertStatus(t, response, 200)
 	rotated := decodeTokenResponse(t, response)
-	if _, err := accounts.LinkProviderIdentity(context.Background(), "demo", claims.Subject, authkit.AccountProviderIdentity{Provider: "google", Subject: "other-provider", UserEmail: "private@example.com"}); err != nil {
+	if _, err := accounts.LinkProviderIdentity(context.Background(), testOAuthTenant, claims.Subject, authkit.AccountProviderIdentity{Provider: "google", Subject: "other-provider", UserEmail: "private@example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := accounts.UnlinkIdentity(context.Background(), "demo", claims.Subject, "github", "9007199254740993"); err != nil {
+	if _, err := accounts.UnlinkIdentity(context.Background(), testOAuthTenant, claims.Subject, "github", "9007199254740993"); err != nil {
 		t.Fatal(err)
 	}
 	refreshForm.Set("refresh_token", rotated.RefreshToken)
@@ -291,7 +291,7 @@ func (fixture *githubOAuthFixture) begin(t *testing.T, state, verifier, clientID
 	loginURL := response.Header.Get("Location")
 	response.Body.Close()
 	requestToken := queryValue(t, loginURL, "request")
-	start := fixture.issuer + tenants.GitHubStartPath + "?" + url.Values{"tenant_id": {"demo"}, "operation": {"oauth"}, "oauth_request": {requestToken}}.Encode()
+	start := fixture.issuer + tenants.GitHubStartPath + "?" + url.Values{"tenant_id": {testOAuthTenant}, "operation": {"oauth"}, "oauth_request": {requestToken}}.Encode()
 	response = doRequest(t, fixture.client, http.MethodGet, start, nil)
 	assertStatus(t, response, 302)
 	providerURL, err := response.Location()
@@ -364,10 +364,7 @@ func TestGitHubOAuthPendingRequestBoundaries(t *testing.T) {
 					policy.TenantID = "another-tenant"
 					fixture.server.registry.resources[testOAuthResource] = policy
 				case "client redirect changed":
-					policy := fixture.server.registry.tenants["demo"]
-					client := policy.Clients[testOAuthClient]
-					client.RedirectURIs = []string{"https://client.example/changed"}
-					policy.Clients[testOAuthClient] = client
+					fixture.serveMetadata(t, nativeMetadataDocument(testOAuthClient, "http://localhost/changed"))
 				}
 				response := doRequest(t, fixture.client, http.MethodGet, callback, nil)
 				assertStatus(t, response, 400)
@@ -383,7 +380,7 @@ func TestGitHubOAuthPendingRequestBoundaries(t *testing.T) {
 					t.Fatal("invalid continuation exchanged a provider code")
 				}
 				for _, cookie := range response.Cookies() {
-					if cookie.Name == "app_session_demo" || cookie.Name == "app_refresh_demo" {
+					if cookie.Name == "app_session_llm_proxy" || cookie.Name == "app_refresh_llm_proxy" {
 						t.Fatal("invalid continuation issued a session")
 					}
 				}
@@ -450,7 +447,7 @@ func TestGitHubOAuthCurrentIdentityBeforeCodeAndExchange(t *testing.T) {
 				for _, cookie := range fixture.client.Jar.Cookies(request.URL) {
 					request.AddCookie(cookie)
 				}
-				accountID, authenticated, err := fixture.sessions.Resolve(request, "demo")
+				accountID, authenticated, err := fixture.sessions.Resolve(request, testOAuthTenant)
 				if err != nil || !authenticated {
 					t.Fatalf("browser account: authenticated=%v err=%v", authenticated, err)
 				}
@@ -458,10 +455,10 @@ func TestGitHubOAuthCurrentIdentityBeforeCodeAndExchange(t *testing.T) {
 				if point == "exchange" {
 					destination = fixture.approve(t, consent)
 				}
-				if _, err := fixture.accounts.LinkProviderIdentity(context.Background(), "demo", accountID, authkit.AccountProviderIdentity{Provider: "google", Subject: "remaining-login", UserEmail: "private@example.com"}); err != nil {
+				if _, err := fixture.accounts.LinkProviderIdentity(context.Background(), testOAuthTenant, accountID, authkit.AccountProviderIdentity{Provider: "google", Subject: "remaining-login", UserEmail: "private@example.com"}); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := fixture.accounts.UnlinkIdentity(context.Background(), "demo", accountID, "github", "9007199254740993"); err != nil {
+				if _, err := fixture.accounts.UnlinkIdentity(context.Background(), testOAuthTenant, accountID, "github", "9007199254740993"); err != nil {
 					t.Fatal(err)
 				}
 				if point == "authorization" {

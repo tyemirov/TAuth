@@ -69,7 +69,7 @@ test("Apple cross-site form return reaches OAuth consent with Strict session coo
   assert.equal(new URL(page.url()).origin, config.issuer);
   assert.equal(new URL(page.url()).pathname, "/oauth/consent", "Apple login returned to the login page instead of consent");
   const cookies = await browser.defaultBrowserContext().cookies();
-  for (const name of ["app_session_demo", "app_refresh_demo"]) {
+  for (const name of ["app_session_llm_proxy", "app_refresh_llm_proxy"]) {
     const cookie = cookies.find(candidate => candidate.name === name);
     assert.ok(cookie, `missing ${name}`);
     assert.equal(cookie.sameSite, "Strict");

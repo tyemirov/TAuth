@@ -23,11 +23,9 @@ func TestAppleOAuthBrowserFixture(t *testing.T) {
 	if os.Getenv("TAUTH_APPLE_OAUTH_BROWSER_FIXTURE") != "1" {
 		t.Skip("fixture runs through test-apple-oauth-browser-server")
 	}
-	const resourceID = "https://resource.example/"
+	const resourceID = testOAuthResource
 	fixture := newAppleOAuthHostFixture(t, "auth.example.com", func(document *tenants.FileDocument) {
 		document.Tenants[0].AllowInsecureHTTP = false
-		document.Tenants[0].OAuth.Resources[0].Identifier = resourceID
-		document.Tenants[0].OAuth.Clients[0].Grants[0].Resource = resourceID
 	})
 	provider := fixture.apple.Server.Config.Handler
 	fixture.apple.Server.Config.Handler = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {

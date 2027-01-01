@@ -55,7 +55,7 @@ if (!puppeteer) {
     let browser = null;
     const port = await reservePort();
     const issuer = `http://127.0.0.1:${port}`;
-    const resource = `${issuer}/protected-resource`;
+    const resource = "https://llm-proxy-api.mprlab.com/mcp";
     let callbackOrigin = issuer;
     if (callbackLocation === "cross-origin") {
       const callbackServer = http.createServer((_request, response) => {
@@ -209,7 +209,7 @@ if (!puppeteer) {
       client_id: "browser-test-client",
       redirect_uri: redirectUri,
       resource,
-      scope: "resource:use",
+      scope: "llm-proxy:use",
       state: "browser-state",
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -239,8 +239,8 @@ if (!puppeteer) {
     assert.equal(await page.$eval("h1", (node) => node.textContent), "Authorize access");
     const consentText = await page.$eval("main", (node) => node.textContent || "");
     assert.match(consentText, /Browser Test Client/);
-    assert.match(consentText, /Browser Resource/);
-    assert.match(consentText, /Use the browser test resource/);
+    assert.match(consentText, /LLM Proxy API/);
+    assert.match(consentText, /Use the LLM Proxy API/);
     assert.doesNotMatch(await page.content(), /access_token|refresh_token|PRIVATE KEY|password/);
 
     await googlePage.bringToFront();
@@ -421,8 +421,8 @@ oauth:
     minimum_cache_ttl: "1s"
     maximum_cache_ttl: "1h"
 tenants:
-  - id: "browser"
-    display_name: "Browser"
+  - id: "llm-proxy"
+    display_name: "LLM Proxy"
     tenant_origins: ["${issuer}"]
     google_web_client_id: "browser-test.apps.googleusercontent.com"
     password_auth:
@@ -439,11 +439,11 @@ tenants:
       allow_client_metadata_documents: false
       resources:
         - identifier: "${resource}"
-          display_name: "Browser Resource"
+          display_name: "LLM Proxy API"
           scopes:
-            - identifier: "resource:use"
-              display_name: "Use resource"
-              description: "Use the browser test resource."
+            - identifier: "llm-proxy:use"
+              display_name: "Use LLM Proxy"
+              description: "Use the LLM Proxy API."
       clients:
         - id: "browser-test-client"
           display_name: "Browser Test Client"
@@ -451,10 +451,10 @@ tenants:
           redirect_uris: ["${redirectUri}"]
           grants:
             - resource: "${resource}"
-              scopes: ["resource:use"]
+              scopes: ["llm-proxy:use"]
     jwt_signing_key: "browser-session-signing-key-with-sufficient-entropy"
-    session_cookie_name: "app_session_browser"
-    refresh_cookie_name: "app_refresh_browser"
+    session_cookie_name: "app_session_llm_proxy"
+    refresh_cookie_name: "app_refresh_llm_proxy"
     session_ttl: "15m"
     refresh_ttl: "1h"
     nonce_ttl: "5m"

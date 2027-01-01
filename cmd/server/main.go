@@ -35,6 +35,10 @@ var buildGoogleTokenValidator = func(ctx context.Context) (authkit.GoogleTokenVa
 	return authkit.NewGoogleTokenValidator(ctx)
 }
 
+var buildClientMetadataResolver = func(policy appconfig.ClientMetadataPolicy) oauthserver.MetadataClientResolver {
+	return oauthserver.NewClientMetadataResolver(policy)
+}
+
 var executeRootCommand = func() error {
 	return newRootCommand().Execute()
 }
