@@ -638,7 +638,8 @@ URL as `resource` during authorization, code exchange, and refresh.
 TAuth returns `invalid_target` for an unknown resource before login.
 See [RFC 9728, section 3.3](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3).
 
-The OAuth login page shows controls for enabled Google, GitHub, and password providers. Google Identity Services returns an ID token only to
+The OAuth login page shows controls for enabled Google, Apple, GitHub, and password providers.
+[Apple sign-in on the OAuth login page](#apple-sign-in-on-the-oauth-login-page) has one more condition. Google Identity Services returns an ID token only to
 the issuer page. The page sends it directly to TAuth with a one-time nonce.
 TAuth returns the normal HttpOnly cookies. The page stores no ID token or OAuth
 resource token in browser storage or the DOM.
@@ -656,6 +657,28 @@ If the selected account has a valid grant, TAuth returns an authorization code w
 A different account, expired grant, revoked grant, or different disclosure policy requires new approval.
 For a new grant, the consent buttons show progress and prevent another submission while the request is active.
 Google account selection confirms identity. TAuth consent gives the client access to the specified resource and permissions.
+
+#### Apple sign-in on the OAuth login page
+
+The page shows **Continue with Apple** when the tenant enables Apple sign-in and its
+`apple_oauth.redirect_uri` uses the HTTPS origin of the OAuth login page. The Apple
+callback sets the TAuth session cookies for its own host, so a callback on another
+host cannot sign in the OAuth login page. That tenant gets no Apple control.
+
+The control opens the login page with `provider=apple`. TAuth checks the pending
+request and starts the tenant's normal Apple flow with the same Services ID and
+return URL. After Apple sign-in, TAuth continues the same pending request with
+consent. The access token subject is the user ID that the tenant website gets for
+the same Apple account.
+
+If Apple sign-in fails, TAuth returns to the login page with an `auth_error` code
+from the [sign-in error list](#browser-sign-in-errors). The page shows a message,
+and the user can select any sign-in method for the same pending request. TAuth does
+not send the pending request to Apple.
+
+An enabled tenant `oauth` block still requires Google web, GitHub, or password
+sign-in. Apple sign-in alone does not meet this requirement, because tenant
+validation does not compare the Apple return URL with the OAuth login page.
 
 The client exchanges the one-time code with the same client ID, resource, and
 PKCE verifier. The redirect URI remains bound inside the code and is absent
@@ -1008,6 +1031,7 @@ Completes the Sign in with Apple authorization-code flow and mints the standard 
 - **Name persistence**: Apple sends the person's name only at the first authorization, in the `user` form field. TAuth stores the first and last name for a website or Android sign-in and keeps them when a later sign-in omits the name. Apple does not sign this field, so TAuth uses no email or identity from it. TAuth ignores malformed JSON, a name longer than 200 characters, and a name with control characters. The sign-in continues without a new name.
 - With a validated `return_to`, TAuth sets cookies and returns `303 See Other` to that URL on success. [Browser sign-in errors](#browser-sign-in-errors) return to the frontend root.
 - For an Android start, TAuth sets no session cookies. It returns `303 See Other` to the registered `redirect_uri` with `state` and either a one-time `code` or an `error` from the [sign-in error list](#browser-sign-in-errors). The callback must reach the registered HTTPS host, and any `Origin` must match the Apple authorization origin. If the state, browser cookie, or address is invalid, TAuth returns an HTTP error directly.
+- For a start from the [OAuth login page](#apple-sign-in-on-the-oauth-login-page), success sets cookies and returns `200 OK` with a page that continues the pending request. A failed sign-in returns `303 See Other` to the login page with `auth_error`. The host, `Origin`, and direct error rules of an Android start apply.
 - Without `return_to` or an Android address, success returns `200 OK` with the same profile and cookies as `POST /auth/google`. Direct error responses include the following cases.
   - `400` with `error: "invalid_apple_callback"` for missing callback fields
   - `401` with `error: "invalid_state"` for invalid state

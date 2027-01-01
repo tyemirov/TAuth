@@ -171,6 +171,8 @@ Apple login is tenant-enabled with `apple_oauth.enabled: true`. It uses a provid
 8. Store the encrypted refresh token before session cookie creation.
 9. Issue the session JWT and refresh cookie with the shared finalizer.
 
+The OAuth login page uses the same flow. `OAuthBrowserSessions.StartAppleLogin` and `GET /auth/apple/start` share `startAppleAuthorization`. The secure browser cookie holds the login page address of the pending request, and the signed state holds the cookie hash and an `oauth_login` marker. Apple does not receive the pending request. The callback issues the normal session and returns a TAuth page that opens the login page address. This same-site navigation sends `SameSite=Strict` cookies, so the login page continues to consent.
+
 TAuth keeps Apple provider tokens out of JavaScript. It stores refresh tokens with the canonical server encryption key before session creation.
 Account erasure copies the encrypted grants into operation storage before it removes account data.
 Local account removal and provider revocation have separate durable outcomes.
@@ -350,7 +352,7 @@ Downstream services can read `auth_claims` and rely on `JwtCustomClaims` to auth
 - `internal/oauthserver` owns issuer discovery, JWKS, client and resource resolution, browser transactions, PKCE, signing, consent, authorization-code, and refresh-token behavior.
 - `MemoryStore` and `DatabaseStore` implement one store contract. The database implementation uses atomic code consumption and refresh rotation for SQLite and Postgres.
 - `ClientMetadataResolver` permits only HTTPS client IDs with a non-root path. It resolves public DNS addresses and dials a validated address. It disables proxy and redirect use and limits response time and size. It validates public-client metadata and bounds valid-document caching.
-- `authkit.OAuthBrowserSessions` resolves and creates the same tenant session used by the existing TAuth routes. The OAuth login page shows controls for enabled Google, GitHub, and password providers.
+- `authkit.OAuthBrowserSessions` resolves and creates the same tenant session used by the existing TAuth routes. The OAuth login page shows controls for enabled Google, Apple, GitHub, and password providers. Apple also requires a callback on the login page origin, because the callback sets host session cookies.
 - `pkg/oauthvalidator` is the public protected-resource library. It accepts only ES256 access tokens with `typ=at+jwt` and a known key ID. It also requires the configured issuer, audience, expiry, and scopes.
 
 ## 5. Configuration Surface

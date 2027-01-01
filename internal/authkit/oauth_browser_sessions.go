@@ -47,7 +47,9 @@ type ProviderCapabilities struct {
 	Password       bool
 	GoogleClientID string
 	Apple          bool
-	GitHub         bool
+	// AppleCallbackOrigin is the origin of the tenant's registered Apple return URL.
+	AppleCallbackOrigin string
+	GitHub              bool
 }
 
 // LoginMethods returns the typed authentication capabilities for one tenant.
@@ -56,7 +58,7 @@ func (sessions *OAuthBrowserSessions) LoginMethods(tenantID string) (ProviderCap
 	if !exists {
 		return ProviderCapabilities{}, ErrOAuthBrowserLoginInvalid
 	}
-	return ProviderCapabilities{Password: config.PasswordAuthEnabled, GoogleClientID: config.GoogleWebClientID, Apple: config.AppleOAuth.signInEnabled(), GitHub: config.GitHubOAuth.Enabled()}, nil
+	return ProviderCapabilities{Password: config.PasswordAuthEnabled, GoogleClientID: config.GoogleWebClientID, Apple: config.AppleOAuth.signInEnabled(), AppleCallbackOrigin: loginURLOrigin(config.AppleOAuth.RedirectURI), GitHub: config.GitHubOAuth.Enabled()}, nil
 }
 
 // IssueGoogleNonce creates the one-time nonce used by Google Identity Services.

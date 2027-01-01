@@ -40,6 +40,7 @@ const (
 	appleStateAndroidRedirect   = "android_redirect_uri"
 	appleStateAndroidChallenge  = "android_code_challenge"
 	appleStateAndroidState      = "android_state"
+	appleStateOAuthLogin        = "oauth_login"
 	appleDefaultClientSecretTTL = 5 * time.Minute
 	appleOAuthRequestTimeout    = 5 * time.Second
 )
@@ -51,6 +52,7 @@ var defaultAppleOAuthHTTPClient = &http.Client{Timeout: appleOAuthRequestTimeout
 var (
 	errAppleOAuthInvalidState = errors.New("auth.apple.invalid_state")
 	errAppleOAuthReturnTo     = errors.New("auth.apple.invalid_return_to")
+	errAppleOAuthStateSize    = errors.New("auth.apple.state_size")
 	errAppleOAuthToken        = errors.New("auth.apple.token")
 	errAppleOAuthIDToken      = errors.New("auth.apple.id_token")
 )
@@ -62,6 +64,8 @@ type appleOAuthState struct {
 	BrowserHash string
 	Console     consoleAppleAuthorization
 	Android     androidAppleAuthorization
+	// OAuthLogin means that the browser credential holds an OAuth login page address.
+	OAuthLogin bool
 }
 
 type appleTokenResponse struct {
@@ -155,6 +159,48 @@ func buildAppleAuthorizationRedirect(config AppleOAuthConfig, state string, nonc
 	return authorizationURL.String(), nil
 }
 
+// startAppleAuthorization creates the nonce, the signed state, and the browser credential for
+// one sign-in, and returns Apple's authorization URL. An oauthLoginURL returns the browser to
+// that OAuth login page. The credential holds it, so Apple does not receive the pending request.
+func startAppleAuthorization(ctx context.Context, response http.ResponseWriter, nonces NonceStore, clock Clock, config ServerConfig, state appleOAuthState, oauthLoginURL string) (string, error) {
+	nonce, err := nonces.Issue(ctx, config.TenantID)
+	if err != nil {
+		return "", fmt.Errorf("auth.login.apple.nonce: %w", err)
+	}
+	credential, _, err := generateRefreshOpaque()
+	if err != nil {
+		return "", fmt.Errorf("auth.login.apple.browser: %w", err)
+	}
+	lifetime := effectiveDuration(config.NonceTTL, 5*time.Minute)
+	if state.ReturnTo != "" {
+		credential, err = appleRedirect.signedBinding(config, state.ReturnTo, credential, clock.Now().Add(lifetime))
+		if err != nil {
+			return "", fmt.Errorf("auth.login.apple.browser: %w", err)
+		}
+	}
+	if oauthLoginURL != "" {
+		credential = appleOAuthLoginCredential(credential, oauthLoginURL)
+		state.OAuthLogin = true
+	}
+	state.TenantID, state.Nonce, state.BrowserHash = config.TenantID, nonce, hashOpaque(credential)
+	signedState, err := signAppleOAuthState(clock, config, state)
+	if err != nil {
+		return "", fmt.Errorf("auth.login.apple.state: %w", err)
+	}
+	if len(signedState) > appleStateMaxBytes {
+		if err := nonces.Consume(ctx, config.TenantID, nonce); err != nil {
+			return "", fmt.Errorf("auth.login.apple.nonce: %w", err)
+		}
+		return "", errAppleOAuthStateSize
+	}
+	target, err := buildAppleAuthorizationRedirect(config.AppleOAuth, signedState, nonce)
+	if err != nil {
+		return "", fmt.Errorf("auth.login.apple.redirect: %w", err)
+	}
+	appleRedirect.setCookie(response, appleBrowserCookie(signedState), credential, int(lifetime.Seconds()))
+	return target, nil
+}
+
 func signAppleOAuthState(clock Clock, config ServerConfig, state appleOAuthState) (string, error) {
 	now := clock.Now().UTC()
 	lifetime := effectiveDuration(config.NonceTTL, 5*time.Minute)
@@ -185,6 +231,9 @@ func signAppleOAuthState(clock Clock, config ServerConfig, state appleOAuthState
 		claims[appleStateAndroidRedirect] = android.RedirectURI
 		claims[appleStateAndroidChallenge] = android.CodeChallenge
 		claims[appleStateAndroidState] = android.State
+	}
+	if state.OAuthLogin {
+		claims[appleStateOAuthLogin] = true
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signedToken, signErr := token.SignedString(config.AppJWTSigningKey)
@@ -255,7 +304,8 @@ func validateAppleOAuthState(registry TenantRegistry, state string) (ServerConfi
 	if android.requested() && (returnTo != "" || !android.valuesValid() || !android.registered(config)) {
 		return ServerConfig{}, appleOAuthState{}, fmt.Errorf("%w: invalid_android_authorization", errAppleOAuthInvalidState)
 	}
-	return config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash, Console: console, Android: android}, nil
+	oauthLogin, _ := verifiedClaims[appleStateOAuthLogin].(bool)
+	return config, appleOAuthState{TenantID: tenantID, Nonce: nonce, ReturnTo: returnTo, BrowserHash: browserHash, Console: console, Android: android, OAuthLogin: oauthLogin}, nil
 }
 
 func appleBrowserCookie(state string) string { return appleRedirect.cookieName(state) }

@@ -606,56 +606,21 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_callback_origin"})
 			return
 		}
-		nonceToken, nonceErr := nonces.Issue(contextGin.Request.Context(), tenantID)
-		if nonceErr != nil {
-			if errors.Is(nonceErr, ErrTransientCapacity) {
-				contextGin.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": errorTransientCapacity})
-				return
-			}
-			recordMetric(metricAuthLoginFailure)
-			logAuthError("auth.login.apple.nonce", nonceErr)
-			contextGin.AbortWithStatus(http.StatusInternalServerError)
+		redirectURL, startErr := startAppleAuthorization(contextGin.Request.Context(), contextGin.Writer, nonces, clock, config, appleOAuthState{ReturnTo: returnTo, Android: android}, "")
+		switch {
+		case errors.Is(startErr, ErrTransientCapacity):
+			contextGin.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": errorTransientCapacity})
 			return
-		}
-		browserSecret, browserHash, browserErr := generateRefreshOpaque()
-		if browserErr != nil {
-			logAuthError("auth.login.apple.browser", browserErr)
-			contextGin.AbortWithStatus(http.StatusInternalServerError)
-			return
-		}
-		lifetime := effectiveDuration(config.NonceTTL, 5*time.Minute)
-		if returnTo != "" {
-			browserSecret, browserErr = appleRedirect.signedBinding(config, returnTo, browserSecret, clock.Now().Add(lifetime))
-			if browserErr != nil {
-				contextGin.AbortWithStatus(http.StatusInternalServerError)
-				return
-			}
-			browserHash = hashOpaque(browserSecret)
-		}
-		stateToken, stateErr := signAppleOAuthState(clock, config, appleOAuthState{TenantID: tenantID, Nonce: nonceToken, ReturnTo: returnTo, BrowserHash: browserHash, Android: android})
-		if stateErr != nil {
+		case errors.Is(startErr, errAppleOAuthStateSize):
 			recordMetric(metricAuthLoginFailure)
-			logAuthError("auth.login.apple.state", stateErr)
-			contextGin.AbortWithStatus(http.StatusInternalServerError)
-			return
-		}
-		if len(stateToken) > appleStateMaxBytes {
-			recordMetric(metricAuthLoginFailure)
-			if err := nonces.Consume(contextGin.Request.Context(), tenantID, nonceToken); err != nil {
-				contextGin.AbortWithStatus(http.StatusInternalServerError)
-				return
-			}
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleReturnToInvalid})
 			return
-		}
-		redirectURL, redirectErr := buildAppleAuthorizationRedirect(config.AppleOAuth, stateToken, nonceToken)
-		if redirectErr != nil {
+		case startErr != nil:
 			recordMetric(metricAuthLoginFailure)
-			logAuthError("auth.login.apple.redirect", redirectErr)
+			logAuthError("auth.login.apple.start", startErr)
 			contextGin.AbortWithStatus(http.StatusInternalServerError)
 			return
 		}
-		appleRedirect.setCookie(contextGin.Writer, appleBrowserCookie(stateToken), browserSecret, int(lifetime.Seconds()))
 		contextGin.Redirect(http.StatusFound, redirectURL)
 	})
 
@@ -681,7 +646,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 		}
 		consoleAuthorization := statePayload.Console
 		android := statePayload.Android
-		if consoleAuthorization.Purpose == "" && statePayload.ReturnTo == "" && !android.requested() && code == "" {
+		if consoleAuthorization.Purpose == "" && statePayload.ReturnTo == "" && !android.requested() && !statePayload.OAuthLogin && code == "" {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAppleCallbackInvalid})
 			return
@@ -701,16 +666,24 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				return
 			}
 		}
-		if android.requested() && !appleRedirect.callbackTrusted(config, request) {
+		if (android.requested() || statePayload.OAuthLogin) && !appleRedirect.callbackTrusted(config, request) {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAppleStateInvalid})
 			return
 		}
+		oauthLoginURL := ""
+		if statePayload.OAuthLogin {
+			oauthLoginURL = appleOAuthLoginURL(cookies[0].Value)
+		}
 		appleRedirect.setCookie(contextGin.Writer, cookies[0].Name, "", -1)
-		redirects := origin != "" || android.requested()
+		redirects := origin != "" || android.requested() || oauthLoginURL != ""
 		redirectError := func(reason string) {
 			if android.requested() {
 				android.returnResult(contextGin, androidResultError, reason)
+				return
+			}
+			if oauthLoginURL != "" {
+				redirectOAuthLoginError(contextGin.Writer, request, oauthLoginURL, reason)
 				return
 			}
 			redirectLoginError(contextGin.Writer, request, origin, reason)
@@ -856,7 +829,11 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 				fail(http.StatusInternalServerError, "")
 				return
 			}
-			writeAppleCallbackSuccess(contextGin, statePayload, responsePayload)
+			if oauthLoginURL != "" {
+				oauthLoginCompletion(contextGin.Writer, "Apple", oauthLoginURL)
+			} else {
+				writeAppleCallbackSuccess(contextGin, statePayload, responsePayload)
+			}
 			recordMetric(metricAuthLoginSuccess)
 			return
 		}

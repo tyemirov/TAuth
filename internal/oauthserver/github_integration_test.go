@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -47,10 +48,16 @@ type githubOAuthFixture struct {
 
 func newGitHubOAuthFixture(t *testing.T, storage string, disclose bool, configure ...func(*tenants.FileDocument)) *githubOAuthFixture {
 	t.Helper()
+	return newGitHubOAuthHostFixture(t, "127.0.0.1", storage, disclose, configure...)
+}
+
+// newGitHubOAuthHostFixture serves the issuer on the loopback listener under one public host name.
+func newGitHubOAuthHostFixture(t *testing.T, host, storage string, disclose bool, configure ...func(*tenants.FileDocument)) *githubOAuthFixture {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	listener := httptest.NewUnstartedServer(router)
-	issuer := "https://" + listener.Listener.Addr().String()
+	issuer := fmt.Sprintf("https://%s:%d", host, listener.Listener.Addr().(*net.TCPAddr).Port)
 	config, _ := loadOAuthTestConfig(t, issuer)
 	document := config.TenantDocument()
 	if disclose {
@@ -490,7 +497,7 @@ func (fixture *githubOAuthFixture) callbackDestination(t *testing.T, callback st
 	if response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Referrer-Policy") != "no-referrer" || !strings.Contains(response.Header.Get("Content-Security-Policy"), "script-src 'nonce-") {
 		t.Fatal("OAuth completion document lacks browser policy headers")
 	}
-	match := regexp.MustCompile(`id="github-continue" href="([^"]+)"`).FindSubmatch(body)
+	match := regexp.MustCompile(`id="oauth-continue" href="([^"]+)"`).FindSubmatch(body)
 	if len(match) != 2 {
 		t.Fatal("OAuth completion destination missing")
 	}

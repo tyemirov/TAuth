@@ -1673,7 +1673,7 @@ paths:
         - {name: user, in: query, description: "Unsigned JSON with name.firstName and name.lastName. TAuth reads only the name.", schema: {type: string, maxLength: 4096}}
         - {name: id_token, in: query, schema: {type: string}}
       responses:
-        "200": {description: Signed-in profile for a request without a return URL.}
+        "200": {description: "Signed-in profile for a request without a return URL, or an HTML page that continues a pending OAuth request."}
         "303": {$ref: "#/components/responses/ProviderRedirect"}
         default: {description: Direct error when no application return is authorized.}
     post:
@@ -1700,7 +1700,7 @@ paths:
                 user: {type: string, maxLength: 4096, description: "Unsigned JSON with name.firstName and name.lastName, which Apple sends only at the first authorization. TAuth reads only the name and ignores an unusable name."}
                 id_token: {type: string}
       responses:
-        "200": {description: Signed-in profile for a request without a return URL.}
+        "200": {description: "Signed-in profile for a request without a return URL, or an HTML page that continues a pending OAuth request."}
         "303": {$ref: "#/components/responses/ProviderRedirect"}
         default: {description: Direct error when no application return is authorized.}
   /auth/github/start:
@@ -1903,9 +1903,19 @@ paths:
   /oauth/login:
     get:
       operationId: getOAuthLogin
-      summary: Show the issuer-owned login page for a pending request.
+      summary: Show the issuer-owned login page for a pending request, or start Apple sign-in for it.
       parameters:
         - $ref: "#/components/parameters/RequestHandle"
+        - name: provider
+          in: query
+          schema: {type: string, const: apple}
+          description: >-
+            Start Apple sign-in for the pending request. The tenant must enable Apple sign-in
+            with a return URL on the login page origin.
+        - name: auth_error
+          in: query
+          schema: {type: string}
+          description: Show a message for the error code of a failed Apple sign-in.
       responses:
         "200":
           description: The no-store TAuth login page.
@@ -1914,8 +1924,14 @@ paths:
               schema:
                 type: string
         "303":
-          description: Continue to consent when the user has a valid session.
+          description: >-
+            Continue to consent when the user has a valid session. Otherwise, provider=apple sets
+            a secure browser cookie and continues to Apple's authorization endpoint.
         "400":
+          $ref: "#/components/responses/OAuthError"
+        "429":
+          $ref: "#/components/responses/OAuthError"
+        "500":
           $ref: "#/components/responses/OAuthError"
     post:
       operationId: submitOAuthLogin

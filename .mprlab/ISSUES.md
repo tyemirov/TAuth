@@ -571,6 +571,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Features
 
+- [x] [F032] (P1) Add Apple sign-in to the OAuth login page
+  Let a user who has only an Apple account authorize an MCP client without an existing website session.
+  Requirements: Show an Apple control only for tenants that can complete Apple sign-in on the issuer. Use the existing Apple flow and continue the same pending authorization request. Keep the website user ID as the token subject.
+  Resolution: The login page showed Google, GitHub, and password controls only. `GET /oauth/login?provider=apple` now starts the tenant's Apple flow for the pending request. The browser cookie holds the login page address, so Apple does not receive the pending request. The callback issues the normal session and continues to consent. A failed sign-in returns to the login page with a message. The page shows no control when Apple sign-in is off or the Apple return URL uses another host, because session cookies belong to the callback host.
+  Validation: HTTPS tests with a local Apple service cover the shared user ID, a first Apple sign-in, unavailable controls, cancellation, provider failure, the allowlist, a disabled account, a foreign callback, another browser, and replay. A Chrome test covers Apple's cross-site form return with Strict session cookies. Live Apple sign-in was not tested.
+  Changed files include `internal/authkit/apple_oauth_login.go`, `internal/authkit/apple_oauth.go`, `internal/authkit/oauth_login_completion.go`, `internal/authkit/routes.go`, `internal/oauthserver/server.go`, `docs/usage.md`, `docs/oauth-operations.md`, and `docs/openapi.yaml`.
+
 - [x] [F031] Add Apple sign-in for Android apps
   Let a native Android app complete Sign in with Apple in the system browser and receive the normal TAuth session in its own cookie jar.
   Requirements: `apple_oauth.android_redirect_uris` lists the exact app return addresses. Discovery, start, callback, and code exchange use these addresses. The browser receives no session. The user keeps the public user ID of Apple sign-in on iOS and the website.
