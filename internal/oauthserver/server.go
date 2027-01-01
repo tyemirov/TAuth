@@ -29,6 +29,10 @@ const authorizationServerMetadataPath = "/.well-known/oauth-authorization-server
 const (
 	maximumOAuthParameterBytes = 2048
 	maximumOAuthFormBytes      = 16 * 1024
+
+	loginProviderParameter = "provider"
+	appleLoginProvider     = "apple"
+	loginRejectedMessage   = "Authentication was not accepted."
 )
 
 // BrowserSessions connects issuer-owned browser pages to normal TAuth sessions.
@@ -40,6 +44,7 @@ type BrowserSessions interface {
 	LoginMethods(tenantID string) (authkit.ProviderCapabilities, error)
 	IssueGoogleNonce(ctx context.Context, tenantID string) (string, error)
 	LoginPassword(ctx context.Context, response http.ResponseWriter, request *http.Request, tenantID string, email string, password string) (accepted bool, err error)
+	StartAppleLogin(ctx context.Context, response http.ResponseWriter, tenantID string, loginURL string) (destination string, err error)
 	LoginGoogle(ctx context.Context, response http.ResponseWriter, request *http.Request, tenantID string, googleIDToken string, nonceToken string) (accepted bool, err error)
 }
 
@@ -257,7 +262,11 @@ func (server *Server) handleLogin(response http.ResponseWriter, request *http.Re
 		return
 	}
 	if request.Method == http.MethodGet {
-		server.writeLoginPage(response, request, pending, requestToken, http.StatusOK, "")
+		if request.URL.Query().Has(loginProviderParameter) {
+			server.startAppleLogin(response, request, pending, requestToken)
+			return
+		}
+		server.writeLoginPage(response, request, pending, requestToken, http.StatusOK, loginErrorMessage(request.URL.Query().Get(authkit.LoginErrorParameter)))
 		return
 	}
 	methods, methodsErr := server.browserSessions.LoginMethods(pending.TenantID)
@@ -293,10 +302,43 @@ func (server *Server) handleLogin(response http.ResponseWriter, request *http.Re
 		return
 	}
 	if !loginAccepted {
-		server.writeLoginPage(response, request, pending, requestToken, http.StatusUnauthorized, "Authentication was not accepted.")
+		server.writeLoginPage(response, request, pending, requestToken, http.StatusUnauthorized, loginRejectedMessage)
 		return
 	}
 	server.writeLoginContinuation(response, request, loginProvider, requestToken)
+}
+
+// startAppleLogin sends the browser to Apple. The Apple callback returns to this login page,
+// which continues the same pending request.
+func (server *Server) startAppleLogin(response http.ResponseWriter, request *http.Request, pending AuthorizationRequest, requestToken string) {
+	if provider, ok := singleValue(request.URL.Query(), loginProviderParameter); !ok || provider != appleLoginProvider {
+		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	destination, err := server.browserSessions.StartAppleLogin(request.Context(), response, pending.TenantID, issuerPageURL(server.config.LoginEndpoint(), requestToken))
+	switch {
+	case errors.Is(err, authkit.ErrOAuthBrowserLoginInvalid):
+		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
+	case errors.Is(err, authkit.ErrTransientCapacity):
+		writeOAuthError(response, http.StatusTooManyRequests, "temporarily_unavailable")
+	case err != nil:
+		writeOAuthError(response, http.StatusInternalServerError, "server_error")
+	default:
+		response.Header().Set("Location", destination)
+		response.WriteHeader(http.StatusSeeOther)
+	}
+}
+
+// loginErrorMessage describes a provider error code that the Apple callback returned.
+func loginErrorMessage(code string) string {
+	switch code {
+	case "":
+		return ""
+	case authkit.LoginCancelled:
+		return "Sign-in was canceled."
+	default:
+		return loginRejectedMessage
+	}
 }
 
 func (server *Server) writeLoginContinuation(response http.ResponseWriter, request *http.Request, loginProvider, requestToken string) {
@@ -856,6 +898,7 @@ type loginPageData struct {
 	PasswordLogin  bool
 	GoogleClientID string
 	GoogleNonce    string
+	AppleURL       string
 	GitHubURL      string
 	ScriptNonce    string
 }
@@ -941,6 +984,9 @@ func (server *Server) writeLoginPage(response http.ResponseWriter, request *http
 		data.GoogleNonce = googleNonce
 		data.ScriptNonce = scriptNonce
 	}
+	if loginURL := issuerPageURL(server.config.LoginEndpoint(), requestToken); methods.AppleLoginAt(loginURL) {
+		data.AppleURL = loginURL + "&" + loginProviderParameter + "=" + appleLoginProvider
+	}
 	if methods.GitHub {
 		data.GitHubURL = tenants.GitHubStartPath + "?" + url.Values{"tenant_id": {pending.TenantID}, "operation": {"oauth"}, "oauth_request": {requestToken}}.Encode()
 	}
@@ -951,6 +997,6 @@ func (server *Server) writeLoginPage(response http.ResponseWriter, request *http
 	})
 }
 
-var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Log in to TAuth</title><style>{{template "style"}}</style>{{if .GoogleClientID}}<script src="https://accounts.google.com/gsi/client" async defer></script>{{end}}</head><body data-request-token="{{.RequestToken}}" data-google-client-id="{{.GoogleClientID}}" data-google-nonce="{{.GoogleNonce}}"><main><h1>Log in</h1><p><strong>{{.ClientName}}</strong> is requesting access to {{.ResourceName}}.</p>{{if .ErrorMessage}}<p role="alert" class="error">{{.ErrorMessage}}</p>{{end}}<p id="login-status" role="status" hidden></p><div id="login-controls">{{if .GitHubURL}}<p><a href="{{.GitHubURL}}">Continue with GitHub</a></p>{{end}}{{if .GoogleClientID}}<div id="google-login"></div><p id="google-error" role="alert" class="error" hidden>Google authentication was not accepted.</p><script nonce="{{.ScriptNonce}}">window.addEventListener("load",function(){var root=document.body;var error=document.getElementById("google-error");var controls=document.getElementById("login-controls");var heading=document.querySelector("h1");var status=document.getElementById("login-status");var busy=false;function setPending(pending){busy=pending;controls.hidden=pending;heading.textContent=pending?"Signing in…":"Log in";status.textContent=pending?"Please wait while we sign you in.":"";status.hidden=!pending;document.querySelector("main").setAttribute("aria-busy",String(pending));}if(!window.google||!google.accounts||!google.accounts.id){error.hidden=false;return;}google.accounts.id.initialize({client_id:root.dataset.googleClientId,nonce:root.dataset.googleNonce,callback:async function(result){if(busy){return;}error.hidden=true;setPending(true);try{var response=await fetch(window.location.href,{method:"POST",credentials:"same-origin",headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({request:root.dataset.requestToken,provider:"google",google_id_token:result.credential,nonce_token:root.dataset.googleNonce})});if(!response.ok){throw new Error("login rejected");}var payload=await response.json();if(!payload.next){throw new Error("login continuation missing");}window.location.replace(payload.next);}catch(_failure){setPending(false);error.hidden=false;}}});google.accounts.id.renderButton(document.getElementById("google-login"),{theme:"outline",size:"large",width:320});});</script>{{end}}{{if and .GoogleClientID .PasswordLogin}}<p class="separator">or</p>{{end}}{{if .PasswordLogin}}<form method="post"><input type="hidden" name="request" value="{{.RequestToken}}"><input type="hidden" name="provider" value="password"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">Continue</button></form>{{end}}</div></main></body></html>{{define "style"}}:root{color-scheme:dark}body{margin:0;background:#111;color:#eee;font:16px system-ui}main{max-width:30rem;margin:10vh auto;padding:2rem;background:#1b1b1b;border:1px solid #444;border-radius:12px}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;width:100%;padding:.75rem;margin-top:.35rem;background:#242424;color:#fff;border:1px solid #666;border-radius:6px}button{background:#2765d7;border:0;font-weight:700}.error{color:#ff9b9b}.separator{text-align:center;color:#aaa}#google-login{display:flex;justify-content:center;margin:1.25rem 0}{{end}}`))
+var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Log in to TAuth</title><style>{{template "style"}}</style>{{if .GoogleClientID}}<script src="https://accounts.google.com/gsi/client" async defer></script>{{end}}</head><body data-request-token="{{.RequestToken}}" data-google-client-id="{{.GoogleClientID}}" data-google-nonce="{{.GoogleNonce}}"><main><h1>Log in</h1><p><strong>{{.ClientName}}</strong> is requesting access to {{.ResourceName}}.</p>{{if .ErrorMessage}}<p role="alert" class="error">{{.ErrorMessage}}</p>{{end}}<p id="login-status" role="status" hidden></p><div id="login-controls">{{if .AppleURL}}<p><a href="{{.AppleURL}}">Continue with Apple</a></p>{{end}}{{if .GitHubURL}}<p><a href="{{.GitHubURL}}">Continue with GitHub</a></p>{{end}}{{if .GoogleClientID}}<div id="google-login"></div><p id="google-error" role="alert" class="error" hidden>Google authentication was not accepted.</p><script nonce="{{.ScriptNonce}}">window.addEventListener("load",function(){var root=document.body;var error=document.getElementById("google-error");var controls=document.getElementById("login-controls");var heading=document.querySelector("h1");var status=document.getElementById("login-status");var busy=false;function setPending(pending){busy=pending;controls.hidden=pending;heading.textContent=pending?"Signing in…":"Log in";status.textContent=pending?"Please wait while we sign you in.":"";status.hidden=!pending;document.querySelector("main").setAttribute("aria-busy",String(pending));}if(!window.google||!google.accounts||!google.accounts.id){error.hidden=false;return;}google.accounts.id.initialize({client_id:root.dataset.googleClientId,nonce:root.dataset.googleNonce,callback:async function(result){if(busy){return;}error.hidden=true;setPending(true);try{var response=await fetch(window.location.href,{method:"POST",credentials:"same-origin",headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({request:root.dataset.requestToken,provider:"google",google_id_token:result.credential,nonce_token:root.dataset.googleNonce})});if(!response.ok){throw new Error("login rejected");}var payload=await response.json();if(!payload.next){throw new Error("login continuation missing");}window.location.replace(payload.next);}catch(_failure){setPending(false);error.hidden=false;}}});google.accounts.id.renderButton(document.getElementById("google-login"),{theme:"outline",size:"large",width:320});});</script>{{end}}{{if and .GoogleClientID .PasswordLogin}}<p class="separator">or</p>{{end}}{{if .PasswordLogin}}<form method="post"><input type="hidden" name="request" value="{{.RequestToken}}"><input type="hidden" name="provider" value="password"><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">Continue</button></form>{{end}}</div></main></body></html>{{define "style"}}:root{color-scheme:dark}body{margin:0;background:#111;color:#eee;font:16px system-ui}main{max-width:30rem;margin:10vh auto;padding:2rem;background:#1b1b1b;border:1px solid #444;border-radius:12px}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;width:100%;padding:.75rem;margin-top:.35rem;background:#242424;color:#fff;border:1px solid #666;border-radius:6px}button{background:#2765d7;border:0;font-weight:700}.error{color:#ff9b9b}.separator{text-align:center;color:#aaa}#google-login{display:flex;justify-content:center;margin:1.25rem 0}{{end}}`))
 
 var consentPage = template.Must(template.New("consent").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Authorize access</title><style>{{template "style"}}</style></head><body><main><h1>Authorize access</h1><p><strong>{{.ClientName}}</strong> wants to access <strong>{{.ResourceName}}</strong>.</p><p class="meta">Client: {{.ClientID}}<br>Return host: {{.RedirectHost}}</p>{{if .Loopback}}<p role="note" class="warning">This client returns to an application on this device.</p>{{end}}<h2>Permissions</h2>{{if .IdentityDisclosure}}<p>This resource receives your verified GitHub user ID. This permission does not grant GitHub repository access.</p>{{end}}<ul>{{range .Scopes}}<li><strong>{{.Name}}</strong><br><span>{{.Description}}</span></li>{{end}}</ul><form method="post"><input type="hidden" name="request" value="{{.RequestToken}}"><div class="actions"><button name="decision" value="deny" class="secondary">Deny</button><button name="decision" value="approve">Approve</button></div></form><p id="consent-status" role="status" hidden></p><script nonce="{{.ScriptNonce}}">(function(){var form=document.querySelector("form");var pending=false;form.addEventListener("submit",function(event){if(pending||!event.submitter){event.preventDefault();return;}pending=true;var decision=document.createElement("input");decision.type="hidden";decision.name=event.submitter.name;decision.value=event.submitter.value;form.appendChild(decision);form.querySelectorAll("button").forEach(function(button){button.disabled=true;});form.setAttribute("aria-busy","true");var status=document.getElementById("consent-status");status.textContent=decision.value==="approve"?"Connecting…":"Cancelling…";status.hidden=false;});})();</script></main></body></html>{{define "style"}}:root{color-scheme:dark}body{margin:0;background:#111;color:#eee;font:16px system-ui}main{max-width:36rem;margin:8vh auto;padding:2rem;background:#1b1b1b;border:1px solid #444;border-radius:12px}.meta{color:#aaa;overflow-wrap:anywhere}.warning{padding:.75rem;background:#392f12;border:1px solid #7b6321}li{margin:.8rem 0}li span{color:#bbb}.actions{display:flex;gap:.75rem;margin-top:1.5rem}button{flex:1;padding:.75rem;background:#2765d7;color:#fff;border:0;border-radius:6px;font-weight:700}button:disabled{opacity:.65;cursor:wait}.secondary{background:#333;border:1px solid #666}{{end}}`))

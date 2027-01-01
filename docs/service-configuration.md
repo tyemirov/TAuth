@@ -109,7 +109,8 @@ The [customer API example](../examples/tenant-app/README.md) requires the same c
 ## OAuth issuer and resource configuration
 
 Enable the issuer-level `oauth` block in service YAML and the tenant `oauth` block in its persisted configuration.
-The login page uses enabled Google, GitHub, and password providers.
+The login page uses enabled Google, Apple, GitHub, and password providers.
+It shows Apple only when `apple_oauth.redirect_uri` uses the [origin of the OAuth login page](usage.md#apple-sign-in-on-the-oauth-login-page).
 TAuth requires authorization code with PKCE `S256`, one RFC 8707 resource, exact scopes, and an accepted redirect URI.
 
 Registered native clients can declare a bounded loopback-port range.

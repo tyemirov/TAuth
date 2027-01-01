@@ -84,6 +84,16 @@ test-github-oauth:
 test-github-browser: install-browser
 	node --test tests/github*.test.js
 
+.PHONY: test-apple-oauth test-apple-oauth-browser test-apple-oauth-browser-server
+test-apple-oauth:
+	$(GO) test -race ./internal/authkit ./internal/oauthserver -run Apple -count=1
+
+test-apple-oauth-browser: install-browser
+	node --test tests/apple-oauth.browser.test.js
+
+test-apple-oauth-browser-server:
+	$(GO) test ./internal/oauthserver -run '^TestAppleOAuthBrowserFixture$$' -count=1 -timeout=5m -v
+
 .PHONY: test-github-browser-server test-github-oauth-browser-server
 test-github-oauth-browser-server:
 	$(GO) test ./internal/oauthserver -run '^TestGitHubOAuthBrowserFixture$$' -count=1 -timeout=5m -v

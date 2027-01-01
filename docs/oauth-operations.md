@@ -31,6 +31,25 @@ The LLM Proxy production change is pending. The `llm-proxy` tenant needs
    consent, and verify tenant discovery before and after refresh. A grant for
    the bare origin cannot authorize the new endpoint.
 
+## Apple sign-in on the OAuth login page
+
+A tenant with Apple sign-in needs no new TAuth field. Check these conditions for each
+tenant that authorizes MCP clients.
+
+1. Compare the origin of the tenant's `apple_oauth.redirect_uri` with the OAuth issuer.
+   Production uses `https://tauth-api.mprlab.com`, so the Apple return URL must be
+   `https://tauth-api.mprlab.com/auth/apple/callback`.
+2. If the origins match, verify that the tenant's Services ID at Apple has this return URL.
+   Website sign-in already uses it, so it needs no change.
+3. If the tenant uses a customer API origin for the return URL, the OAuth login page shows
+   no Apple control. A change of that origin also moves website sign-in.
+   Get the tenant owner's decision before a change.
+4. After deployment, start a fresh connection from an MCP client in a browser without a
+   TAuth session. Select **Continue with Apple** and approve consent. Verify that the client
+   gets the same account as the tenant website.
+
+Status as of 2027-01-01: pending. No production check has run.
+
 ## Fresh Google login and Codex callback
 
 Status as of 2026-12-02: pending; a qualifying live result has not been recorded.

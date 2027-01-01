@@ -38,7 +38,14 @@ func RedactLoginCallbackQuery() gin.HandlerFunc {
 	}
 }
 
-const loginFieldMaxBytes = 4096
+const (
+	// LoginErrorParameter names the query parameter that carries a browser sign-in error code.
+	LoginErrorParameter = "auth_error"
+	// LoginCancelled is the error code for a sign-in that the visitor canceled.
+	LoginCancelled = "cancelled"
+
+	loginFieldMaxBytes = 4096
+)
 
 func loginQueryValid(query url.Values, allowed ...string) bool {
 	return loginFieldsValid(query, loginFieldMaxBytes, allowed...)
@@ -93,7 +100,7 @@ const (
 	googleRedirect redirectProvider = "google"
 	appleRedirect  redirectProvider = "apple"
 
-	redirectCancelled = "cancelled"
+	redirectCancelled = LoginCancelled
 	redirectInvalid   = "invalid_state"
 	redirectFailed    = "sign_in_failed"
 )
@@ -219,7 +226,7 @@ func (provider redirectProvider) recoverFailure(response http.ResponseWriter, re
 }
 
 func redirectLoginError(response http.ResponseWriter, request *http.Request, origin, code string) {
-	http.Redirect(response, request, origin+"/?auth_error="+code, http.StatusSeeOther)
+	http.Redirect(response, request, origin+"/?"+LoginErrorParameter+"="+code, http.StatusSeeOther)
 }
 
 func providerFailureCode(providerError string) string {
