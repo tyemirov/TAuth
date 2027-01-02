@@ -247,7 +247,7 @@ Read the configuration ETag before each configuration PUT or activation POST.
 Read the tenant ETag before a metadata PATCH or suspension PATCH.
 A missing precondition returns `428`. A stale precondition returns `412`.
 Configuration PUT creates an immutable revision and applies it immediately to a tenant that is not suspended.
-It preserves imported provider and account fields outside the editable Google, origin, lifetime, and password policy settings.
+It preserves imported provider and account fields outside the editable Google, origin, lifetime, password policy, sign-in policy, and allowed users settings.
 A failed configuration update preserves the previous revision and runtime.
 Edits to a suspended tenant do not resume authentication.
 Session lifetimes range from one minute through one hour. Refresh lifetimes cannot exceed 90 days.
@@ -259,6 +259,16 @@ The `password_policy` object accepts `minimum_length` from zero through 1024 Uni
 An empty policy accepts any nonempty password exactly as entered. Omit `password_policy` from Configuration PUT to preserve it, or send `{}` to remove its requirements.
 The console owns this setting. TAuth preserves it when a provisioning contribution changes other configuration. A contribution containing a policy is invalid.
 The policy applies to password signup, invitation acceptance, recovery, changes, and linking. Existing passwords continue to authenticate after a policy change.
+
+### Allowed users
+
+To limit sign-in to specified emails, open **Configuration**, expand **Allowed users**, and turn on **Allow only listed emails to sign in**. Enter one email per line. The console saves a valid list when you leave the field, so a partial list does not end the access of other users. The section title shows who can sign in under the saved list.
+The console does not save an empty or incomplete list. To stop all sign-ins, use **Pause authentication**.
+When you turn the switch off, all emails can sign in.
+
+Configuration PUT accepts an optional `allowed_users` field. Omit it to keep the current list, send `null` to remove the list, or send `[]` to permit no one. TAuth stores emails in lowercase. It returns `422` with `management.allowed_users_invalid` for an invalid or duplicate email.
+An active list also applies to users who signed in before the change. See [existing access](service-configuration.md#existing-access-and-allowed_users).
+Deployments do not change the list. A [provisioning contribution](service-configuration.md#provisioning-contributions) cannot contain `allowed_users`.
 
 ### Sign-in availability
 
@@ -443,7 +453,7 @@ In a contribution, `account_management.return_challenge_tokens` can be omitted o
 The API rejects `true`, `null`, and other value types.
 The field has no native configuration or runtime representation. Challenge tokens remain available only through email delivery.
 Activation uses the shared management activation service without a DNS ownership prerequisite.
-Provisioning writes keep the stored `allowed_users` list unless the contribution [sets the field](service-configuration.md#provisioning-contributions).
+Provisioning writes keep the stored `allowed_users` list. A contribution that contains the field returns `422`.
 An identical generation and contribution retain the configuration revision.
 A changed contribution at the same generation fails. A console edit causes a revision conflict.
 A provisioning client cannot overwrite that edit or reactivate a suspended tenant.

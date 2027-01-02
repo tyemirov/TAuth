@@ -51,6 +51,10 @@ func mountAccountProfileRoute(group *gin.RouterGroup, registry TenantRegistry, a
 			writeAccountError(request, err)
 			return
 		}
+		if err := requireAllowedAccount(request.Request.Context(), registry.Config(tenantID), accounts, tenantID, profile); err != nil {
+			writeAccountError(request, err)
+			return
+		}
 		identities, err := accounts.AccountIdentities(request.Request.Context(), tenantID, profile.AccountID)
 		if err != nil {
 			writeAccountError(request, err)

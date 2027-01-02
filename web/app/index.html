@@ -455,6 +455,38 @@
                 </details>
               </section>
               <fieldset class="configuration-edits">
+                <details
+                  id="allowed-users-settings"
+                  class="configuration-group"
+                >
+                  <summary>
+                    Allowed users
+                    <span
+                      id="allowed-users-status"
+                      class="provider-status"
+                    ></span>
+                  </summary>
+                  <label class="check">
+                    <input id="restrict-users" type="checkbox" role="switch" />
+                    Allow only listed emails to sign in
+                  </label>
+                  <div id="allowed-users-list" hidden>
+                    <label for="allowed-users">Emails</label>
+                    <textarea
+                      id="allowed-users"
+                      rows="4"
+                      inputmode="email"
+                      autocomplete="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      aria-describedby="allowed-users-help"
+                    ></textarea>
+                    <p id="allowed-users-help" class="field-hint">
+                      One email per line. The list applies to every sign-in
+                      method. It saves when you leave this field.
+                    </p>
+                  </div>
+                </details>
                 <details id="session-settings" class="configuration-group">
                   <summary>Session settings</summary>
                   <div class="lifetime-fields">
