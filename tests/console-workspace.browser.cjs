@@ -4191,6 +4191,116 @@ test(
   },
 );
 
+test(
+  "tenant owners restrict sign-in to listed emails without locking everyone out",
+  { timeout: 60000 },
+  async (t) => {
+    const browser = await launchConsoleBrowser(t, [BACK_FORWARD_CACHE_OFF]);
+    const page = await browser.newPage();
+    const errors = [];
+    const writes = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      if (
+        request.method() === "PUT" &&
+        request.url().endsWith("/configuration")
+      )
+        writes.push(JSON.parse(request.postData()).allowed_users);
+      if (request.url().startsWith("https://accounts.google.com/"))
+        void request.respond({
+          status: 200,
+          contentType: "text/javascript",
+          body: googleScript,
+        });
+      else void request.continue();
+    });
+    await page.goto(process.env.TAUTH_CONSOLE_URL);
+    await page.waitForSelector("#fixture-google-login", { visible: true });
+    await page.locator("#console-header #fixture-google-login").click();
+    await page.waitForSelector("#workspace:not([hidden])");
+    await chooseApp(page, "fixture-app");
+    const open = async (id) => {
+      await page.waitForSelector(`[data-tenant="${id}"]`, { visible: true });
+      await clickTenant(page, id);
+      await page.waitForFunction(
+        (id) => document.getElementById("tenant-id").textContent === id,
+        {},
+        id,
+      );
+      await page.click('[data-section="configuration"]');
+      await page.$eval("#allowed-users-settings", (node) => {
+        node.open = true;
+      });
+    };
+    const text = (selector) =>
+      page.$eval(selector, (node) => node.textContent.trim());
+    const saved = async (count) => {
+      await page.waitForFunction(
+        () =>
+          document.getElementById("configuration").getAttribute("aria-busy") ===
+          "false",
+      );
+      assert.equal(writes.length, count);
+      return page.evaluate(async (api) => {
+        const response = await fetch(
+          `${api}/api/management/tenants/imported-browser/configuration`,
+          { credentials: "include" },
+        );
+        return (await response.json()).allowed_users;
+      }, process.env.TAUTH_CONSOLE_API);
+    };
+    const held = (message) =>
+      page.waitForFunction(
+        (message) =>
+          document
+            .getElementById("configuration-need")
+            .textContent.includes(message),
+        {},
+        message,
+      );
+    await open("imported-browser");
+    assert.equal(
+      await text("#allowed-users-status"),
+      "All emails can sign in.",
+    );
+    assert.equal(await page.$("#allowed-users-list:not([hidden])"), null);
+
+    await page.click("#restrict-users");
+    await held("at least one email");
+    await page.type("#allowed-users", "Owner@Example.com\nreader");
+    await held("Correct reader");
+    assert.deepEqual(writes, []);
+    await page.type("#allowed-users", "@example.com");
+    assert.deepEqual(await saved(1), [
+      "owner@example.com",
+      "reader@example.com",
+    ]);
+    assert.equal(
+      await text("#allowed-users-status"),
+      "Only 2 listed emails can sign in.",
+    );
+
+    await open("unnamed-browser");
+    assert.equal(
+      await text("#allowed-users-status"),
+      "All emails can sign in.",
+    );
+    await open("imported-browser");
+    assert.equal(
+      await page.$eval("#allowed-users", (node) => node.value),
+      "owner@example.com\nreader@example.com",
+    );
+    await page.click("#restrict-users");
+    assert.equal(await saved(2), null);
+    assert.equal(
+      await text("#allowed-users-status"),
+      "All emails can sign in.",
+    );
+    assert.deepEqual(errors, []);
+  },
+);
+
 async function operator(resource, body) {
   return new Promise((resolve, reject) => {
     const request = https.request(

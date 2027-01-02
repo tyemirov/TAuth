@@ -12,7 +12,7 @@ async function requirements() {
 const stored = {
   google_web_client_id: 'app.apps.googleusercontent.com', frontend_origins: ['https://app.example.com'], api_base_url: 'https://api.example.com',
   local_development: false, session_ttl: '15m', refresh_ttl: '720h', google_sign_in: true, apple_sign_in: false, password_sign_in: false,
-  password_policy: { minimum_length: 0, require_character_mix: false },
+  password_policy: { minimum_length: 0, require_character_mix: false }, allowed_users: null,
 };
 const noFacts = { appleConfigured: false, appleNeedsOrigin: false, nativeGoogleConfigured: false, googleRedirectConfigured: false, invitationURL: '', resetURL: '' };
 
@@ -68,6 +68,7 @@ test('Configuration names the field that an edit still needs', async () => {
     ['google-client', { google_web_client_id: '' }],
     ['password-minimum-length', { password_policy: { minimum_length: NaN, require_character_mix: false } }],
     ['password-minimum-length', { password_policy: { minimum_length: 1025, require_character_mix: false } }],
+    ['allowed-users', { allowed_users: [] }], ['allowed-users', { allowed_users: ['owner@example.com', 'owner'] }],
     ['session-ttl', { session_ttl: '61m' }], ['session-ttl', { session_ttl: '' }],
     ['refresh-ttl', { refresh_ttl: '10m' }], ['refresh-ttl', { refresh_ttl: '2161h' }], ['refresh-ttl', { refresh_ttl: '' }],
   ])) assert.equal(need(change, facts)?.field, field, JSON.stringify(change));
@@ -75,6 +76,22 @@ test('Configuration names the field that an edit still needs', async () => {
   // An origin that TAuth already accepted does not block an unrelated edit.
   const provisioned = { ...stored, frontend_origins: ['http://legacy'], api_base_url: 'http://legacy-api' };
   assert.equal(configurationNeed({ ...provisioned, session_ttl: '20m' }, provisioned, noFacts, false), null);
+});
+
+test('the allowed users list never locks everyone out by accident', async () => {
+  const { allowedUsersNeed, allowedUsersSummary } = await requirements();
+  for (const [emails, saved] of /** @type {[string[]|null,string[]|null][]} */ ([
+    [null, null], [null, ['owner@example.com']], [['owner@example.com', 'first.last+tag@mail.example.com'], null],
+    // A deployment can store an empty list or an address without a public domain.
+    [[], []], [['owner@intranet', 'owner@example.com'], ['owner@intranet']],
+  ])) assert.equal(allowedUsersNeed(emails, saved), '', JSON.stringify(emails));
+  for (const saved of [null, ['owner@example.com']]) assert.match(allowedUsersNeed([], saved), /at least one email/);
+  for (const email of ['owner', 'owner@', '@example.com', 'owner@example', 'a@example.com, b@example.com', 'Owner <owner@example.com>'])
+    assert.match(allowedUsersNeed([email], null), /one complete email address per line/, email);
+  assert.equal(allowedUsersSummary(null), 'All emails can sign in.');
+  assert.equal(allowedUsersSummary([]), 'No one can sign in.');
+  assert.equal(allowedUsersSummary(['owner@example.com']), 'Only 1 listed email can sign in.');
+  assert.equal(allowedUsersSummary(['a@example.com', 'b@example.com']), 'Only 2 listed emails can sign in.');
 });
 
 test('a sign-in switch that cannot change explains why', async () => {
