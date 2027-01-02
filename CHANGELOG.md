@@ -13,6 +13,7 @@
 - `make up` serves the local console and API over HTTPS at the same ports. It creates the certificate and prints the path of the authority to trust.
 
 ### Features
+- Added `oauth` settings to the tenant provider API. Owners and scoped credentials can add an MCP endpoint to a tenant without a change to its other sign-in settings.
 - Added an **Allowed users** editor to the tenant console and the `allowed_users` field to the owner configuration API. Owners can limit sign-in to listed emails.
 - Added Apple sign-in to the OAuth login page for tenants whose Apple return URL uses the login page origin. The token subject is the website user ID.
 - Added the optional `X-TAuth-Expected-User` request header for `/auth/account` and `/auth/account/*`. TAuth returns `412` with `expected_user_mismatch` and changes no account when the session belongs to another user. The `tauth.js` password change, unlink, and disable helpers send the displayed user ID.

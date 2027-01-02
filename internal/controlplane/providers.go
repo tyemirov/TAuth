@@ -23,6 +23,7 @@ type providerPatch struct {
 	Apple               *appleProviderPatch               `json:"apple"`
 	EmailDelivery       *emailDeliveryPatch               `json:"email_delivery"`
 	Password            *passwordProviderPatch            `json:"password"`
+	OAuth               *oauthProviderPatch               `json:"oauth"`
 }
 type googleWebProviderPatch struct {
 	ClientID     string `json:"client_id"`
@@ -90,6 +91,7 @@ type providerView struct {
 	Apple               appleProviderView     `json:"apple"`
 	EmailDelivery       emailDeliveryView     `json:"email_delivery"`
 	Password            passwordProviderView  `json:"password"`
+	OAuth               oauthProviderView     `json:"oauth"`
 }
 
 func googleWebRedirectURI(customerAPIOrigin string) string {
@@ -162,6 +164,7 @@ func publicProviders(file tenants.FileTenant, revision int64, customerAPIOrigin,
 			AccountManagementEnabled: bool(file.AccountManagement.Enabled),
 			RecoveryEnabled:          bool(file.AccountManagement.PasswordRecoveryEnabled),
 		},
+		OAuth: publicOAuth(file.OAuth),
 	}
 }
 func providerAppScope(ctx *gin.Context, tenant tenantRecord) error {
@@ -219,6 +222,7 @@ func providerConfigurationJSON(file tenants.FileTenant) ([]byte, error) {
 	if len(file.AppleOAuth.AndroidRedirectURIs) == 0 {
 		file.AppleOAuth.AndroidRedirectURIs = nil
 	}
+	file.OAuth = comparableOAuth(file.OAuth)
 	return json.Marshal(file)
 }
 func (store *Store) writeProviders(ctx *gin.Context, owner, id, keySetupURL string, data []byte) (resourceResult, error) {
@@ -345,6 +349,12 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id, keySetupURL stri
 			if field.input != nil {
 				*field.target = strings.TrimSpace(*field.input)
 			}
+		}
+	}
+	if patch.OAuth != nil {
+		patch.OAuth.apply(&file.OAuth)
+		if !bool(file.GitHubOAuth.Enabled) && requiresGitHubIdentity(file.OAuth) {
+			return resourceResult{}, failure(422, "provider_configuration_invalid")
 		}
 	}
 	if _, err = tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{file}}); err != nil {

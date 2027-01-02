@@ -26,8 +26,8 @@ type llmProxyProvisioning struct {
 	auth         []string
 }
 
-// withLLMProxyProvisioning runs the service with the published client metadata responses.
-func withLLMProxyProvisioning(t *testing.T, scenario func(*llmProxyProvisioning)) {
+// withOAuthManagementService runs the OAuth issuer with the published client metadata responses.
+func withOAuthManagementService(t *testing.T, scenario func(consoleHTTP)) {
 	t.Helper()
 	t.Setenv("TAUTH_PINGWIN_ADDRESS", testconfig.EmailDelivery.ServerAddress)
 	t.Setenv("TAUTH_PINGWIN_KEY_SETUP_URL", managementKeySetupURL)
@@ -41,7 +41,15 @@ func withLLMProxyProvisioning(t *testing.T, scenario func(*llmProxyProvisioning)
 		t.Fatal(err)
 	}
 	service.Server.DatabaseURL = ""
-	config := testconfig.Prepare(t, *service)
+	withPreparedManagementService(t, testconfig.Prepare(t, *service), consoleGoogleValidator{}, func(owner consoleHTTP) {
+		owner.request("PUT", controlplane.OwnerPath, nil, 201)
+		scenario(owner)
+	})
+}
+
+// withLLMProxyProvisioning creates the LLM Proxy tenant through a scoped provisioning credential.
+func withLLMProxyProvisioning(t *testing.T, scenario func(*llmProxyProvisioning)) {
+	t.Helper()
 	payload, err := os.ReadFile("../../tests/fixtures/provisioning/llm-proxy.json")
 	if err != nil {
 		t.Fatal(err)
@@ -50,8 +58,7 @@ func withLLMProxyProvisioning(t *testing.T, scenario func(*llmProxyProvisioning)
 	if err := json.Unmarshal(payload, &contribution); err != nil {
 		t.Fatal(err)
 	}
-	withPreparedManagementService(t, config, consoleGoogleValidator{}, func(owner consoleHTTP) {
-		owner.request("PUT", controlplane.OwnerPath, nil, 201)
+	withOAuthManagementService(t, func(owner consoleHTTP) {
 		credential, _ := owner.request("POST", controlplane.CredentialsPath, map[string]any{
 			"app_id": owner.fixtureApp(), "name": "Resource provisioning", "operations": []string{"read", "configure", "activate"},
 			"tenant_ids": []string{}, "allow_create": true,

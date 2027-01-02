@@ -5,6 +5,11 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [ ] [B175] (P1) Keep the Android Credential Manager flow in provisioning contributions
+  `nativeClientResource` in `internal/deploymentconfig/contribution.go` has no `acquisition_flow`. A contribution for a tenant with `google_credential_manager` changes that client to `authorization_code` without an error, so the Android app can no longer use Credential Manager. The new provisioning binding also prevents a correction through the provider resource.
+  Requirements: Let a contribution set the flow. Do not change the flow of an existing client without an explicit value.
+  Evidence: On v2.2.54, `ResolveContribution` accepted an Android client without redirects and returned an empty flow.
+
 - [x] [B174] (P1) Keep the sign-in restriction in provisioning contributions
   A new contribution for a tenant with a stored `allowed_users` list removed that list, so all emails could sign in.
   Requirements: Keep the stored list for each contribution. Let only the owner configuration change the list.
@@ -199,6 +204,86 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files: `internal/authkit` stores, `structured_subquery.go`, and their tests; the `internal/controlplane` models, `store.go`, `schema_order_test.go`, and deleted `schema.go`, `email_transport_bridge.go`, and `retention_audit.go`; `cmd/server/main.go`, `console.go`, and `management_test.go`; deleted `cmd/retentionaudit`; `deployment/migrations`; `Makefile`; `.mprlab/deploy/resources.yml`; `.mprlab/TENANT-CONSOLE.md`; `.mprlab/TERMINOLOGY.md`; `ARCHITECTURE.md`; and `docs/deployment.md`, `docs/application-subjects.md`, `docs/account-lifecycle.md`, and `docs/tenant-console-operations.md`.
 
 ## Improvements
+
+- [ ] [I252] Revoke the grants of an MCP endpoint when an activation adds or removes it
+  Goal:
+  After an owner removes an MCP endpoint, a user must sign in and consent again before a client can use that endpoint.
+
+  Evidence:
+  - Activation of a revision without an OAuth resource leaves its consents and refresh tokens valid in the database. Only tenant suspension calls `RevokeTenantGrants`.
+  - While the endpoint is removed, a refresh fails with `invalid_target`. If the same tenant adds the endpoint again, an old refresh token works until it expires. The refresh token lifetime can be 90 days.
+  - `docs/oauth-operations.md` gives `{"oauth": {"enabled": false}}` as the procedure to remove MCP access.
+  - This defect was found by source review. No test reproduces it yet.
+
+  Requirements:
+  - Write a failing test that reproduces the defect before the fix.
+  - In `activate` and `publishConfiguration`, compare the OAuth resources of the previous active revision with those of the new revision. Revoke the grants of each resource that the activation adds or removes.
+  - Revoke consents and refresh tokens, and delete unused authorization codes, for that tenant and resource only.
+  - Revoke in the transaction that changes the active revision, and only after the new runtime builds successfully. A failed activation revokes nothing.
+  - Revoke also when a resource is added. A request on the old configuration can save a grant after the removal.
+  - Keep the grants of a resource that is in both revisions. A changed resource URL is a removal and an addition.
+  - Document that issued access tokens stay valid until they expire, for 15 minutes at most.
+  - Exclude removed scopes. TAuth revokes a grant with a removed scope at its next use, but an unused grant works again if the scope returns.
+
+  Validation:
+  - HTTP tests remove an endpoint, add it again, and verify that the old refresh token is refused and that authorization asks for consent. They cover the provider resource and provisioning contributions.
+  - A test saves a grant after the removal and verifies that the next addition revokes it.
+  - Tests verify that a retained resource keeps its grants, that other tenants keep theirs, and that a failed activation revokes nothing.
+
+- [x] [I251] Require the tenant ID in the OAuth validator configuration
+  Goal:
+  A protected resource accepts access tokens from its own tenant only.
+
+  Evidence:
+  - All tenants share one issuer. `pkg/oauthvalidator` checks the issuer, audience, and scopes, but it checks only that the `tenant_id` claim is not empty. `Config` has no tenant ID.
+  - If another tenant claims the URL of a protected resource, the validator accepts the tokens that this tenant issues for it.
+
+  Requirements:
+  - Add a required `TenantID` to `oauthvalidator.Config`. Return `ErrInvalidConfig` when it is empty.
+  - Return `ErrInvalidToken` when the `tenant_id` claim is different from the configured tenant ID.
+  - Do not add an optional mode or a compatibility path. This is a breaking change to the Go API, and each protected resource must set its tenant ID when it updates TAuth.
+
+  Deliverables:
+  - The validator change, with updates to `pkg/oauthvalidator/README.md`, `ARCHITECTURE.md`, and `CHANGELOG.md`. The changelog identifies the breaking change.
+
+  Validation:
+  - Unit tests cover an empty tenant ID, a matching tenant, and a token from another tenant with the correct issuer, audience, and scopes.
+  - The integration tests in `internal/oauthserver` validate issued tokens with the configured tenant ID.
+  - `make test-oauth-validator` and `make lint` pass.
+
+  Resolution: I250 replaces this issue. With one issuer per tenant, the exact issuer match in `pkg/oauthvalidator` rejects the tokens of other tenants. The validator did not change, so the defect remains until I250 is completed.
+
+- [ ] [I250] Give each tenant its own OAuth issuer
+  Goal:
+  Each tenant has its own OAuth issuer, so a tenant that registers the MCP endpoint URL of another operator gets no usable authority over that endpoint.
+
+  Evidence:
+  - All tenants share one issuer. TAuth checks a resource identifier only for its format and for uniqueness among active tenants. The first tenant that activates a URL owns it, and the activation of the real operator then fails with `422`.
+  - Authorization requests for a claimed URL go to the login of the wrong tenant. The access tokens have the issuer and audience that the real endpoint accepts.
+  - This defect was found by source review. No test reproduces it yet.
+  - `pkg/oauthvalidator` already requires an exact issuer match. `internal/appconfig/oauth.go` rejects an issuer with a path.
+  - WorkOS AuthKit and Amazon Cognito give each customer environment or user pool its own issuer. RFC 8414 permits an issuer with a path for multi-tenant hosting, and the MCP specification defines its discovery.
+
+  Decision:
+  - Use one issuer per tenant instead of a DNS proof of hostname control. Owners then publish no DNS record, and TAuth checks none.
+  - This issue replaces I251. An exact issuer match rejects the tokens of other tenants without a change to the Go API.
+  - Use the tenant ID in the issuer path, because it does not change while the tenant exists.
+  - Keep the login page, the consent page, and the JWKS shared by all tenants. The Google, Apple, and GitHub callback addresses then stay the same.
+
+  Requirements:
+  - First, test a prototype issuer with a path, `https://<auth-host>/<tenant-id>`, with Claude Code and Codex. If one of them cannot complete discovery and authorization, stop and request a decision.
+  - Publish RFC 8414 metadata for each tenant issuer at `/.well-known/oauth-authorization-server/<tenant-id>`. Include only the scopes of that tenant.
+  - Bind authorization, token, and revocation requests to the tenant of the issuer. Find a resource only in that tenant.
+  - Use the tenant issuer in the `iss` claim of access tokens and in the `iss` parameter of authorization responses.
+  - Permit different tenants to register the same resource identifier. Keep the identifier unique in one tenant.
+  - Remove the shared issuer. Do not keep a fallback or a compatibility route for it.
+  - Document the changes that each protected resource must make: the issuer that it advertises and the issuer that it validates. State that users must connect their clients again.
+
+  Validation:
+  - HTTP tests register the same resource in two tenants. They verify that each issuer starts the login of its own tenant, and that a validator for one issuer rejects the tokens of the other.
+  - HTTP tests verify that an authorization code or a refresh token of one tenant fails at the token endpoint of another tenant.
+  - HTTP tests verify the metadata of each tenant issuer, and that the shared issuer metadata is not available.
+  - Discovery and authorization tests cover the published Claude Code and Codex client documents.
 
 - [x] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
   TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. `/oauth/authorize` and the consent page accept the session cookie of this user without a check of the list, so the user can also authorize a new OAuth client. The owner must suspend and activate the tenant to end this access.
@@ -624,6 +709,14 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Provide a CLI command that reads `config.yaml` and prints a focused, actionable report (and stable error codes) for common “can’t authenticate” issues: origin not configured/unknown, ambiguous origins requiring tenant override, CORS allowlist missing the frontend origin, cookie scope collisions, cookie_domain/localhost pitfalls, missing/incorrect `enable_tenant_header_override` for shared-origin clients, and JWT validation parameters to sync with downstream services (issuer, session cookie name, tenant signing key fingerprints). Include a dedicated check/hint for issuer mismatch with common downstream validators (e.g. expecting `mprlab-auth` vs TAuth issuer `tauth`).
 
 ## Features
+
+- [x] [F034] (P1) Add an MCP endpoint to a tenant without a complete contribution
+  Only a provisioning contribution could set a tenant's OAuth resource. A contribution replaces all sign-in settings, needs every private value, and cannot contain the Credential Manager flow (B175). The NameSignal MCP endpoint was live, but TAuth rejected each connection with `invalid_target`.
+  Requirements: Change the OAuth lifetimes, client metadata setting, and resources through the provider resource. Keep all other tenant settings. Keep registered clients and GitHub credential keys, and do not disclose the keys. Create a draft that needs activation.
+  Resolution: `PATCH /api/management/tenants/{tenant_id}/configuration/providers` accepts `oauth`, and `GET` returns the public OAuth settings. `enabled: false` removes the settings. A tenant with a provisioning binding still returns `409`.
+  Validation: HTTP tests use a tenant with Google web, iOS, Android Credential Manager, Apple, password, email, and allowlist settings. They compare the complete stored tenant before and after activation, and send Claude Code and Codex authorization requests. They also cover rejected settings, unchanged requests, removal, registered clients, and GitHub keys.
+  Remaining: The release, the deployment, and the NameSignal activation are production operations.
+  Changed files: `internal/controlplane/providers_oauth.go`, `internal/controlplane/providers.go`, `cmd/server/providers_oauth_test.go`, `cmd/server/provisioning_oauth_test.go`, `docs/openapi.yaml`, `docs/oauth-operations.md`, `docs/tenant-console-operations.md`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
 
 - [x] [F033] (P2) {B174} Edit the `allowed_users` list in the tenant console
   An owner could not see or change the list in the console.

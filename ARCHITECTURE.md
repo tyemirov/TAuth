@@ -107,7 +107,7 @@ The access cookie authenticates `/me` and downstream protected routes. When `/au
 9. Helper functions set `app_session` (path `/`) and `app_refresh` (path `/auth`) cookies with `HttpOnly`, `Secure`, and configured SameSite attributes.
 10. The JSON response mirrors key profile fields (including `avatar_url`) so the browser helper can hydrate UI state.
 
-The owner-scoped `GET/PATCH /api/management/tenants/{tenant_id}/configuration/providers` resource loads the current decrypted tenant configuration and updates the selected Google, Apple, password, or email-delivery fields. It uses the shared authorization, mutation transaction, immutable revision, and activation services. Keys are write-only. Reads expose presence booleans. Provider patches create drafts for both console and scoped bearer callers. Contribution bindings and unrelated pending drafts prevent a competing writer. The [provider procedure](docs/tenant-console-operations.md#native-providers-and-email-delivery) defines preconditions, omission semantics, and activation.
+The owner-scoped `GET/PATCH /api/management/tenants/{tenant_id}/configuration/providers` resource loads the current decrypted tenant configuration and updates the selected Google, Apple, password, email-delivery, or OAuth fields. It uses the shared authorization, mutation transaction, immutable revision, and activation services. Keys are write-only. Reads expose presence booleans. Provider patches create drafts for both console and scoped bearer callers. Contribution bindings and unrelated pending drafts prevent a competing writer. The [provider procedure](docs/tenant-console-operations.md#native-providers-and-email-delivery) defines preconditions, omission semantics, and activation.
 
 #### Google web redirect
 

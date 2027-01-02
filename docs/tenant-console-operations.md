@@ -306,7 +306,7 @@ The view reports `client_secret_configured`. Repeat the draft and activation ste
 
 ### Native providers and email delivery
 
-Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read the latest provider revision and configuration ETag. The resource returns public [Google web settings](#google-web-redirects), effective native Google audiences, and public Apple, password, and email-delivery settings. Apple and email keys appear only as `key_configured` booleans.
+Use `GET /api/management/tenants/{tenant_id}/configuration/providers` to read the latest provider revision and configuration ETag. The resource returns public [Google web settings](#google-web-redirects), effective native Google audiences, and public Apple, password, email-delivery, and OAuth settings. Apple and email keys appear only as `key_configured` booleans.
 
 Send `PATCH` to the same resource with `If-Match` and the fields to change. Console sessions require the exact console Origin and `X-TAuth-CSRF: 1`. Provisioning bearer credentials require the current owner, App, tenant grant, and `configure` operation; reads require `read`. Bearer requests carry their authorization header without browser Origin or cookies. Credentials are checked again inside the shared mutation transaction.
 
@@ -314,6 +314,7 @@ Send `PATCH` to the same resource with `If-Match` and the fields to change. Cons
 - `apple` accepts partial `enabled`, `client_id` (Services ID), `native_client_ids` (App IDs), `android_redirect_uris` (Android return addresses), `team_id`, `key_id`, and write-only `private_key` fields. The read-only `redirect_uri` is the derived Return URL. An Apple change without a customer API origin returns 409 `customer_api_configuration_required`. Omitted fields preserve stored values. Use the [owner sign-in switch](#sign-in-availability) to disable sign-in while keeping a configured Apple provider. TAuth owns the Apple network endpoints, scopes, and server-event settings.
 - `password` accepts `enabled`, `account_management_enabled` and `recovery_enabled` booleans. The last setting permits existing password users to recover access independently of full account management. It defaults to false. Full account management includes password recovery. Existing signup policy and configured user records are retained.
 - `email_delivery` accepts a write-only `api_key` and public challenge URLs including `password_invitation_url`. Omit the key to retain it. The service configuration owns the Pingwin address and deadlines, and a request that names them returns `400`. The view reports `key_configured` and, when the operator configures it, the `key_setup_url` page where owners create a Pingwin API key.
+- `oauth` authorizes OAuth clients, such as MCP clients, for the tenant's protected resources. It accepts `enabled`, the three lifetimes, `allow_client_metadata_documents`, and `resources`. Use the [MCP endpoint procedure](oauth-operations.md#add-an-mcp-endpoint-to-a-tenant).
 
 Unknown fields and explicit `null` values return `400`. Empty keys and invalid canonical tenant settings return `422`. Error responses, audit events, and retry receipts contain no key material.
 
