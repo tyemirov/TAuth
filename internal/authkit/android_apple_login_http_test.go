@@ -80,7 +80,6 @@ func newAndroidAppleFixture(t *testing.T) *androidAppleFixture {
 	t.Cleanup(func() { ProvideClock(nil) })
 
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.TenantOrigins = []string{redirectOrigin}
 	config.AppleOAuth = AppleOAuthConfig{
 		Enabled: true, ClientID: "com.example.shop.web", NativeClientIDs: []string{"com.example.shop.ios"},
@@ -316,7 +315,6 @@ func TestAndroidAppleStartValidation(t *testing.T) {
 		{"repeated state", redirectAPI, func(query url.Values) { query.Add("state", androidClientState) }, 400, "invalid_request"},
 		{"web return", redirectAPI, func(query url.Values) { query.Set("return_to", redirectDestination) }, 400, "invalid_request"},
 		{"other host", "https://other.example.com", func(url.Values) {}, 400, "invalid_callback_origin"},
-		{"insecure host", "http://api.example.com", func(url.Values) {}, 400, "https_required"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			query := androidStartQuery()

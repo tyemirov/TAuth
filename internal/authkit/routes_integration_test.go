@@ -172,7 +172,6 @@ func newTestServerConfig() ServerConfig {
 		RefreshTTL:           15 * time.Minute,
 		NonceTTL:             5 * time.Minute,
 		SameSiteMode:         http.SameSiteStrictMode,
-		AllowInsecureHTTP:    true,
 	}
 }
 
@@ -275,14 +274,14 @@ func TestAuthLifecycle(t *testing.T) {
 	if _, ok := cookies[config.SessionCookieName]; !ok {
 		t.Fatalf("missing session cookie")
 	}
-	if session := cookies[config.SessionCookieName]; session.Secure {
-		t.Fatalf("expected insecure session cookie when AllowInsecureHTTP=true")
+	if session := cookies[config.SessionCookieName]; !session.Secure {
+		t.Fatalf("expected secure session cookie")
 	}
 	if _, ok := cookies[config.RefreshCookieName]; !ok {
 		t.Fatalf("missing refresh cookie")
 	}
-	if refresh := cookies[config.RefreshCookieName]; refresh.Secure {
-		t.Fatalf("expected insecure refresh cookie when AllowInsecureHTTP=true")
+	if refresh := cookies[config.RefreshCookieName]; !refresh.Secure {
+		t.Fatalf("expected secure refresh cookie")
 	}
 
 	if tenantProfiles, exists := userStore.profiles[config.TenantID]; !exists {
@@ -1055,79 +1054,6 @@ func TestNativeGoogleLoginReturnsNotFoundWhenClientMissing(t *testing.T) {
 	}
 }
 
-func TestAuthGoogleRequiresHTTPS(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	payload := &idtoken.Payload{Claims: map[string]interface{}{
-		"iss":            "https://accounts.google.com",
-		"sub":            "sub-https",
-		"email":          "https@example.com",
-		"email_verified": true,
-		"name":           "Secure",
-		"picture":        "https://example.com/avatar.png",
-		"nonce":          "",
-	}}
-	restoreValidator := withValidatorFactory(t, func(ctx context.Context) (GoogleTokenValidator, error) {
-		return &fakeGoogleValidator{
-			results: map[string]validatorResult{
-				"valid-token": {
-					payload:          payload,
-					expectedAudience: "client-id",
-				},
-			},
-		}, nil
-	})
-	defer restoreValidator()
-
-	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
-	registry := singleTenantRegistry(config)
-	userStore := newTestUserStore()
-	refreshStore := NewMemoryRefreshTokenStore()
-
-	router := gin.New()
-	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-
-	plainBody := prepareLoginBody(t, router, payload, "valid-token")
-	plainRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(plainBody))
-	plainRequest.Header.Set("Content-Type", "application/json")
-	plainResponse := httptest.NewRecorder()
-	router.ServeHTTP(plainResponse, plainRequest)
-	if plainResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected https_required rejection, got %d", plainResponse.Code)
-	}
-
-	forwardedBody := prepareLoginBody(t, router, payload, "valid-token")
-	forwardedRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(forwardedBody))
-	forwardedRequest.Header.Set("Content-Type", "application/json")
-	forwardedRequest.Header.Set("X-Forwarded-Proto", "https")
-	forwardedResponse := httptest.NewRecorder()
-	router.ServeHTTP(forwardedResponse, forwardedRequest)
-	if forwardedResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 with forwarded https, got %d", forwardedResponse.Code)
-	}
-
-	forwardedHeaderBody := prepareLoginBody(t, router, payload, "valid-token")
-	forwardedHeaderRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(forwardedHeaderBody))
-	forwardedHeaderRequest.Header.Set("Content-Type", "application/json")
-	forwardedHeaderRequest.Header.Set("Forwarded", "proto=https;host=example.com")
-	forwardedHeaderResponse := httptest.NewRecorder()
-	router.ServeHTTP(forwardedHeaderResponse, forwardedHeaderRequest)
-	if forwardedHeaderResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 with Forwarded https, got %d", forwardedHeaderResponse.Code)
-	}
-
-	localhostBody := prepareLoginBody(t, router, payload, "valid-token")
-	localhostRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(localhostBody))
-	localhostRequest.Header.Set("Content-Type", "application/json")
-	localhostRequest.Host = "localhost:8080"
-	localhostResponse := httptest.NewRecorder()
-	router.ServeHTTP(localhostResponse, localhostRequest)
-	if localhostResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for localhost override, got %d", localhostResponse.Code)
-	}
-}
-
 func TestAuthCookiesSecureWhenHTTPSOnly(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -1153,7 +1079,6 @@ func TestAuthCookiesSecureWhenHTTPSOnly(t *testing.T) {
 	defer restoreValidator()
 
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.SameSiteMode = http.SameSiteNoneMode
 	registry := singleTenantRegistry(config)
 	userStore := newTestUserStore()
@@ -1178,14 +1103,14 @@ func TestAuthCookiesSecureWhenHTTPSOnly(t *testing.T) {
 		t.Fatalf("missing session cookie")
 	}
 	if !session.Secure {
-		t.Fatalf("expected secure session cookie when AllowInsecureHTTP=false")
+		t.Fatalf("expected secure session cookie")
 	}
 	refresh, ok := cookies[config.RefreshCookieName]
 	if !ok {
 		t.Fatalf("missing refresh cookie")
 	}
 	if !refresh.Secure {
-		t.Fatalf("expected secure refresh cookie when AllowInsecureHTTP=false")
+		t.Fatalf("expected secure refresh cookie")
 	}
 }
 

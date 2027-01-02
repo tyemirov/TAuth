@@ -65,7 +65,6 @@ type Tenant struct {
 	sessionTTL           time.Duration
 	refreshTTL           time.Duration
 	nonceTTL             time.Duration
-	allowInsecureHTTP    bool
 	requireTenantHeader  bool
 }
 
@@ -779,11 +778,6 @@ func (tenant Tenant) NonceTTL() time.Duration {
 	return tenant.nonceTTL
 }
 
-// AllowInsecureHTTP indicates whether a tenant tolerates HTTP for development.
-func (tenant Tenant) AllowInsecureHTTP() bool {
-	return tenant.allowInsecureHTTP
-}
-
 func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	tenantID, idErr := parseTenantID(raw.ID)
 	if idErr != nil {
@@ -801,8 +795,7 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 	if nativeGoogleClientErr != nil {
 		return Tenant{}, nil, nativeGoogleClientErr
 	}
-	allowInsecureHTTP := bool(raw.AllowInsecureHTTP)
-	appleOAuth, appleOAuthErr := parseAppleOAuth(raw.AppleOAuth, tenantID, allowInsecureHTTP)
+	appleOAuth, appleOAuthErr := parseAppleOAuth(raw.AppleOAuth, tenantID)
 	if appleOAuthErr != nil {
 		return Tenant{}, nil, appleOAuthErr
 	}
@@ -831,11 +824,11 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 		}
 	}
 	appleOAuth.signInDisabled = appleOAuth.enabled && !methods.Apple
-	accountManagement, accountManagementErr := parseAccountManagement(raw.AccountManagement, tenantID, allowInsecureHTTP, origins)
+	accountManagement, accountManagementErr := parseAccountManagement(raw.AccountManagement, tenantID, origins)
 	if accountManagementErr != nil {
 		return Tenant{}, nil, accountManagementErr
 	}
-	oauthAuthorization, oauthAuthorizationErr := parseOAuthAuthorization(raw.OAuth, tenantID, allowInsecureHTTP)
+	oauthAuthorization, oauthAuthorizationErr := parseOAuthAuthorization(raw.OAuth, tenantID)
 	if oauthAuthorizationErr != nil {
 		return Tenant{}, nil, oauthAuthorizationErr
 	}
@@ -911,7 +904,6 @@ func buildTenant(raw FileTenant) (Tenant, []string, error) {
 		sessionTTL:           sessionTTL,
 		refreshTTL:           refreshTTL,
 		nonceTTL:             nonceTTL,
-		allowInsecureHTTP:    allowInsecureHTTP,
 		requireTenantHeader:  raw.RequireTenantHeader,
 	}, origins, nil
 }
@@ -1028,7 +1020,7 @@ func firstNativeGoogleClientID(clients []NativeGoogleClient) string {
 	return clients[0].clientID
 }
 
-func parseAppleOAuth(raw FileAppleOAuth, tenantID TenantID, allowInsecureHTTP bool) (AppleOAuth, error) {
+func parseAppleOAuth(raw FileAppleOAuth, tenantID TenantID) (AppleOAuth, error) {
 	enabled := bool(raw.Enabled)
 	if !enabled {
 		if appleOAuthBlockHasFields(raw) {
@@ -1064,7 +1056,7 @@ func parseAppleOAuth(raw FileAppleOAuth, tenantID TenantID, allowInsecureHTTP bo
 	if privateKeyErr != nil {
 		return AppleOAuth{}, privateKeyErr
 	}
-	redirectURI, redirectErr := normalizeAppleRedirectURI(raw.RedirectURI, allowInsecureHTTP)
+	redirectURI, redirectErr := normalizeAppleRedirectURI(raw.RedirectURI)
 	if redirectErr != nil {
 		return AppleOAuth{}, fmt.Errorf("%w: %s tenant=%s redirect_uri=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidAppleRedirectURI, tenantID, strings.TrimSpace(raw.RedirectURI), redirectErr)
 	}
@@ -1072,15 +1064,15 @@ func parseAppleOAuth(raw FileAppleOAuth, tenantID TenantID, allowInsecureHTTP bo
 	if scopeErr != nil {
 		return AppleOAuth{}, scopeErr
 	}
-	authorizationEndpoint, authorizationErr := parseAppleEndpoint(raw.AuthorizationEndpoint, defaultAppleAuthorizationEndpoint, allowInsecureHTTP)
+	authorizationEndpoint, authorizationErr := parseAppleEndpoint(raw.AuthorizationEndpoint, defaultAppleAuthorizationEndpoint)
 	if authorizationErr != nil {
 		return AppleOAuth{}, fmt.Errorf("%w: %s tenant=%s endpoint=authorization reason=%s", ErrInvalidTenantConfig, errorCodeInvalidAppleEndpoint, tenantID, authorizationErr)
 	}
-	tokenEndpoint, tokenErr := parseAppleEndpoint(raw.TokenEndpoint, defaultAppleTokenEndpoint, allowInsecureHTTP)
+	tokenEndpoint, tokenErr := parseAppleEndpoint(raw.TokenEndpoint, defaultAppleTokenEndpoint)
 	if tokenErr != nil {
 		return AppleOAuth{}, fmt.Errorf("%w: %s tenant=%s endpoint=token reason=%s", ErrInvalidTenantConfig, errorCodeInvalidAppleEndpoint, tenantID, tokenErr)
 	}
-	jwksURL, jwksErr := parseAppleEndpoint(raw.JWKSURL, defaultAppleJWKSURL, allowInsecureHTTP)
+	jwksURL, jwksErr := parseAppleEndpoint(raw.JWKSURL, defaultAppleJWKSURL)
 	if jwksErr != nil {
 		return AppleOAuth{}, fmt.Errorf("%w: %s tenant=%s endpoint=jwks reason=%s", ErrInvalidTenantConfig, errorCodeInvalidAppleEndpoint, tenantID, jwksErr)
 	}
@@ -1205,33 +1197,67 @@ func applePrivateKeyPEMValid(value string) bool {
 	return ok
 }
 
-func normalizeAppleRedirectURI(rawRedirectURI string, allowInsecureHTTP bool) (string, error) {
-	trimmed := strings.TrimSpace(rawRedirectURI)
-	parsedURI, parseErr := url.Parse(trimmed)
+// normalizeTenantPageURL accepts HTTPS, and HTTP on a loopback host for local development.
+func normalizeTenantPageURL(raw string) (string, *url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	parsed, parseErr := url.Parse(trimmed)
 	if parseErr != nil {
-		return "", parseErr
+		return "", nil, parseErr
 	}
-	if parsedURI.Scheme == "" {
-		return "", fmt.Errorf("missing scheme")
+	if parsed.Scheme == "" {
+		return "", nil, fmt.Errorf("missing scheme")
 	}
-	if parsedURI.Host == "" {
-		return "", fmt.Errorf("missing host")
+	if parsed.Host == "" {
+		return "", nil, fmt.Errorf("missing host")
 	}
-	if parsedURI.Fragment != "" {
-		return "", fmt.Errorf("fragment is not allowed")
+	if parsed.Fragment != "" {
+		return "", nil, fmt.Errorf("fragment is not allowed")
 	}
-	if parsedURI.Scheme != originSchemeHTTPS {
-		if !allowInsecureHTTP || parsedURI.Scheme != originSchemeHTTP {
-			return "", fmt.Errorf("https required")
-		}
+	if !usesHTTPSOrLoopback(parsed) {
+		return "", nil, fmt.Errorf("https required")
 	}
-	if !allowInsecureHTTP {
-		host := parsedURI.Hostname()
-		if strings.EqualFold(host, "localhost") || net.ParseIP(host) != nil {
-			return "", fmt.Errorf("public domain required")
-		}
+	return trimmed, parsed, nil
+}
+
+// normalizeAppleRedirectURI requires a public domain, because Apple accepts no other callback.
+func normalizeAppleRedirectURI(rawRedirectURI string) (string, error) {
+	redirectURI, parsed, err := normalizeTenantPageURL(rawRedirectURI)
+	if err != nil {
+		return "", err
 	}
-	return trimmed, nil
+	if !isPublicDomain(parsed.Hostname()) {
+		return "", fmt.Errorf("public domain required")
+	}
+	return redirectURI, nil
+}
+
+// normalizeAccountURL accepts an account page on a public domain or on a tenant origin.
+func normalizeAccountURL(raw string, origins []string) (string, error) {
+	accountURL, parsed, err := normalizeTenantPageURL(raw)
+	if err != nil {
+		return "", err
+	}
+	if !isPublicDomain(parsed.Hostname()) && !originListed(parsed, origins) {
+		return "", fmt.Errorf("public domain or tenant origin required")
+	}
+	return accountURL, nil
+}
+
+func usesHTTPSOrLoopback(address *url.URL) bool {
+	return address.Scheme == originSchemeHTTPS || address.Scheme == originSchemeHTTP && isLoopbackHost(address.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
+func isPublicDomain(host string) bool {
+	return !strings.EqualFold(host, "localhost") && net.ParseIP(host) == nil
+}
+
+func originListed(address *url.URL, origins []string) bool {
+	origin, err := normalizeOrigin(address.Scheme + "://" + address.Host)
+	return err == nil && slices.Contains(origins, origin)
 }
 
 func parseAppleScopes(rawScopes []string, tenantID TenantID) ([]string, error) {
@@ -1259,7 +1285,7 @@ func parseAppleScopes(rawScopes []string, tenantID TenantID) ([]string, error) {
 	return scopes, nil
 }
 
-func parseAppleEndpoint(rawEndpoint string, fallback string, allowInsecureHTTP bool) (string, error) {
+func parseAppleEndpoint(rawEndpoint string, fallback string) (string, error) {
 	endpoint := strings.TrimSpace(rawEndpoint)
 	if endpoint == "" {
 		endpoint = fallback
@@ -1272,9 +1298,7 @@ func parseAppleEndpoint(rawEndpoint string, fallback string, allowInsecureHTTP b
 		return "", fmt.Errorf("absolute url required")
 	}
 	if parsedEndpoint.Scheme != originSchemeHTTPS {
-		if !allowInsecureHTTP || parsedEndpoint.Scheme != originSchemeHTTP {
-			return "", fmt.Errorf("https required")
-		}
+		return "", fmt.Errorf("https required")
 	}
 	if parsedEndpoint.Fragment != "" {
 		return "", fmt.Errorf("fragment is not allowed")
@@ -1383,7 +1407,7 @@ func parsePasswordUser(raw FilePasswordUser, tenantID TenantID) (PasswordUser, e
 	}, nil
 }
 
-func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, allowInsecureHTTP bool, origins []string) (AccountManagement, error) {
+func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, origins []string) (AccountManagement, error) {
 	enabled := bool(raw.Enabled)
 	passwordSignupEnabled := bool(raw.PasswordSignup.Enabled)
 	if !enabled && passwordSignupEnabled {
@@ -1405,7 +1429,7 @@ func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, allowI
 		}
 		passwordResetTTL = parsedTTL
 	}
-	emailDelivery, emailDeliveryErr := parseEmailDelivery(raw, tenantID, allowInsecureHTTP, origins)
+	emailDelivery, emailDeliveryErr := parseEmailDelivery(raw, tenantID, origins)
 	if emailDeliveryErr != nil {
 		return AccountManagement{}, emailDeliveryErr
 	}
@@ -1419,7 +1443,7 @@ func parseAccountManagement(raw FileAccountManagement, tenantID TenantID, allowI
 	}, nil
 }
 
-func parseEmailDelivery(settings FileAccountManagement, tenantID TenantID, allowInsecureHTTP bool, origins []string) (EmailDelivery, error) {
+func parseEmailDelivery(settings FileAccountManagement, tenantID TenantID, origins []string) (EmailDelivery, error) {
 	raw := settings.EmailDelivery
 	apiKey := strings.TrimSpace(raw.APIKey)
 	emailVerificationURL := strings.TrimSpace(raw.EmailVerificationURL)
@@ -1433,16 +1457,16 @@ func parseEmailDelivery(settings FileAccountManagement, tenantID TenantID, allow
 	if apiKey == "" {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeInvalidEmailDelivery, tenantID)
 	}
-	if passwordInvitationURL != "" && !validPasswordChallengeURL(passwordInvitationURL, allowInsecureHTTP, origins) {
+	if passwordInvitationURL != "" && !validPasswordChallengeURL(passwordInvitationURL, origins) {
 		return EmailDelivery{}, fmt.Errorf("%w: tenant.invalid_password_invitation_url tenant=%s", ErrInvalidTenantConfig, tenantID)
 	}
 	fullDelivery := bool(settings.Enabled) || emailVerificationURL != "" || passwordLinkURL != ""
 	if bool(settings.PasswordRecoveryEnabled) || (!fullDelivery && passwordResetURL != "") {
-		if !validPasswordChallengeURL(passwordResetURL, allowInsecureHTTP, origins) {
+		if !validPasswordChallengeURL(passwordResetURL, origins) {
 			return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordResetURL, tenantID)
 		}
 	} else if fullDelivery {
-		if _, err := normalizeAppleRedirectURI(passwordResetURL, allowInsecureHTTP); err != nil {
+		if _, err := normalizeAccountURL(passwordResetURL, origins); err != nil {
 			return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordResetURL, tenantID, passwordResetURL, err)
 		}
 	}
@@ -1454,11 +1478,11 @@ func parseEmailDelivery(settings FileAccountManagement, tenantID TenantID, allow
 	if !fullDelivery && (passwordInvitationURL != "" || passwordResetURL != "") {
 		return delivery, nil
 	}
-	normalizedVerificationURL, verificationURLErr := normalizeAppleRedirectURI(emailVerificationURL, allowInsecureHTTP)
+	normalizedVerificationURL, verificationURLErr := normalizeAccountURL(emailVerificationURL, origins)
 	if verificationURLErr != nil {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidEmailVerificationURL, tenantID, emailVerificationURL, verificationURLErr)
 	}
-	normalizedPasswordLinkURL, passwordLinkURLErr := normalizeAppleRedirectURI(passwordLinkURL, allowInsecureHTTP)
+	normalizedPasswordLinkURL, passwordLinkURLErr := normalizeAccountURL(passwordLinkURL, origins)
 	if passwordLinkURLErr != nil {
 		return EmailDelivery{}, fmt.Errorf("%w: %s tenant=%s url=%s reason=%s", ErrInvalidTenantConfig, errorCodeInvalidPasswordLinkURL, tenantID, passwordLinkURL, passwordLinkURLErr)
 	}
@@ -1467,21 +1491,9 @@ func parseEmailDelivery(settings FileAccountManagement, tenantID TenantID, allow
 	return delivery, nil
 }
 
-func validPasswordChallengeURL(raw string, allowInsecureHTTP bool, origins []string) bool {
-	canonical, err := normalizeAppleRedirectURI(raw, allowInsecureHTTP)
-	if err != nil || strings.Contains(canonical, "#") {
-		return false
-	}
-	parsed, err := url.Parse(canonical)
-	if err != nil || parsed.User != nil {
-		return false
-	}
-	hostname := parsed.Hostname()
-	if parsed.Scheme == originSchemeHTTP && !strings.EqualFold(hostname, "localhost") && !net.ParseIP(hostname).IsLoopback() {
-		return false
-	}
-	origin, err := normalizeOrigin(parsed.Scheme + "://" + parsed.Host)
-	return err == nil && slices.Contains(origins, origin)
+func validPasswordChallengeURL(raw string, origins []string) bool {
+	canonical, parsed, err := normalizeTenantPageURL(raw)
+	return err == nil && !strings.Contains(canonical, "#") && parsed.User == nil && originListed(parsed, origins)
 }
 
 func normalizeEmailAddress(rawEmail string) (string, error) {
@@ -1896,7 +1908,6 @@ type FileTenant struct {
 	RefreshTTL           string                   `json:"refresh_ttl" yaml:"refresh_ttl"`
 	NonceTTL             string                   `json:"nonce_ttl" yaml:"nonce_ttl"`
 	RequireTenantHeader  bool                     `json:"require_tenant_header" yaml:"require_tenant_header"`
-	AllowInsecureHTTP    yamlBool                 `json:"allow_insecure_http" yaml:"allow_insecure_http"`
 }
 
 // FileNativeGoogleClient represents one raw native Google client entry.

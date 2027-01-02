@@ -64,10 +64,10 @@ test("Apple cross-site form return reaches OAuth consent with Strict session coo
   assert.equal(new URL(page.url()).pathname, "/oauth/login");
   await Promise.all([page.waitForNavigation(), page.click('a[href*="provider=apple"]')]);
   assert.equal(new URL(page.url()).origin, "https://appleid.apple.com");
-  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click("#apple-approve")]);
+  // The callback page continues by script, so a slow runner can be idle on it. A login failure stays on /oauth/login.
+  await Promise.all([page.waitForFunction(() => location.pathname === "/oauth/consent", { timeout: 15000 }), page.click("#apple-approve")]);
   assert.deepEqual(callbackOrigins, ["https://appleid.apple.com"]);
   assert.equal(new URL(page.url()).origin, config.issuer);
-  assert.equal(new URL(page.url()).pathname, "/oauth/consent", "Apple login returned to the login page instead of consent");
   const cookies = await browser.defaultBrowserContext().cookies();
   for (const name of ["app_session_llm_proxy", "app_refresh_llm_proxy"]) {
     const cookie = cookies.find(candidate => candidate.name === name);

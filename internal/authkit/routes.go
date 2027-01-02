@@ -324,7 +324,7 @@ func MountAuthRoutesWithPassword(router gin.IRouter, registry TenantRegistry, us
 
 func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStore, refreshTokens RefreshTokenStore, nonces NonceStore, accountStore AccountManagementStore, passwordCredentials PasswordCredentialStore, resetDispatcher *PasswordResetDispatcher, emailChallengeSender EmailChallengeSender, oauthGrants OAuthGrantRevoker, providers ...AccountProviderRevoker) {
 	mountPasswordInvitationPreviews(router, registry, accountStore)
-	router = router.Group("", RequireCredentialTransport(registry), boundedAuthBody)
+	router = router.Group("", boundedAuthBody)
 	clock := configuredClock
 	if clock == nil {
 		clock = NewSystemClock()
@@ -601,7 +601,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAndroidRedirectURIInvalid})
 			return
 		}
-		if (returnTo != "" || android.requested()) && (!config.TransportPolicy.IsHTTPS(contextGin.Request) || loginURLOrigin(config.AppleOAuth.RedirectURI) != "https://"+contextGin.Request.Host) {
+		if (returnTo != "" || android.requested()) && loginURLOrigin(config.AppleOAuth.RedirectURI) != "https://"+contextGin.Request.Host {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_callback_origin"})
 			return
@@ -2575,28 +2575,26 @@ func writeAppleCallbackSuccess(contextGin *gin.Context, statePayload appleOAuthS
 }
 
 func writeSessionCookie(contextGin *gin.Context, configuration ServerConfig, sessionToken string, expiresAt time.Time) {
-	secure := !configuration.AllowInsecureHTTP
 	http.SetCookie(contextGin.Writer, &http.Cookie{
 		Name:     configuration.SessionCookieName,
 		Value:    sessionToken,
 		Path:     "/",
 		Domain:   configuration.CookieDomain,
 		Expires:  expiresAt,
-		Secure:   secure,
+		Secure:   true,
 		HttpOnly: true,
 		SameSite: configuration.SameSiteMode,
 	})
 }
 
 func writeRefreshCookie(contextGin *gin.Context, configuration ServerConfig, opaque string, expiresAt time.Time) {
-	secure := !configuration.AllowInsecureHTTP
 	http.SetCookie(contextGin.Writer, &http.Cookie{
 		Name:     configuration.RefreshCookieName,
 		Value:    opaque,
 		Path:     "/auth",
 		Domain:   configuration.CookieDomain,
 		Expires:  expiresAt,
-		Secure:   secure,
+		Secure:   true,
 		HttpOnly: true,
 		SameSite: configuration.SameSiteMode,
 	})
@@ -2607,7 +2605,6 @@ func clearCookie(contextGin *gin.Context, configuration ServerConfig, name strin
 }
 
 func clearCookieVariants(contextGin *gin.Context, configuration ServerConfig, name string, path string) {
-	secure := !configuration.AllowInsecureHTTP
 	domains := []string{configuration.CookieDomain}
 	if configuration.CookieDomain != "" {
 		domains = append(domains, "")
@@ -2619,7 +2616,7 @@ func clearCookieVariants(contextGin *gin.Context, configuration ServerConfig, na
 			Path:     path,
 			Domain:   domain,
 			MaxAge:   -1,
-			Secure:   secure,
+			Secure:   true,
 			HttpOnly: true,
 			SameSite: configuration.SameSiteMode,
 		})

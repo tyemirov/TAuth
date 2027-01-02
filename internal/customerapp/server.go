@@ -77,7 +77,7 @@ func New(input Config, transport http.RoundTripper) (http.Handler, error) {
 		for _, cookie := range cookies {
 			cookie.Domain = ""
 			cookie.HttpOnly = true
-			cookie.Secure = api.Scheme == "https"
+			cookie.Secure = true
 			cookie.SameSite = http.SameSiteLaxMode
 			response.Header.Add("Set-Cookie", cookie.String())
 		}

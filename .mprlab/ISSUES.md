@@ -210,6 +210,14 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Validation: The new tests in `internal/authkit/allowed_users_session_http_test.go` and `TestConsoleAllowedUsersEndExistingAccess` failed on each listed path before the fix and pass after it. They also verify that listed users keep their access. `make test-authkit`, `make test-oauth-login-browser`, `make lint`, and the `internal/oauthserver`, `internal/controlplane`, and `cmd/server` tests passed. `make ci` did not run.
   Changed files: `internal/authkit/routes.go`, `internal/authkit/account_management.go`, `internal/authkit/account_profile.go`, `internal/authkit/android_apple_login.go`, `internal/authkit/allowed_users_session_http_test.go`, `cmd/server/provisioning_allowed_users_test.go`, `docs/service-configuration.md`, `docs/usage.md`, `docs/openapi.yaml`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
 
+- [x] [I248] (P1) Assume HTTPS and remove the protocol checks
+  Two `allow_insecure_http` settings and the detection of `localhost` let TAuth issue cookies without `Secure`. Trusted-proxy settings let TAuth classify the protocol of each request. HTTPS is a concern of the deployment.
+  Requirements: Do not inspect the protocol, and always assume HTTPS. Remove both settings, the loopback exception, and the trusted-proxy settings. Require HTTPS for production addresses, and permit loopback HTTP page origins. Keep loopback HTTP callbacks of native OAuth clients. Serve the local stack over HTTPS.
+  Resolution: The transport policy, its settings, and `https_required` are removed, and cookies always use `Secure`. The deployment keeps the TAuth HTTP port private. Account email pages and OAuth resource identifiers can use HTTP on a loopback host without a setting. Stored tenants need no migration, because a stored `allow_insecure_http` value has no effect. The customer API origin and the OAuth issuer require HTTPS. The local stack and the examples use a Caddy edge.
+  Before the release, remove the rejected settings from the private production configuration.
+  Validation: `go test ./...`, `npm test`, `make lint`, `make verify-js`, `make test-console-browser`, `make test-console-pages`, `make test-local-lifecycle`, `make test-test-fixture-runtime`, `make test-installed-gateway`, `make test-llm-proxy-release`, and both bootstrap runtime targets passed.
+  Changed files include `internal/appconfig/config.go`, `internal/authkit/protocol_http_test.go`, `internal/tenants/config.go`, `cmd/testfixture/main.go`, `local/stack.sh`, and `docs/deployment.md`.
+
 - [x] [I247] (P1) {B171} Test MCP authorization with the production LLM Proxy contract
   The OAuth tests used an invented tenant, resource, and client, and no check compared the deployed MCP endpoint with the deployed tenant.
   Requirements: Use the production tenant, resource, scope, and client documents. Replace only the responses of external services. Check deployed endpoints against deployed tenants.

@@ -27,7 +27,6 @@ func newInMemoryUsersHTTPServer(t *testing.T, emails []string) (*httptest.Server
 	t.Helper()
 	config := newTestServerConfig()
 	config.PasswordAuthEnabled = true
-	config.AllowInsecureHTTP = false
 	users := web.NewInMemoryUsers()
 	credentials := NewMemoryPasswordCredentialStore()
 	hash, err := HashPassword(inMemoryUsersTestPassword)

@@ -1,0 +1,20 @@
+# HTTPS edge of the multi-tenant example. Caddy issues the certificates from its own local authority.
+{
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://localhost:8000 {
+	tls internal
+	reverse_proxy notes-frontend:8000
+}
+
+https://localhost:4173 {
+	tls internal
+	reverse_proxy portal-frontend:4173
+}
+
+https://localhost:8082 {
+	tls internal
+	reverse_proxy tauth:8082
+}

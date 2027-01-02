@@ -231,7 +231,7 @@ func validateRequest(request fixtureRequest) (tenants.FileTenant, error) {
 		}
 	}
 
-	application := tenants.FileTenant{ID: request.Tenant.ID, DisplayName: request.Tenant.DisplayName, TenantOrigins: []string{request.Tenant.Origin}, GoogleWebClientID: request.Tenant.GoogleWebClientID, GoogleNativeClientID: request.Tenant.GoogleNativeClientID, JWTSigningKey: request.Tenant.JWTSigningKey, SessionCookieName: request.Tenant.SessionCookieName, RefreshCookieName: request.Tenant.RefreshCookieName, SessionTTL: request.Tenant.SessionTTL, RefreshTTL: request.Tenant.RefreshTTL, NonceTTL: request.Tenant.NonceTTL, AllowInsecureHTTP: true}
+	application := tenants.FileTenant{ID: request.Tenant.ID, DisplayName: request.Tenant.DisplayName, TenantOrigins: []string{request.Tenant.Origin}, GoogleWebClientID: request.Tenant.GoogleWebClientID, GoogleNativeClientID: request.Tenant.GoogleNativeClientID, JWTSigningKey: request.Tenant.JWTSigningKey, SessionCookieName: request.Tenant.SessionCookieName, RefreshCookieName: request.Tenant.RefreshCookieName, SessionTTL: request.Tenant.SessionTTL, RefreshTTL: request.Tenant.RefreshTTL, NonceTTL: request.Tenant.NonceTTL}
 	if err := addPasswordUsers(request, &application, emails); err != nil {
 		return tenants.FileTenant{}, err
 	}

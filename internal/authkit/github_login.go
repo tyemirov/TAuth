@@ -50,10 +50,6 @@ func (login *GitHubLogin) Mount(router gin.IRouter) {
 
 func (login *GitHubLogin) start(response http.ResponseWriter, request *http.Request) {
 	loginPrivateHeaders(response)
-	if !login.sessions.registry.DefaultConfig().TransportPolicy.IsHTTPS(request) {
-		loginError(response, http.StatusBadRequest, "https_required")
-		return
-	}
 	query := request.URL.Query()
 	if !loginQueryValid(query, "tenant_id", "return_to", "operation", "oauth_request", "popup", "correlation") {
 		loginError(response, http.StatusBadRequest, "invalid_request")
@@ -174,10 +170,6 @@ func (login *GitHubLogin) start(response http.ResponseWriter, request *http.Requ
 
 func (login *GitHubLogin) callback(response http.ResponseWriter, request *http.Request) {
 	loginPrivateHeaders(response)
-	if !login.sessions.registry.DefaultConfig().TransportPolicy.IsHTTPS(request) {
-		loginError(response, http.StatusBadRequest, "https_required")
-		return
-	}
 	query := request.URL.Query()
 	state := query.Get("state")
 	if !loginQueryValid(query, "state", "code", "error", "error_description", "error_uri", "tenant_id", "iss") || query.Get("iss") != githubIssuer || !loginOpaqueValid(state) {

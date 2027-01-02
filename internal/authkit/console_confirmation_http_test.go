@@ -133,8 +133,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	config := newTestServerConfig()
 	config.TenantID = tenants.ConsoleTenantID
 	config.TenantOrigins = []string{"https://console.example.org"}
-	config.AllowInsecureHTTP = false
-	config.SameSiteMode = NewSameSiteResolver(true)(config.AllowInsecureHTTP)
+	config.SameSiteMode = CookieSameSiteMode(true)
 	config.AccountManagementEnabled = true
 	config.PasswordAuthEnabled = true
 	config.AppleOAuth = AppleOAuthConfig{

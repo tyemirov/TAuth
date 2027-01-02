@@ -792,8 +792,7 @@ func TestHTTPAuthTenantHeaderOverride(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_tenant_a",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "tenant-b",
@@ -806,8 +805,7 @@ func TestHTTPAuthTenantHeaderOverride(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_tenant_b",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			}
 		]
 	}`)
@@ -934,8 +932,7 @@ func TestHTTPAuthOriginsResolveSharedHostTenants(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_notes",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "mpr-sites",
@@ -948,8 +945,7 @@ func TestHTTPAuthOriginsResolveSharedHostTenants(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_mpr",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			}
 		]
 	}`)
@@ -965,7 +961,7 @@ func TestHTTPAuthOriginsResolveSharedHostTenants(t *testing.T) {
 	router.Use(tenants.TenantMiddleware(resolver, http.StatusNotFound))
 	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), &controlledNonceStore{}, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
-	server := newInProcessServer(router, false)
+	server := newInProcessServer(router, true)
 	defer server.Close()
 
 	client := server.Client()
@@ -1075,8 +1071,8 @@ func TestHTTPAuthAllowsMultipleTenantSessionsFromSingleClient(t *testing.T) {
 
 	tenantConfig := mustLoadTenantsConfigFromString(t, `{
 		"tenants": [
-			{"id":"notes","display_name":"Notes","tenant_origins":["https://shared.localhost","http://localhost:8000"],"google_web_client_id":"notes-client","jwt_signing_key":"notes-key","cookie_domain":"","session_cookie_name":"app_session_notes","refresh_cookie_name":"app_refresh_notes","session_ttl":"15m","refresh_ttl":"1440h","nonce_ttl":"5m","allow_insecure_http":true},
-			{"id":"mpr-sites","display_name":"MPR","tenant_origins":["https://shared.localhost","http://localhost:4173"],"google_web_client_id":"mpr-client","jwt_signing_key":"mpr-key","cookie_domain":"","session_cookie_name":"app_session_mpr","refresh_cookie_name":"app_refresh_mpr","session_ttl":"15m","refresh_ttl":"1440h","nonce_ttl":"5m","allow_insecure_http":true}
+			{"id":"notes","display_name":"Notes","tenant_origins":["https://shared.localhost","http://localhost:8000"],"google_web_client_id":"notes-client","jwt_signing_key":"notes-key","cookie_domain":"","session_cookie_name":"app_session_notes","refresh_cookie_name":"app_refresh_notes","session_ttl":"15m","refresh_ttl":"1440h","nonce_ttl":"5m"},
+			{"id":"mpr-sites","display_name":"MPR","tenant_origins":["https://shared.localhost","http://localhost:4173"],"google_web_client_id":"mpr-client","jwt_signing_key":"mpr-key","cookie_domain":"","session_cookie_name":"app_session_mpr","refresh_cookie_name":"app_refresh_mpr","session_ttl":"15m","refresh_ttl":"1440h","nonce_ttl":"5m"}
 		]}`)
 
 	resolver, err := tenants.NewResolver(tenantConfig)
@@ -1202,8 +1198,7 @@ func TestHTTPAuthOriginLifecycleWithoutTenantHeader(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_notes",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "mpr-sites",
@@ -1216,8 +1211,7 @@ func TestHTTPAuthOriginLifecycleWithoutTenantHeader(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_mpr",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			}
 		]
 	}`)
@@ -1799,7 +1793,6 @@ func TestHTTPAuthConcurrentRefreshAcrossTenants(t *testing.T) {
 			RefreshTTL:        15 * time.Minute,
 			NonceTTL:          5 * time.Minute,
 			SameSiteMode:      http.SameSiteStrictMode,
-			AllowInsecureHTTP: true,
 		},
 		"loopaware": {
 			GoogleWebClientID: "client-loopaware",
@@ -1813,7 +1806,6 @@ func TestHTTPAuthConcurrentRefreshAcrossTenants(t *testing.T) {
 			RefreshTTL:        15 * time.Minute,
 			NonceTTL:          5 * time.Minute,
 			SameSiteMode:      http.SameSiteStrictMode,
-			AllowInsecureHTTP: true,
 		},
 		"gravity": {
 			GoogleWebClientID: "client-gravity",
@@ -1827,7 +1819,6 @@ func TestHTTPAuthConcurrentRefreshAcrossTenants(t *testing.T) {
 			RefreshTTL:        15 * time.Minute,
 			NonceTTL:          5 * time.Minute,
 			SameSiteMode:      http.SameSiteStrictMode,
-			AllowInsecureHTTP: true,
 		},
 	}
 
@@ -1845,8 +1836,7 @@ func TestHTTPAuthConcurrentRefreshAcrossTenants(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_ps",
 				"session_ttl": "1m",
 				"refresh_ttl": "15m",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "loopaware",
@@ -1859,8 +1849,7 @@ func TestHTTPAuthConcurrentRefreshAcrossTenants(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_loopaware",
 				"session_ttl": "1m",
 				"refresh_ttl": "15m",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "gravity",
@@ -1873,8 +1862,7 @@ func TestHTTPAuthConcurrentRefreshAcrossTenants(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_gravity",
 				"session_ttl": "1m",
 				"refresh_ttl": "15m",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			}
 		]
 	}`)
@@ -2099,7 +2087,6 @@ func TestHTTPAuthConcurrentRefreshAcrossTenantsWithPersistentStores(testContext 
 			RefreshTTL:        15 * time.Minute,
 			NonceTTL:          5 * time.Minute,
 			SameSiteMode:      http.SameSiteStrictMode,
-			AllowInsecureHTTP: true,
 		},
 		"loopaware": {
 			GoogleWebClientID: "client-loopaware",
@@ -2113,7 +2100,6 @@ func TestHTTPAuthConcurrentRefreshAcrossTenantsWithPersistentStores(testContext 
 			RefreshTTL:        15 * time.Minute,
 			NonceTTL:          5 * time.Minute,
 			SameSiteMode:      http.SameSiteStrictMode,
-			AllowInsecureHTTP: true,
 		},
 		"gravity": {
 			GoogleWebClientID: "client-gravity",
@@ -2127,7 +2113,6 @@ func TestHTTPAuthConcurrentRefreshAcrossTenantsWithPersistentStores(testContext 
 			RefreshTTL:        15 * time.Minute,
 			NonceTTL:          5 * time.Minute,
 			SameSiteMode:      http.SameSiteStrictMode,
-			AllowInsecureHTTP: true,
 		},
 	}
 
@@ -2145,8 +2130,7 @@ func TestHTTPAuthConcurrentRefreshAcrossTenantsWithPersistentStores(testContext 
 				"refresh_cookie_name": "app_refresh_ps",
 				"session_ttl": "1m",
 				"refresh_ttl": "15m",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "loopaware",
@@ -2159,8 +2143,7 @@ func TestHTTPAuthConcurrentRefreshAcrossTenantsWithPersistentStores(testContext 
 				"refresh_cookie_name": "app_refresh_loopaware",
 				"session_ttl": "1m",
 				"refresh_ttl": "15m",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "gravity",
@@ -2173,8 +2156,7 @@ func TestHTTPAuthConcurrentRefreshAcrossTenantsWithPersistentStores(testContext 
 				"refresh_cookie_name": "app_refresh_gravity",
 				"session_ttl": "1m",
 				"refresh_ttl": "15m",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			}
 		]
 	}`)
@@ -2509,8 +2491,7 @@ func TestHTTPNativeGoogleConfigEndpointUsesTenantHeaderOverride(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_tenant_a",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			},
 			{
 				"id": "tenant-b",
@@ -2524,16 +2505,12 @@ func TestHTTPNativeGoogleConfigEndpointUsesTenantHeaderOverride(t *testing.T) {
 				"refresh_cookie_name": "app_refresh_tenant_b",
 				"session_ttl": "15m",
 				"refresh_ttl": "1440h",
-				"nonce_ttl": "5m",
-				"allow_insecure_http": true
+				"nonce_ttl": "5m"
 			}
 		]
 	}`)
 	baseConfig := newTestServerConfig()
-	registry, registryErr := BuildTenantRegistry(baseConfig, tenantConfig, NewSameSiteResolver(false))
-	if registryErr != nil {
-		t.Fatalf("build registry: %v", registryErr)
-	}
+	registry := BuildTenantRegistry(baseConfig, tenantConfig, CookieSameSiteMode(false))
 	resolver, resolverErr := tenants.NewResolver(tenantConfig, tenants.WithHeaderOverride(""))
 	if resolverErr != nil {
 		t.Fatalf("create resolver: %v", resolverErr)
@@ -2609,13 +2586,9 @@ tenants:
     session_ttl: "15m"
     refresh_ttl: "1440h"
     nonce_ttl: "5m"
-    allow_insecure_http: true
 `)
 	baseConfig := newTestServerConfig()
-	registry, registryErr := BuildTenantRegistry(baseConfig, tenantConfig, NewSameSiteResolver(false))
-	if registryErr != nil {
-		t.Fatalf("build registry: %v", registryErr)
-	}
+	registry := BuildTenantRegistry(baseConfig, tenantConfig, CookieSameSiteMode(false))
 	resolver, resolverErr := tenants.NewResolver(tenantConfig, tenants.WithHeaderOverride(""))
 	if resolverErr != nil {
 		t.Fatalf("create resolver: %v", resolverErr)
@@ -3437,75 +3410,6 @@ func TestHTTPAuthLoginUserStoreError(t *testing.T) {
 	}
 }
 
-func TestHTTPAuthLoginRejectsUntrustedForwardedProto(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	validator := &fakeGoogleValidator{results: map[string]validatorResult{
-		"forwarded-token": {
-			payload: &idtoken.Payload{
-				Claims: map[string]interface{}{
-					"iss":            "https://accounts.google.com",
-					"sub":            "sub-forwarded",
-					"email":          "user@example.com",
-					"email_verified": true,
-					"name":           "Forwarded Proto",
-					"picture":        "https://example.com/avatar.png",
-					"nonce":          "",
-				},
-			},
-			expectedAudience: "client-id",
-		},
-	}}
-
-	ProvideGoogleTokenValidator(validator)
-	defer ProvideGoogleTokenValidator(nil)
-	ProvideClock(NewSystemClock())
-	defer ProvideClock(nil)
-	ProvideMetrics(NewCounterMetrics())
-	defer ProvideMetrics(nil)
-	ProvideLogger(zaptest.NewLogger(t))
-	defer ProvideLogger(nil)
-
-	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
-	registry := NewSingleTenantRegistry(config)
-	router := gin.New()
-	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-
-	server := newInProcessServer(router, false)
-	defer server.Close()
-	client := server.Client()
-
-	nonce := issueNonceViaClient(t, client, strings.Replace(server.URL, "http://", "https://", 1))
-	result := validator.results["forwarded-token"]
-	result.payload.Claims["nonce"] = nonce
-	validator.results["forwarded-token"] = result
-
-	body := map[string]string{
-		"google_id_token": "forwarded-token",
-		"nonce_token":     nonce,
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
-	request, err := http.NewRequest(http.MethodPost, server.URL+"/auth/google", bytes.NewReader(payload))
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Forwarded-Proto", "https")
-
-	response, err := client.Do(request)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for untrusted forwarded proto, got %d", response.StatusCode)
-	}
-}
-
 func TestHTTPAuthLoginUsesDefaultValidatorFactory(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -3799,83 +3703,6 @@ func TestHTTPAuthLoginRejectsInvalidJSON(t *testing.T) {
 	}
 	if payload["error"] != "invalid_json" {
 		t.Fatalf("expected invalid_json error, got %v", payload["error"])
-	}
-}
-
-func TestHTTPAuthLoginRequiresHTTPS(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	validator := &fakeGoogleValidator{results: map[string]validatorResult{
-		"secure-token": {
-			payload: &idtoken.Payload{
-				Claims: map[string]interface{}{
-					"iss":            "https://accounts.google.com",
-					"sub":            "sub-secure",
-					"email":          "user@example.com",
-					"email_verified": true,
-					"name":           "Secure User",
-					"picture":        "https://example.com/avatar.png",
-					"nonce":          "",
-				},
-			},
-			expectedAudience: "client-id",
-		},
-	}}
-
-	ProvideGoogleTokenValidator(validator)
-	defer ProvideGoogleTokenValidator(nil)
-	ProvideClock(NewSystemClock())
-	defer ProvideClock(nil)
-	ProvideMetrics(NewCounterMetrics())
-	defer ProvideMetrics(nil)
-	ProvideLogger(zaptest.NewLogger(t))
-	defer ProvideLogger(nil)
-
-	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
-	registry := NewSingleTenantRegistry(config)
-	router := gin.New()
-	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-
-	server := newInProcessServer(router, false)
-	defer server.Close()
-	client := server.Client()
-
-	nonce := issueNonceViaClient(t, client, strings.Replace(server.URL, "http://", "https://", 1))
-	result := validator.results["secure-token"]
-	result.payload.Claims["nonce"] = nonce
-	validator.results["secure-token"] = result
-
-	body := map[string]string{
-		"google_id_token": "secure-token",
-		"nonce_token":     nonce,
-	}
-	buffer, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
-
-	request, err := http.NewRequest(http.MethodPost, server.URL+"/auth/google", bytes.NewReader(buffer))
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Host = "beta.localhost"
-
-	response, err := client.Do(request)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for insecure HTTP, got %d", response.StatusCode)
-	}
-	var payload map[string]string
-	if decodeErr := json.NewDecoder(response.Body).Decode(&payload); decodeErr != nil {
-		t.Fatalf("decode payload: %v", decodeErr)
-	}
-	if payload["error"] != "https_required" {
-		t.Fatalf("expected https_required error, got %v", payload["error"])
 	}
 }
 
@@ -4908,7 +4735,7 @@ func TestHTTPNativeAppleLoginRejectsInvalidClaims(testingHandle *testing.T) {
 	}
 }
 
-func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testing.T) {
+func TestHTTPNativeAppleLoginEnforcesUserPolicy(testingHandle *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	rsaKey, keyErr := rsa.GenerateKey(rand.Reader, 2048)
@@ -4929,20 +4756,12 @@ func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testi
 
 	testCases := []struct {
 		name           string
-		secure         bool
 		allowedUsers   map[string]struct{}
 		expectedStatus int
 		expectedError  string
 	}{
 		{
-			name:           "insecure HTTP",
-			secure:         false,
-			expectedStatus: http.StatusBadRequest,
-			expectedError:  "https_required",
-		},
-		{
 			name:           "disallowed user",
-			secure:         true,
 			allowedUsers:   map[string]struct{}{"allowed@example.com": {}},
 			expectedStatus: http.StatusForbidden,
 			expectedError:  errorUserNotAllowed,
@@ -4953,7 +4772,6 @@ func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testi
 		testCase := testCases[testCaseIndex]
 		testingHandle.Run(testCase.name, func(subTest *testing.T) {
 			config := newTestServerConfig()
-			config.AllowInsecureHTTP = false
 			config.AllowedUsers = testCase.allowedUsers
 			config.AppleOAuth = AppleOAuthConfig{
 				Enabled:         true,
@@ -4963,10 +4781,10 @@ func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testi
 			}
 			router := gin.New()
 			MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(testingHandle))
-			server := newInProcessServer(router, testCase.secure)
+			server := newInProcessServer(router, true)
 			defer server.Close()
 
-			nonce := issueNonceViaClient(subTest, server.Client(), strings.Replace(server.URL, "http://", "https://", 1))
+			nonce := issueNonceViaClient(subTest, server.Client(), server.URL)
 			idToken := mintMockAppleIDToken(subTest, rsaKey, appleKeyID, "com.example.ios", "policy-subject", "denied@example.com", nonce)
 			payload, marshalErr := json.Marshal(map[string]string{
 				"apple_id_token":     idToken,
@@ -5103,7 +4921,6 @@ func TestHTTPPasswordSignupQueuesVerificationEmail(testingHandle *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = true
 	config.PasswordAuthEnabled = true
 	config.AccountManagementEnabled = true
 	config.PasswordSignupEnabled = true
@@ -5113,7 +4930,7 @@ func TestHTTPPasswordSignupQueuesVerificationEmail(testingHandle *testing.T) {
 	emailSender := &recordingEmailChallengeSender{}
 	router := gin.New()
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, accountStore, newTestPasswordResetDispatcher(testingHandle), emailSender, nil)
-	server := newInProcessServer(router, false)
+	server := newInProcessServer(router, true)
 	defer server.Close()
 
 	requestBody := []byte(`{"email":"New@Example.com","password":"correct horse battery staple","display_name":"New User"}`)
@@ -5169,7 +4986,6 @@ func TestHTTPPasswordSignupRejectsFailedVerificationEmail(testingHandle *testing
 	gin.SetMode(gin.TestMode)
 
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = true
 	config.PasswordAuthEnabled = true
 	config.AccountManagementEnabled = true
 	config.PasswordSignupEnabled = true
@@ -5181,7 +4997,7 @@ func TestHTTPPasswordSignupRejectsFailedVerificationEmail(testingHandle *testing
 	credentials.now = func() time.Time { return now }
 	router := gin.New()
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, credentials, newTestPasswordResetDispatcher(testingHandle), emailSender, nil)
-	server := newInProcessServer(router, false)
+	server := newInProcessServer(router, true)
 	defer server.Close()
 
 	requestBody := []byte(`{"email":"new@example.com","password":"correct horse battery staple"}`)
@@ -5207,7 +5023,6 @@ func TestHTTPPasswordChallengesQueueEmailWithoutReturningTokens(testingHandle *t
 	gin.SetMode(gin.TestMode)
 
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = true
 	config.PasswordAuthEnabled = true
 	config.AccountManagementEnabled = true
 	config.PasswordSignupEnabled = true
@@ -5266,7 +5081,6 @@ func TestHTTPPasswordChallengeDeliveryFailuresCancelTokens(testingHandle *testin
 	gin.SetMode(gin.TestMode)
 
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = true
 	config.PasswordAuthEnabled = true
 	config.AccountManagementEnabled = true
 	config.PasswordSignupEnabled = true
@@ -5413,7 +5227,6 @@ tenants:
     session_ttl: 15m
     refresh_ttl: 1440h
     nonce_ttl: 5m
-    allow_insecure_http: true
   - id: tenant-b
     display_name: Tenant B
     tenant_origins: ["https://tenant-b.localhost"]
@@ -5425,7 +5238,6 @@ tenants:
     session_ttl: 15m
     refresh_ttl: 1440h
     nonce_ttl: 5m
-    allow_insecure_http: true
 `)
 	resolver, resolverErr := tenants.NewResolver(tenantConfig, tenants.WithHeaderOverride(""))
 	if resolverErr != nil {

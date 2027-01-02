@@ -42,7 +42,6 @@ func TestLoadConfigSuccess(t *testing.T) {
     session_ttl: "30m"
     refresh_ttl: "720h"
     nonce_ttl: "10m"
-    allow_insecure_http: "true"
 
   - id: "prod"
     display_name: "Production Tenant"
@@ -107,9 +106,6 @@ func TestLoadConfigSuccess(t *testing.T) {
 	if demoTenant.NonceTTL() != 10*time.Minute {
 		t.Fatalf("unexpected nonce ttl: %s", demoTenant.NonceTTL())
 	}
-	if !demoTenant.AllowInsecureHTTP() {
-		t.Fatalf("expected allow insecure http to be true")
-	}
 	if demoTenant.AllowedUsers() != nil {
 		t.Fatalf("expected allowed users to be unset, got %#v", demoTenant.AllowedUsers())
 	}
@@ -117,9 +113,6 @@ func TestLoadConfigSuccess(t *testing.T) {
 	prodTenant := tenantsList[1]
 	if prodTenant.ID() != "prod" {
 		t.Fatalf("expected prod tenant id, got %s", prodTenant.ID())
-	}
-	if prodTenant.AllowInsecureHTTP() {
-		t.Fatalf("expected allow insecure http to default to false")
 	}
 	if string(prodTenant.SigningKey()) != "prod-tenant-key" {
 		t.Fatalf("expected prod signing key to be set")
@@ -587,7 +580,6 @@ func TestLoadConfigAllowsHostOnlyCookieDomain(t *testing.T) {
 				RefreshCookieName: "app_refresh_host",
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
-				AllowInsecureHTTP: true,
 			},
 		},
 	}
@@ -619,7 +611,6 @@ func TestLoadConfigSupportsCustomCookieNames(t *testing.T) {
 				RefreshCookieName: "app_refresh",
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
-				AllowInsecureHTTP: true,
 			},
 		},
 	}
@@ -983,7 +974,6 @@ func TestBuildTenantErrors(t *testing.T) {
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
 				NonceTTL:          "5m",
-				AllowInsecureHTTP: true,
 			},
 			wantErr: errorCodeMissingAuthProvider,
 		},

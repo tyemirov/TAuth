@@ -123,9 +123,6 @@ func (sessions *OAuthBrowserSessions) LoginPassword(
 	if !exists || !config.PasswordAuthEnabled || sessions.passwordCredentials == nil || sessions.users == nil || sessions.refreshTokens == nil {
 		return false, nil
 	}
-	if !config.AllowInsecureHTTP && !config.TransportPolicy.IsHTTPS(request) {
-		return false, nil
-	}
 	normalizedEmail, emailErr := normalizePasswordEmail(email)
 	if emailErr != nil || password == "" || !isAllowedUser(normalizedEmail, config.AllowedUsers) {
 		return false, nil
@@ -161,9 +158,6 @@ func (sessions *OAuthBrowserSessions) LoginGoogle(
 ) (bool, error) {
 	config, exists := sessions.registry.ConfigByID(tenantID)
 	if !exists || strings.TrimSpace(config.GoogleWebClientID) == "" || sessions.nonces == nil || sessions.users == nil || sessions.refreshTokens == nil {
-		return false, nil
-	}
-	if !config.AllowInsecureHTTP && !config.TransportPolicy.IsHTTPS(request) {
 		return false, nil
 	}
 	validator, validatorErr := resolveGoogleValidator(ctx)
@@ -281,6 +275,6 @@ func (sessions *OAuthBrowserSessions) applicationProfile(
 func writeOAuthBrowserCookie(response http.ResponseWriter, config ServerConfig, name string, value string, path string, expiresAt time.Time) {
 	http.SetCookie(response, &http.Cookie{
 		Name: name, Value: value, Path: path, Domain: config.CookieDomain, Expires: expiresAt,
-		Secure: !config.AllowInsecureHTTP, HttpOnly: true, SameSite: config.SameSiteMode,
+		Secure: true, HttpOnly: true, SameSite: config.SameSiteMode,
 	})
 }

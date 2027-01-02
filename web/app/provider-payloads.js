@@ -35,25 +35,21 @@ const invalid = (field, message) => ({
 });
 
 /**
- * Accepts the URLs TAuth accepts. Tenants without local development need an
- * HTTPS URL on a public host name.
- * @param {string} value @param {boolean} local @returns {URL|null}
+ * Accepts an absolute URL without user information or a fragment. HTTP needs a
+ * loopback host.
+ * @param {string} value @returns {URL|null}
  */
-function absoluteURL(value, local) {
+function absoluteURL(value) {
   try {
     const url = new URL(value);
     if (
       !/^https?:\/\/[^/?#@]+(?:[/?]|$)/i.test(value) ||
       /[#\\\s]/.test(value) ||
-      !url.host
+      !url.host ||
+      (url.protocol === "http:" && !LOOPBACK.includes(url.hostname))
     )
       return null;
-    if (local) return ["https:", "http:"].includes(url.protocol) ? url : null;
-    const literal =
-      url.hostname === "localhost" ||
-      url.hostname.startsWith("[") ||
-      /^[0-9.]+$/.test(url.hostname);
-    return url.protocol === "https:" && !literal ? url : null;
+    return url;
   } catch {
     return null;
   }
@@ -62,10 +58,10 @@ function absoluteURL(value, local) {
 /**
  * Invitations and password recovery share a mail key. The recovery permission
  * is independent of sign-in, signup and full account management.
- * @param {StoredDelivery} stored @param {DeliveryValues} values @param {string[]} origins @param {boolean} local
+ * @param {StoredDelivery} stored @param {DeliveryValues} values @param {string[]} origins
  * @returns {PatchResult}
  */
-export function deliveryPatch(stored, values, origins, local) {
+export function deliveryPatch(stored, values, origins) {
   const invitationURL = values.invitationURL.trim();
   const resetURL = values.resetURL.trim();
   const apiKey = values.apiKey.trim();
@@ -96,12 +92,8 @@ export function deliveryPatch(stored, values, origins, local) {
     ["delivery-reset-url", resetURL, enabling || resetURL !== stored.resetURL],
   ])) {
     if (!value || !changed) continue;
-    const page = absoluteURL(value, local);
-    if (
-      !page ||
-      !origins.includes(page.origin) ||
-      (page.protocol === "http:" && !LOOPBACK.includes(page.hostname))
-    )
+    const page = absoluteURL(value);
+    if (!page || !origins.includes(page.origin))
       return invalid(
         field,
         `Use an HTTPS page on one of this tenant's frontend origins: ${origins.join(", ")}.`,

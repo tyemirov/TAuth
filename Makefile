@@ -18,14 +18,7 @@ test-local-lifecycle: install-browser
 
 .PHONY: ci format lint test-go test-js test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime
 
-ci: format lint test-go test-test-fixture-runtime test-js verify-js test-console-browser test-console-pages test-installed-gateway test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime test-local-lifecycle test-managed-proxy-trust
-
-.PHONY: test-proxy-trust test-managed-proxy-trust
-test-proxy-trust:
-	$(GO) test ./cmd/server ./internal/appconfig ./internal/authkit ./internal/oauthserver ./internal/transportsecurity -run 'TestManagedServiceConfigTrustedProxy|TestManagedProxy|TestTransportPolicy|TestProxyHost|TestPolicy|TestCredential.*Transport|TestOAuthCredentialRoutesRejectForgedTransport' -count=1
-
-test-managed-proxy-trust:
-	bash tests/managed-proxy-trust.sh
+ci: format lint test-go test-test-fixture-runtime test-js verify-js test-console-browser test-console-pages test-installed-gateway test-empty-tenant-bootstrap-runtime test-oauth-provider-bootstrap-runtime test-local-lifecycle
 
 .PHONY: up down
 up down:

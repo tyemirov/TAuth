@@ -63,7 +63,7 @@ GET  /me
 
 The proxy sets the configured tenant header and forwarded API host.
 It removes upstream cookie domains and sets host-only, HttpOnly cookies.
-HTTPS cookies are Secure. The refresh cookie keeps its `/auth` path.
+Cookies are always Secure. The refresh cookie keeps its `/auth` path.
 The customer API supplies one exact CORS origin and rejects other origins.
 It rejects an incoming tenant header that differs from its configured tenant.
 

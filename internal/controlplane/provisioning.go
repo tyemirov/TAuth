@@ -122,7 +122,6 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 			return resourceResult{}, failure(409, "validator_contract_conflict")
 		}
 		next.RequireTenantHeader = active.RequireTenantHeader
-		next.AllowInsecureHTTP = active.AllowInsecureHTTP
 	}
 
 	local := false
@@ -137,9 +136,6 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	}
 	if tenant.ActiveRevision == nil {
 		next.RequireTenantHeader = local
-		if local {
-			next.AllowInsecureHTTP = true
-		}
 	}
 	revision := current.Revision + 1
 	if err := store.saveConfiguration(ctx.Request.Context(), next, revision, "gateway-draft"); err != nil {

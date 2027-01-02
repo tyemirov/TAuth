@@ -54,7 +54,6 @@ func newGoogleWebFixture(t *testing.T) *googleWebFixture {
 	t.Helper()
 	config := newTestServerConfig()
 	config.TenantOrigins = []string{redirectOrigin}
-	config.AllowInsecureHTTP = false
 	config.GoogleWebClientSecret = "fixture-secret"
 	config.GoogleWebRedirectURI = googleCallback
 	config.AllowedUsers = map[string]struct{}{"member@example.com": {}}
@@ -96,7 +95,6 @@ func TestGoogleWebHTTPStartRejections(t *testing.T) {
 		{"tenant conflict", start + "&tenant_id=tenant-test", ""},
 		{"unsupported field", start + "&scope=email", ""},
 		{"malformed query", start + "&dummy=%xy", ""},
-		{"insecure", strings.Replace(start, "https://", "http://", 1), ""},
 		{"other callback host", strings.Replace(start, "api.example.com", "other.example", 1), ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -264,7 +262,6 @@ func TestGoogleWebHTTPRecoveryBoundary(t *testing.T) {
 func TestGoogleWebHTTPCallbackOrigin(t *testing.T) {
 	for _, test := range []struct{ name, callback, origin string }{
 		{"different host", "https://other.example/auth/google/callback", ""},
-		{"insecure", "http://api.example.com/auth/google/callback", ""},
 		{"foreign origin", googleCallback, "https://other.example"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

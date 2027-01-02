@@ -4,7 +4,7 @@
 const AUTH_CLIENT_CACHE_BUSTER_PARAM = "tauth_cache_buster";
 const GIS_SCRIPT_URL = "https://accounts.google.com/gsi/client";
 const DEFAULT_DEMO_CONFIG = Object.freeze({
-  baseUrl: "http://localhost:8082",
+  baseUrl: "https://localhost:8082",
   googleClientId:
     "212947889486-vr99ionvvoie1ke2ee8qelv34oglseoj.apps.googleusercontent.com",
   tenantId: "demo",

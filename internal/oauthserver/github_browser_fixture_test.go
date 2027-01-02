@@ -24,12 +24,8 @@ func TestGitHubOAuthBrowserFixture(t *testing.T) {
 	}
 	const resourceID = testOAuthResource
 	fixture := newGitHubOAuthFixture(t, "sqlite", true, func(document *tenants.FileDocument) {
-		document.Tenants[0].AllowInsecureHTTP = false
 		document.Tenants[0].TenantOrigins = []string{testsupport.LLMProxyWebsite}
 	})
-	if fixture.server.config.AllowInsecureHTTP() {
-		t.Fatal("browser fixture permits insecure OAuth HTTP")
-	}
 	original := fixture.provider.Server.Config.Handler
 	fixture.provider.Server.Config.Handler = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {

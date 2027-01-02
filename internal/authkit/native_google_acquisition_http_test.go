@@ -18,7 +18,7 @@ func TestNativeGoogleAcquisitionHTTP(t *testing.T) {
 	config.NativeGoogleClients[1].AcquisitionFlow = "google_credential_manager"
 	router := gin.New()
 	MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-	server := httptest.NewServer(router)
+	server := httptest.NewTLSServer(router)
 	defer server.Close()
 	for _, platform := range []string{"android", "ios", ""} {
 		t.Run(platform, func(t *testing.T) {
@@ -98,7 +98,7 @@ func TestNativeGoogleAndroidNonceExchangeHTTP(t *testing.T) {
 			accounts := NewMemoryPasswordCredentialStore()
 			router := gin.New()
 			MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, accounts, newTestPasswordResetDispatcher(t))
-			server := httptest.NewServer(router)
+			server := httptest.NewTLSServer(router)
 			defer server.Close()
 			issued, err := server.Client().Post(server.URL+"/auth/nonce", "application/json", nil)
 			if err != nil {
@@ -174,7 +174,7 @@ func TestNativeGoogleAndroidAuthorizationCodeDiscoveryHTTP(t *testing.T) {
 			config.NativeGoogleClients[1].RedirectURIs = []string{"com.demo:/android"}
 			router := gin.New()
 			MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-			server := httptest.NewServer(router)
+			server := httptest.NewTLSServer(router)
 			defer server.Close()
 			for _, platform := range []string{"android", ""} {
 				response, err := server.Client().Get(server.URL + "/auth/google/native/config?platform=" + platform)

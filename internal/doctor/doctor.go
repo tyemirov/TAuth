@@ -144,16 +144,6 @@ func validateConfig(ctx context.Context, configPath string, checkDatabase bool) 
 	}
 	validateOAuthConfig(config.OAuthServer(), tenantConfig, &result)
 
-	baseConfig := authkit.ServerConfig{
-		AppJWTIssuer: appconfig.DefaultJWTIssuer,
-	}
-	sameSiteResolver := authkit.NewSameSiteResolver(bool(config.Server.EnableCORS))
-	_, registryErr := authkit.BuildTenantRegistry(baseConfig, tenantConfig, sameSiteResolver)
-	if registryErr != nil {
-		result.Valid = false
-		result.Errors = append(result.Errors, fmt.Sprintf("build_registry: %v", registryErr))
-	}
-
 	for _, tenant := range tenantConfig.Tenants() {
 		result.TenantIDs = append(result.TenantIDs, string(tenant.ID()))
 		validateTenantConfig(tenant, &result)
@@ -241,9 +231,6 @@ func validateTenantConfig(tenant tenants.Tenant, result *DiagnosticResult) {
 		result.Errors = append(result.Errors, fmt.Sprintf("tenant[%s]: refresh_cookie_name is required", tenantID))
 	}
 
-	if tenant.AllowInsecureHTTP() {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("tenant[%s]: allow_insecure_http is enabled (use only for development)", tenantID))
-	}
 }
 
 func validateCrossConfigs(configsByPath map[string]tenants.Config) crossValidation {

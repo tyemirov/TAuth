@@ -71,14 +71,11 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	if listenErr != nil {
 		t.Fatalf("listen: %v", listenErr)
 	}
-	issuer := "http://" + listener.Addr().String()
+	issuer := "https://" + listener.Addr().String()
 	appConfig, tenantConfig := loadOAuthTestConfig(t, issuer)
 
 	baseConfig := authkit.ServerConfig{AppJWTIssuer: "tauth", SessionTTL: 15 * time.Minute, RefreshTTL: time.Hour, NonceTTL: 5 * time.Minute}
-	tenantRegistry, registryErr := authkit.BuildTenantRegistry(baseConfig, tenantConfig, authkit.NewSameSiteResolver(false))
-	if registryErr != nil {
-		t.Fatalf("build tenant registry: %v", registryErr)
-	}
+	tenantRegistry := authkit.BuildTenantRegistry(baseConfig, tenantConfig, authkit.CookieSameSiteMode(false))
 	users := web.NewInMemoryUsers()
 	refreshSessions := authkit.NewMemoryRefreshTokenStore()
 	passwords := authkit.NewMemoryPasswordCredentialStore()
@@ -104,7 +101,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	store := NewMemoryStore()
 	nonces := authkit.NewMemoryNonceStore(5 * time.Minute)
 	oauthHandler, handlerErr := NewServer(
-		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, publishedMetadataResolver(appConfig),
+		appConfig.OAuthServer(), registry, store, signer, publishedMetadataResolver(appConfig),
 		authkit.NewOAuthBrowserSessions(tenantRegistry, users, refreshSessions, nonces, passwords),
 	)
 	if handlerErr != nil {
@@ -114,15 +111,13 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	if mountErr := oauthHandler.Mount(router); mountErr != nil {
 		t.Fatalf("mount server: %v", mountErr)
 	}
-	httpServer := &http.Server{Handler: router, ReadHeaderTimeout: time.Second}
-	go func() { _ = httpServer.Serve(listener) }()
-	t.Cleanup(func() { _ = httpServer.Shutdown(context.Background()) })
+	transport := serveHTTPS(t, listener, router)
 
 	jar, jarErr := cookiejar.New(nil)
 	if jarErr != nil {
 		t.Fatalf("cookie jar: %v", jarErr)
 	}
-	client := &http.Client{Jar: jar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: transport, Jar: jar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 
 	metadataResponse := doRequest(t, client, http.MethodGet, issuer+authorizationServerMetadataPath, nil)
 	assertStatus(t, metadataResponse, http.StatusOK)
@@ -308,7 +303,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	if googleJarErr != nil {
 		t.Fatalf("Google cookie jar: %v", googleJarErr)
 	}
-	googleClient := &http.Client{Jar: googleJar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	googleClient := &http.Client{Transport: transport, Jar: googleJar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 	googleAuthorize := doRequest(t, googleClient, http.MethodGet, authorizationURL(issuer, challenge, "state-google", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
 	assertStatus(t, googleAuthorize, http.StatusSeeOther)
 	googleLoginLocation := googleAuthorize.Header.Get("Location")
@@ -433,7 +428,6 @@ func loadOAuthTestConfig(t *testing.T, issuer string) (*appconfig.ApplicationCon
   database_url: ""
 oauth:
   enabled: true
-  allow_insecure_http: %t
   issuer: %q
   authorization_endpoint: %q
   token_endpoint: %q
@@ -480,8 +474,7 @@ tenants:
     session_ttl: "15m"
     refresh_ttl: "1h"
     nonce_ttl: "5m"
-    allow_insecure_http: true
-`, listenerAddress(issuer), strings.HasPrefix(issuer, "http://"), issuer, issuer+"/oauth/authorize", issuer+"/oauth/token", issuer+"/oauth/revoke", issuer+"/oauth/jwks", issuer+"/oauth/login", issuer+"/oauth/consent", keyBase64, testOAuthTenant, testsupport.LLMProxyWebsite, testGoogleClientID, testOAuthResource, testOAuthScope)
+`, listenerAddress(issuer), issuer, issuer+"/oauth/authorize", issuer+"/oauth/token", issuer+"/oauth/revoke", issuer+"/oauth/jwks", issuer+"/oauth/login", issuer+"/oauth/consent", keyBase64, testOAuthTenant, testsupport.LLMProxyWebsite, testGoogleClientID, testOAuthResource, testOAuthScope)
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if writeErr := os.WriteFile(configPath, []byte(config), 0o600); writeErr != nil {
 		t.Fatalf("write config: %v", writeErr)
@@ -666,14 +659,11 @@ func TestSecurityOAuthPasswordSharesJSONBudget(t *testing.T) {
 	if listenErr != nil {
 		t.Fatalf("listen: %v", listenErr)
 	}
-	issuer := "http://" + listener.Addr().String()
+	issuer := "https://" + listener.Addr().String()
 	appConfig, tenantConfig := loadOAuthTestConfig(t, issuer)
 
 	baseConfig := authkit.ServerConfig{AppJWTIssuer: "tauth", SessionTTL: 15 * time.Minute, RefreshTTL: time.Hour, NonceTTL: 5 * time.Minute}
-	tenantRegistry, registryErr := authkit.BuildTenantRegistry(baseConfig, tenantConfig, authkit.NewSameSiteResolver(false))
-	if registryErr != nil {
-		t.Fatalf("build tenant registry: %v", registryErr)
-	}
+	tenantRegistry := authkit.BuildTenantRegistry(baseConfig, tenantConfig, authkit.CookieSameSiteMode(false))
 	users := web.NewInMemoryUsers()
 	refreshSessions := authkit.NewMemoryRefreshTokenStore()
 	passwords := authkit.NewMemoryPasswordCredentialStore()
@@ -698,7 +688,7 @@ func TestSecurityOAuthPasswordSharesJSONBudget(t *testing.T) {
 	store := NewMemoryStore()
 	nonces := authkit.NewMemoryNonceStore(5 * time.Minute)
 	oauthHandler, handlerErr := NewServer(
-		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, publishedMetadataResolver(appConfig),
+		appConfig.OAuthServer(), registry, store, signer, publishedMetadataResolver(appConfig),
 		authkit.NewOAuthBrowserSessions(tenantRegistry, users, refreshSessions, nonces, passwords),
 	)
 	if handlerErr != nil {
@@ -709,15 +699,13 @@ func TestSecurityOAuthPasswordSharesJSONBudget(t *testing.T) {
 		t.Fatalf("mount server: %v", mountErr)
 	}
 	authkit.MountAuthRoutesWithPassword(router, tenantRegistry, users, refreshSessions, nonces, passwords, newTestPasswordResetDispatcher(t), nil, nil)
-	httpServer := &http.Server{Handler: router, ReadHeaderTimeout: time.Second}
-	go func() { _ = httpServer.Serve(listener) }()
-	t.Cleanup(func() { _ = httpServer.Shutdown(context.Background()) })
+	transport := serveHTTPS(t, listener, router)
 
 	jar, jarErr := cookiejar.New(nil)
 	if jarErr != nil {
 		t.Fatalf("cookie jar: %v", jarErr)
 	}
-	client := &http.Client{Jar: jar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: transport, Jar: jar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 
 	for attempt := 0; attempt < 1; attempt++ {
 		response, err := client.Post(issuer+"/auth/password/login", "application/json", strings.NewReader(`{"email":"user@example.com","password":"wrong"}`))

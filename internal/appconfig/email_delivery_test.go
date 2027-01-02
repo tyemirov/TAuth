@@ -26,6 +26,7 @@ func TestServiceConfigRequiresOperatorEmailDelivery(t *testing.T) {
 		"operation deadline":   "email_delivery:\n  server_address: pingwin-grpc:50051\n  connection_timeout_seconds: 1\n",
 		"plain setup page":     testEmailDeliveryYAML + "  key_setup_url: http://pingwin.example.test/\n",
 		"unknown field":        testEmailDeliveryYAML + "  api_key: shared\n",
+		"removed proxy trust":  "server:\n  trusted_proxy_hosts: [caddy]\n" + testEmailDeliveryYAML,
 	} {
 		if _, err := ParseConfig([]byte(payload)); err == nil || !strings.HasPrefix(err.Error(), ErrorCodeInvalidConfigFile) {
 			t.Fatalf("%s: error = %v", name, err)

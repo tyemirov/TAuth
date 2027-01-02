@@ -7,10 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tyemirov/tauth/internal/tenants"
-	"github.com/tyemirov/tauth/internal/transportsecurity"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,7 +25,7 @@ const ErrorCodeInvalidCORSOrigin = "config.cors_invalid_origin"
 const ErrorCodeCORSOriginNotAllowed = "config.cors_origin_not_allowed"
 
 // ConfigSchemaVersion identifies the config.yaml schema version.
-const ConfigSchemaVersion = "tauth.config.v12"
+const ConfigSchemaVersion = "tauth.config.v13"
 
 // DefaultListenAddr is used when listen_addr is omitted.
 const DefaultListenAddr = ":8080"
@@ -37,20 +35,16 @@ const DefaultJWTIssuer = "tauth"
 
 // ApplicationConfig represents the parsed config.yaml payload.
 type ApplicationConfig struct {
-	Admin           AdminSettings         `yaml:"admin"`
-	Server          ServerSettings        `yaml:"server"`
-	EmailDelivery   EmailDeliverySettings `yaml:"email_delivery"`
-	OAuth           FileOAuthSettings     `yaml:"oauth"`
-	Tenants         []tenants.FileTenant  `yaml:"tenants,omitempty"`
-	oauth           OAuthServerConfig
-	transportPolicy transportsecurity.Policy
+	Admin         AdminSettings         `yaml:"admin"`
+	Server        ServerSettings        `yaml:"server"`
+	EmailDelivery EmailDeliverySettings `yaml:"email_delivery"`
+	OAuth         FileOAuthSettings     `yaml:"oauth"`
+	Tenants       []tenants.FileTenant  `yaml:"tenants,omitempty"`
+	oauth         OAuthServerConfig
 }
 
 // ServerSettings describe server-level configuration settings.
 type ServerSettings struct {
-	TrustedProxyCIDRs           []string `yaml:"trusted_proxy_cidrs"`
-	TrustedProxyHosts           []string `yaml:"trusted_proxy_hosts"`
-	TrustedProxyLookupTimeout   string   `yaml:"trusted_proxy_lookup_timeout"`
 	ListenAddr                  string   `yaml:"listen_addr"`
 	DatabaseURL                 string   `yaml:"database_url"`
 	TenantEncryptionKey         string   `yaml:"tenant_encryption_key"`
@@ -166,20 +160,6 @@ func finishConfig(document ApplicationConfig, requireEmailDelivery bool) (*Appli
 		return nil, err
 	}
 	document.Admin = admin
-	var lookupTimeout time.Duration
-	if document.Server.TrustedProxyLookupTimeout != "" {
-		lookupTimeout, err = time.ParseDuration(document.Server.TrustedProxyLookupTimeout)
-		if err != nil {
-			return nil, fmt.Errorf("%s: trusted_proxy_lookup_timeout: %w", ErrorCodeInvalidConfigFile, err)
-		}
-	}
-	policy, policyErr := transportsecurity.NewPolicy(transportsecurity.ProxyConfig{
-		CIDRs: document.Server.TrustedProxyCIDRs, Hosts: document.Server.TrustedProxyHosts, LookupTimeout: lookupTimeout,
-	}, net.DefaultResolver)
-	if policyErr != nil {
-		return nil, fmt.Errorf("%s: %w", ErrorCodeInvalidConfigFile, policyErr)
-	}
-	document.transportPolicy = policy
 	if strings.TrimSpace(document.Server.ListenAddr) == "" {
 		document.Server.ListenAddr = DefaultListenAddr
 	}
@@ -208,35 +188,7 @@ func (config ApplicationConfig) OAuthServer() OAuthServerConfig {
 	return config.oauth.clone()
 }
 
-// TransportPolicy returns the validated server transport policy.
-func (config ApplicationConfig) TransportPolicy() transportsecurity.Policy {
-	return config.transportPolicy
-}
-
 func expandApplicationConfigEnv(config ApplicationConfig) ApplicationConfig {
-	var proxyCIDRs []string
-	for _, raw := range config.Server.TrustedProxyCIDRs {
-		expanded := os.ExpandEnv(raw)
-		if strings.TrimSpace(expanded) == "" {
-			continue
-		}
-		for _, cidr := range strings.Split(expanded, ",") {
-			proxyCIDRs = append(proxyCIDRs, strings.TrimSpace(cidr))
-		}
-	}
-	config.Server.TrustedProxyCIDRs = proxyCIDRs
-	var proxyHosts []string
-	for _, raw := range config.Server.TrustedProxyHosts {
-		expanded := os.ExpandEnv(raw)
-		if strings.TrimSpace(expanded) == "" {
-			continue
-		}
-		for _, hostname := range strings.Split(expanded, ",") {
-			proxyHosts = append(proxyHosts, strings.TrimSpace(hostname))
-		}
-	}
-	config.Server.TrustedProxyHosts = proxyHosts
-	config.Server.TrustedProxyLookupTimeout = os.ExpandEnv(config.Server.TrustedProxyLookupTimeout)
 	config.Admin.Emails = expandEnvSlice(config.Admin.Emails)
 	config.Server.ListenAddr = os.ExpandEnv(config.Server.ListenAddr)
 	config.Server.DatabaseURL = os.ExpandEnv(config.Server.DatabaseURL)

@@ -1,6 +1,6 @@
 # Deployment
 
-This guide owns service startup, local orchestration, proxy trust, database retention, and the database schema.
+This guide owns service startup, local orchestration, HTTPS, database retention, and the database schema.
 The [configuration reference](service-configuration.md) owns service and tenant fields.
 The [console runbook](tenant-console-operations.md) owns bootstrap, enrollment, tenant administration, and key replacement.
 
@@ -67,11 +67,28 @@ The manifest was checked against FWD v9.3.43, lifecycle contract 4.
 `FWD_EXECUTABLE` can select an explicit installed command.
 A release, publication, deployment, and live-provider qualification each require their own evidence.
 
-## HTTPS and proxy trust
+## HTTPS
 
-The deployment manifest supplies reverse proxy trust through the stable `caddy` Docker DNS name.
-The managed service receives `TAUTH_TRUSTED_PROXY_HOSTS=caddy` and `TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT=1s` from the manifest.
-Private proxy inputs and container IP addresses are not necessary.
+TAuth serves plain HTTP and always assumes that the client connection uses HTTPS.
+It does not inspect TLS, `X-Forwarded-Proto`, or the peer address, and it always sets `Secure` on cookies.
+The deployment owns the protocol:
+
+- Terminate HTTPS in a reverse proxy in front of TAuth.
+- Keep the TAuth HTTP port private. Only the proxy and services on the same private network can reach it. Do not publish it to another network, because credentials on that port have no transport protection.
+- Redirect or refuse public HTTP requests at the proxy.
+
+The managed deployment reaches TAuth through the gateway Caddy. Local stacks also terminate HTTPS in front of TAuth.
+A registered native OAuth client can receive its callback on `http://localhost` or a loopback address ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)). That callback goes to the application, not to TAuth.
+
+Service configuration rejects the removed `trusted_proxy_cidrs`, `trusted_proxy_hosts`, and `trusted_proxy_lookup_timeout` fields and the removed `oauth.allow_insecure_http` field.
+Remove them from the private service configuration in the same deployment that installs this release.
+A retained [test fixture](test-fixture.md) directory from an earlier release also contains them, so make a new directory.
+
+Stored tenants need no change. An `allow_insecure_http` value that an earlier release stored has no effect.
+
+Production addresses must use `https://`. Tenant page origins, account email pages, and OAuth resource identifiers can use `http://` on a loopback host, such as `http://localhost:3000`.
+The OAuth issuer and the customer API origin always use `https://`.
+Safari does not keep `Secure` cookies from an `http://localhost` page, so use HTTPS for local tests in Safari.
 
 ## Pingwin email delivery
 
@@ -79,42 +96,6 @@ The managed service configuration reads the Pingwin endpoint from `TAUTH_PINGWIN
 The manifest supplies the address from the `pingwin.grpc` capability and the page as a literal URL.
 The service does not start without a Pingwin address.
 Every tenant sends through this endpoint with its own Pingwin API key. Tenants cannot name another Pingwin address.
-
-TAuth compares the connection peer with the DNS response for each forwarded HTTPS request.
-A TAuth restart is not necessary after proxy replacement.
-DNS failures reject forwarded HTTPS requests and produce diagnostics.
-
-FWD and Docker administrators control the proxy alias and DNS configuration.
-TAuth does not trust an adjacent container without that alias.
-
-For a standalone proxy that terminates TLS at fixed addresses, set `TAUTH_TRUSTED_PROXY_CIDRS` to its actual peer ranges, separated by commas.
-For a standalone proxy with a stable DNS name, configure `server.trusted_proxy_hosts` and a positive `server.trusted_proxy_lookup_timeout` duration.
-
-The managed deployment supplies hostname trust through the manifest and does not use the CIDR input.
-An unset or empty value trusts no forwarding peer. Invalid nonempty CIDRs stop configuration loading.
-
-TAuth accepts direct TLS, or one exact `X-Forwarded-Proto: https` value from a configured connection peer.
-Duplicate or comma-separated scheme values fail transport classification. `Forwarded` and `Host` supply no transport evidence.
-
-The proxy must overwrite `X-Forwarded-Proto` from its actual client connection scheme.
-For Nginx, use its [proxy header directive](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header):
-
-```nginx
-proxy_set_header X-Forwarded-Proto $scheme;
-```
-
-Credential routes require this transport contract before they read credentials or change state.
-The explicit tenant `allow_insecure_http` setting disables the tenant HTTPS requirement. Use this setting for development. OAuth local HTTP requires its loopback issuer and a loopback connection peer.
-
-For a standalone service with fixed proxy addresses, use this configuration fragment:
-
-```yaml
-server:
-  trusted_proxy_cidrs: ["${TAUTH_TRUSTED_PROXY_CIDRS}"]
-```
-
-For a standalone proxy with a stable DNS name, use `trusted_proxy_hosts` and a positive lookup timeout.
-The [service example](service-configuration.md#service-settings) shows those fields.
 
 ## Database and encryption key
 
@@ -191,23 +172,38 @@ Fold schema migrations into a new baseline only after each database in the inven
 
 ## Local development
 
-Run `make up` from the repository root. Docker Compose builds the current source and starts the service and browser frontend.
+Run `make up` from the repository root. Docker Compose builds the current source and starts the service, the browser frontend, and a Caddy edge that terminates HTTPS.
 The launcher selects the frontend image platform from the Docker daemon.
-Open `http://localhost:8081/app/` for the tenant console. The API address is `http://localhost:8082`.
+Open `https://localhost:8081/app/` for the tenant console. The API address is `https://localhost:8082`.
 
 Both ports bind to `127.0.0.1`.
 Run `make down` to stop the containers. This command keeps the database volume and local keys for the next start.
 
+### Local certificate
+
+The certificate covers `localhost`, `127.0.0.1`, and `::1`. It is valid for 820 days, and `make up` replaces it in its last 7 days.
+Each certificate has its own local authority. `make up` deletes the authority key, so the authority cannot issue another certificate.
+Trust `.cache/tauth-local/tls/local-ca.pem` in the browser or the operating system. On macOS, this command trusts it for your user:
+
+```sh
+security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db .cache/tauth-local/tls/local-ca.pem
+```
+
+For a command-line client, pass the file as its certificate authority, for example with `curl --cacert`.
+
+### Local keys and database
+
 The first start creates random keys in `.cache/tauth-local/runtime.env` and initializes the reserved console tenant.
 Later starts, including starts after a source update, use the same keys and database. Keep the key file with the database.
-A local database from v2.2.38 or earlier stops `make up` with `pending schema migrations` or a `schema mismatch`. Remove that database with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
+A local database that an earlier release started over HTTP stops `make up` with a `tauth` container that exits. Its log shows `config.cors_origin_not_allowed`, because the console address changed to HTTPS.
+A local database from v2.2.38 or earlier stops `make up` with `pending schema migrations` or a `schema mismatch`. Remove such a database with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
 
 The local stack uses the same public Google client ID as the Ledger demo.
 For another Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first `make up`.
 After the first start, use the [console client replacement procedure](tenant-console-operations.md#console-google-client-replacement).
 
 The database retains the console client ID. A later environment override does not change that ID.
-Authorize `http://localhost:8081` in that client's Google configuration before login.
+Authorize `https://localhost:8081` in that client's Google configuration before login.
 
 Every verified Google user can enroll, regardless of login order.
 The local `admin.emails` configuration controls access to the account directory.

@@ -16,7 +16,6 @@ email_delivery:
 
 oauth:
   enabled: true
-  allow_insecure_http: true
   issuer: "${TAUTH_LOCAL_API_ORIGIN}"
   authorization_endpoint: "${TAUTH_LOCAL_API_ORIGIN}/oauth/authorize"
   token_endpoint: "${TAUTH_LOCAL_API_ORIGIN}/oauth/token"

@@ -141,8 +141,6 @@ Give each term one meaning. Use the same term for the same concept in all docume
 - `validator export`: The independent tenant, signing key, and cookie configuration used by a backend validator.
 - `build identity`: The Go module and source revision information recorded in one executable.
 
-- `proxy trust`: A rule that permits a reverse proxy to supply the HTTPS scheme of a client request.
-
 - `public user ID`: The fixed tenant-scoped account identifier that TAuth supplies to applications and uses in session claims.
 - `internal account ID`: The opaque identifier that TAuth uses for its account resources.
 - `application subject`: The public user ID in a signed TAuth session or OAuth credential.

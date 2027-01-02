@@ -36,7 +36,7 @@ I will deploy TAuth as a separate service with production-grade settings.
 - Configure the tenant entry with tenant origins, Google web client ID, JWT signing key, and TTLs that match existing session expectations.
 - Use a persistent refresh token store and set database_url to avoid losing refresh tokens between restarts.
 - Enable CORS only when the UI and TAuth are on different origins and include accounts.google.com and the product origin in cors_allowed_origins; list accounts.google.com under cors_allowed_origin_exceptions so validation permits the non-tenant origin.
-- Keep allow_insecure_http disabled in production and terminate TLS in front of TAuth so Secure cookies are issued.
+- Terminate HTTPS in front of TAuth and keep its HTTP port private. TAuth always sets `Secure` on cookies.
 - Use environment variable expansion for secrets in the YAML to keep signing keys and client IDs out of the file.
 
 ### 3. Update Google Identity configuration

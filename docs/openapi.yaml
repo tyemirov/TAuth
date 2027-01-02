@@ -1212,6 +1212,7 @@ paths:
         Sign-in policy changes apply to new sign-ins and preserve configured provider credentials and existing sessions.
         With Apple enabled, an owner edit that changes api_base_url stores the Apple Return URL derived from the new origin,
         and an empty api_base_url returns 409 customer_api_configuration_required. Other edits keep the stored Return URL.
+        An api_base_url without HTTPS returns 422 management.api_base_url_https_required.
         A provisioning contribution keeps the Return URL of a bound tenant.
       security: [{ConsoleSession: []}, {ProvisioningBearer: []}]
       parameters:
@@ -2281,7 +2282,7 @@ components:
             properties:
               error:
                 type: string
-                enum: [invalid_request, google_login_not_configured, invalid_callback_origin, invalid_return_to, invalid_origin, https_required, invalid_state, store_failure]
+                enum: [invalid_request, google_login_not_configured, invalid_callback_origin, invalid_return_to, invalid_origin, invalid_state, store_failure]
     GitHubFailure:
       description: A stable GitHub login error without provider credentials or response bodies.
       content:
@@ -2814,7 +2815,7 @@ components:
       properties:
         google_web_client_id: {type: string, maxLength: 256}
         frontend_origins: {type: array, maxItems: 20, uniqueItems: true, items: {type: string, format: uri}}
-        api_base_url: {type: string, format: uri}
+        api_base_url: {type: string, format: uri, description: The HTTPS origin of the customer API. An empty value clears it.}
         local_development: {type: boolean}
         session_ttl: {type: string}
         refresh_ttl: {type: string}
@@ -2886,7 +2887,6 @@ components:
             - invalid_request
             - missing_tenant
             - github_login_not_configured
-            - https_required
             - invalid_origin
             - invalid_return_to
             - invalid_state

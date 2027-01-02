@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/tyemirov/tauth/internal/customerapp"
@@ -62,3 +63,29 @@ func TestCustomerAPIConfigurationBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderCookiesAreAlwaysSecure(t *testing.T) {
+	for _, apiOrigin := range []string{"https://api.customer.example", "http://localhost:9000"} {
+		upstream := roundTrip(func(request *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{"Set-Cookie": {"session=value; Path=/"}}, Body: http.NoBody, Request: request}, nil
+		})
+		frontend := strings.Replace(strings.Replace(apiOrigin, "api.", "app.", 1), "9000", "8000", 1)
+		handler, err := customerapp.New(customerapp.Config{UpstreamOrigin: "https://tauth.example", APIOrigin: apiOrigin, FrontendOrigin: frontend, TenantID: "expected", SessionCookie: "session", SessionKeyBase64: base64.StdEncoding.EncodeToString([]byte("example-key-for-boundary-test-32-bytes"))}, upstream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, apiOrigin+"/auth/nonce", nil)
+		request.Header.Set("Origin", frontend)
+		request.Header.Set("X-TAuth-Tenant", "expected")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		cookies := response.Result().Cookies()
+		if response.Code != http.StatusNoContent || len(cookies) != 1 || !cookies[0].Secure {
+			t.Errorf("%s: status %d, cookies %v", apiOrigin, response.Code, cookies)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (send roundTrip) RoundTrip(request *http.Request) (*http.Response, error) { return send(request) }

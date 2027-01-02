@@ -8,7 +8,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"sort"
@@ -89,7 +88,6 @@ var reservedOAuthEndpointPaths = map[string]struct{}{
 // FileOAuthSettings represents the raw OAuth authorization-server block.
 type FileOAuthSettings struct {
 	Enabled                 YamlBool                 `yaml:"enabled"`
-	AllowInsecureHTTP       YamlBool                 `yaml:"allow_insecure_http"`
 	Issuer                  string                   `yaml:"issuer"`
 	AuthorizationEndpoint   string                   `yaml:"authorization_endpoint"`
 	TokenEndpoint           string                   `yaml:"token_endpoint"`
@@ -124,7 +122,6 @@ type FileClientMetadataPolicy struct {
 // OAuthServerConfig is the validated issuer-level OAuth configuration.
 type OAuthServerConfig struct {
 	enabled                 bool
-	allowInsecureHTTP       bool
 	issuer                  string
 	authorizationEndpoint   string
 	tokenEndpoint           string
@@ -156,9 +153,6 @@ type ClientMetadataPolicy struct {
 
 // Enabled reports whether the OAuth authorization server is configured.
 func (config OAuthServerConfig) Enabled() bool { return config.enabled }
-
-// AllowInsecureHTTP reports whether loopback HTTP endpoints are permitted.
-func (config OAuthServerConfig) AllowInsecureHTTP() bool { return config.allowInsecureHTTP }
 
 // Issuer returns the canonical OAuth issuer.
 func (config OAuthServerConfig) Issuer() string { return config.issuer }
@@ -240,8 +234,7 @@ func parseOAuthServerConfig(raw FileOAuthSettings) (OAuthServerConfig, error) {
 		}
 		return OAuthServerConfig{}, nil
 	}
-	allowInsecureHTTP := bool(raw.AllowInsecureHTTP)
-	issuer, issuerURL, issuerErr := parseOAuthIssuer(raw.Issuer, allowInsecureHTTP)
+	issuer, issuerURL, issuerErr := parseOAuthIssuer(raw.Issuer)
 	if issuerErr != nil {
 		return OAuthServerConfig{}, issuerErr
 	}
@@ -306,7 +299,6 @@ func parseOAuthServerConfig(raw FileOAuthSettings) (OAuthServerConfig, error) {
 	}
 	return OAuthServerConfig{
 		enabled:                 true,
-		allowInsecureHTTP:       allowInsecureHTTP && isLoopbackHostname(issuerURL.Hostname()),
 		issuer:                  issuer,
 		authorizationEndpoint:   endpoints["authorization"],
 		tokenEndpoint:           endpoints["token"],
@@ -322,7 +314,7 @@ func parseOAuthServerConfig(raw FileOAuthSettings) (OAuthServerConfig, error) {
 	}, nil
 }
 
-func parseOAuthIssuer(raw string, allowInsecureHTTP bool) (string, *url.URL, error) {
+func parseOAuthIssuer(raw string) (string, *url.URL, error) {
 	issuer := strings.TrimSuffix(strings.TrimSpace(raw), "/")
 	parsed, parseErr := url.Parse(issuer)
 	if parseErr != nil || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
@@ -332,9 +324,6 @@ func parseOAuthIssuer(raw string, allowInsecureHTTP bool) (string, *url.URL, err
 		return "", nil, fmt.Errorf("%s: issuer path must be empty", ErrorCodeOAuthInvalidIssuer)
 	}
 	if parsed.Scheme == "https" {
-		return issuer, parsed, nil
-	}
-	if parsed.Scheme == "http" && allowInsecureHTTP && isLoopbackHostname(parsed.Hostname()) {
 		return issuer, parsed, nil
 	}
 	return "", nil, fmt.Errorf("%s: issuer must use HTTPS", ErrorCodeOAuthInvalidIssuer)
@@ -479,16 +468,8 @@ func parseClientMetadataPolicy(raw FileClientMetadataPolicy) (ClientMetadataPoli
 	}, nil
 }
 
-func isLoopbackHostname(hostname string) bool {
-	if strings.EqualFold(strings.TrimSpace(hostname), "localhost") {
-		return true
-	}
-	ipAddress := net.ParseIP(strings.TrimSpace(hostname))
-	return ipAddress != nil && ipAddress.IsLoopback()
-}
-
 func oauthSettingsHaveValues(raw FileOAuthSettings) bool {
-	return bool(raw.AllowInsecureHTTP) || strings.TrimSpace(raw.Issuer) != "" ||
+	return strings.TrimSpace(raw.Issuer) != "" ||
 		strings.TrimSpace(raw.AuthorizationEndpoint) != "" || strings.TrimSpace(raw.TokenEndpoint) != "" ||
 		strings.TrimSpace(raw.RevocationEndpoint) != "" || strings.TrimSpace(raw.JWKSURI) != "" ||
 		strings.TrimSpace(raw.LoginEndpoint) != "" || strings.TrimSpace(raw.ConsentEndpoint) != "" ||

@@ -54,7 +54,7 @@ func TestConsoleCORSChangesRemainRestartSafe(t *testing.T) {
 							path = headers.Get("Location")
 							id = tenant["id"].(string)
 							_, headers = owner.request("GET", path+"/configuration", nil, 200)
-							saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{previousOrigin}, "api_base_url": "http://localhost:9692", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, 200, "If-Match", headers.Get("ETag"))
+							saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{previousOrigin}, "api_base_url": "https://localhost:9692", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, 200, "If-Match", headers.Get("ETag"))
 							owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "initial")
 						}
 						if stage == 1 || stage == 3 {
@@ -64,7 +64,7 @@ func TestConsoleCORSChangesRemainRestartSafe(t *testing.T) {
 								if stage == 3 {
 									status = 200
 								}
-								owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{nextOrigin}, "api_base_url": "http://localhost:9694", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, status, "If-Match", headers.Get("ETag"))
+								owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{nextOrigin}, "api_base_url": "https://localhost:9694", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, status, "If-Match", headers.Get("ETag"))
 							} else {
 								_, headers := owner.request("GET", path, nil, 200)
 								status := 422

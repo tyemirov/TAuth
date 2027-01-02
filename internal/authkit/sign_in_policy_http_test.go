@@ -65,10 +65,7 @@ func TestSignInPolicyEnforcesApplicationRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		registry, err := BuildTenantRegistry(base, config, NewSameSiteResolver(false))
-		if err != nil {
-			t.Fatal(err)
-		}
+		registry := BuildTenantRegistry(base, config, CookieSameSiteMode(false))
 		router := gin.New()
 		MountAuthRoutesWithPassword(router, registry, users, refreshTokens, nonces, credentials, newTestPasswordResetDispatcher(t), &recordingEmailChallengeSender{}, nil)
 		return router, registry

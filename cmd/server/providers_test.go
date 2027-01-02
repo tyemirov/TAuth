@@ -217,7 +217,7 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		file.GoogleNativeClientID = "desktop-fixture.apps.googleusercontent.com"
 		file.AllowedUsers = []string{"member@example.com", "native-member@example.com"}
 		file.PasswordAuth = tenants.FilePasswordAuth{Enabled: true, Users: []tenants.FilePasswordUser{{Email: "member@example.com", PasswordHash: string(hash), DisplayName: "Retained member"}}}
-		file.AccountManagement = tenants.FileAccountManagement{Enabled: true, EmailDelivery: tenants.FileEmailDelivery{APIKey: "retained-delivery-key", EmailVerificationURL: "http://localhost:19091/verify", PasswordResetURL: "http://localhost:19091/reset", PasswordLinkURL: "http://localhost:19091/link"}}
+		file.AccountManagement = tenants.FileAccountManagement{Enabled: true, EmailDelivery: tenants.FileEmailDelivery{APIKey: "retained-delivery-key", EmailVerificationURL: "https://localhost:19091/verify", PasswordResetURL: "https://localhost:19091/reset", PasswordLinkURL: "https://localhost:19091/link"}}
 		file.NonceTTL = "3m"
 		encoded, err := json.Marshal(file)
 		if err != nil {
@@ -248,7 +248,7 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		}
 		owner.request("POST", path+"/activations", map[string]any{"revision": 1}, 201, "If-Match", `"configuration-1"`, "Idempotency-Key", "fixture-active")
 		application := owner
-		application.origin = "http://localhost:19091"
+		application.origin = "https://localhost:19091"
 		application.tenant = id
 		beforeLogin, _ := application.request("POST", "/auth/password/login", map[string]any{"email": "member@example.com", "password": "provider-fixture-password"}, 200)
 		view, headers := owner.request("GET", providers, nil, 200)
@@ -268,11 +268,11 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		// The customer API forwards the Apple callback, so Apple credentials need its origin.
 		owner.request("PATCH", providers, map[string]any{"apple": appleCredentials}, 409, "If-Match", headers.Get("ETag"))
 		owner.request("PATCH", providers, map[string]any{"apple": map[string]any{"redirect_uri": "https://apple.example.com/auth/apple/callback"}}, 400, "If-Match", headers.Get("ETag"))
-		if err := providerFixtureDB(owner).Table("tenant_configurations").Where("tenant_id = ?", id).Update("api_base_url", "http://localhost:19092").Error; err != nil {
+		if err := providerFixtureDB(owner).Table("tenant_configurations").Where("tenant_id = ?", id).Update("api_base_url", "https://api-2.example.com").Error; err != nil {
 			t.Fatal(err)
 		}
 		view, headers = owner.request("GET", providers, nil, 200)
-		if view["apple"].(map[string]any)["redirect_uri"] != "http://localhost:19092"+authkit.AppleCallbackPath {
+		if view["apple"].(map[string]any)["redirect_uri"] != "https://api-2.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("Apple callback not derived from the customer API origin: %v", view["apple"])
 		}
 		patch := map[string]any{"google_native_clients": []any{map[string]any{"platform": "android", "client_id": file.GoogleWebClientID}}, "apple": appleCredentials}
@@ -293,7 +293,7 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		owner.request("PATCH", providers, map[string]any{}, 200, "If-Match", headers.Get("ETag"))
 		owner.request("POST", path+"/activations", map[string]any{"revision": 2}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "preserved-provider-active")
 		after := providerFile(owner, id)
-		if after.AppleOAuth.RedirectURI != "http://localhost:19092"+authkit.AppleCallbackPath {
+		if after.AppleOAuth.RedirectURI != "https://api-2.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("stored Apple callback = %q", after.AppleOAuth.RedirectURI)
 		}
 		if !reflect.DeepEqual(after.AppleOAuth.AndroidRedirectURIs, []string{"com.example.native:/apple"}) {
@@ -360,7 +360,7 @@ func TestManagementProvidersPreserveSecretsHTTP(t *testing.T) {
 		if deliveryFile.AccountManagement.EmailDelivery.APIKey != "new-delivery-key" {
 			t.Fatal("explicit email key missing")
 		}
-		_, headers = owner.request("PATCH", providers, map[string]any{"email_delivery": map[string]any{"password_reset_url": "http://localhost:19091/reset-next"}}, 200, "If-Match", deliveryHeaders.Get("ETag"))
+		_, headers = owner.request("PATCH", providers, map[string]any{"email_delivery": map[string]any{"password_reset_url": "https://localhost:19091/reset-next"}}, 200, "If-Match", deliveryHeaders.Get("ETag"))
 		owner.request("POST", path+"/activations", map[string]any{"revision": 4}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "delivery-timeout-active")
 		deliveryFile = providerFile(owner, id)
 		if deliveryFile.AccountManagement.EmailDelivery.APIKey != "new-delivery-key" {
@@ -483,12 +483,12 @@ func TestManagementAppleCallbackFollowsCustomerAPIHTTP(t *testing.T) {
 		path := headers.Get("Location")
 		providers := path + "/configuration/providers"
 		configuration := func(apiBaseURL string) map[string]any {
-			return map[string]any{"google_web_client_id": "fixture-client.apps.googleusercontent.com", "frontend_origins": []string{"http://localhost:19091"}, "api_base_url": apiBaseURL, "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
+			return map[string]any{"google_web_client_id": "fixture-client.apps.googleusercontent.com", "frontend_origins": []string{"https://localhost:19091"}, "api_base_url": apiBaseURL, "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
 		}
 		_, headers = owner.request("GET", path+"/configuration", nil, 200)
-		_, headers = owner.request("PUT", path+"/configuration", configuration("http://localhost:19092"), 200, "If-Match", headers.Get("ETag"))
+		_, headers = owner.request("PUT", path+"/configuration", configuration("https://api-2.example.com"), 200, "If-Match", headers.Get("ETag"))
 		view, _ := owner.request("GET", providers, nil, 200)
-		if view["apple"].(map[string]any)["redirect_uri"] != "http://localhost:19092"+authkit.AppleCallbackPath {
+		if view["apple"].(map[string]any)["redirect_uri"] != "https://api-2.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("Apple callback preview = %v", view["apple"])
 		}
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -501,37 +501,37 @@ func TestManagementAppleCallbackFollowsCustomerAPIHTTP(t *testing.T) {
 		}
 		apple := map[string]any{"enabled": true, "client_id": "com.example.web", "team_id": "TEAMID1234", "key_id": "KEYID12345", "private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))}
 		saved, headers := owner.request("PATCH", providers, map[string]any{"apple": apple}, 200, "If-Match", headers.Get("ETag"))
-		if saved["apple"].(map[string]any)["redirect_uri"] != "http://localhost:19092"+authkit.AppleCallbackPath {
+		if saved["apple"].(map[string]any)["redirect_uri"] != "https://api-2.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("saved Apple callback = %v", saved["apple"])
 		}
 		owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "apple-callback-active")
 		_, headers = owner.request("GET", path+"/configuration", nil, 200)
 		// Clearing the customer API origin would leave enabled Apple sign-in without a callback.
 		owner.request("PUT", path+"/configuration", configuration(""), 409, "If-Match", headers.Get("ETag"))
-		owner.request("PUT", path+"/configuration", configuration("http://localhost:19093"), 200, "If-Match", headers.Get("ETag"))
+		owner.request("PUT", path+"/configuration", configuration("https://api-3.example.com"), 200, "If-Match", headers.Get("ETag"))
 		moved, _ := owner.request("GET", providers, nil, 200)
-		if moved["apple"].(map[string]any)["redirect_uri"] != "http://localhost:19093"+authkit.AppleCallbackPath {
+		if moved["apple"].(map[string]any)["redirect_uri"] != "https://api-3.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("Apple callback after the customer API moved = %v", moved["apple"])
 		}
-		if stored := providerFile(owner, created["id"].(string)).AppleOAuth.RedirectURI; stored != "http://localhost:19093"+authkit.AppleCallbackPath {
+		if stored := providerFile(owner, created["id"].(string)).AppleOAuth.RedirectURI; stored != "https://api-3.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("published Apple callback = %q", stored)
 		}
 
 		// A callback that differs from the derived value stays until an origin change or an
 		// Apple save, so an unrelated edit cannot break registered Apple sign-in.
 		id := created["id"].(string)
-		if err := providerFixtureDB(owner).Table("tenant_configurations").Where("tenant_id = ?", id).Update("api_base_url", "http://localhost:19094").Error; err != nil {
+		if err := providerFixtureDB(owner).Table("tenant_configurations").Where("tenant_id = ?", id).Update("api_base_url", "https://api-4.example.com").Error; err != nil {
 			t.Fatal(err)
 		}
-		unrelated := configuration("http://localhost:19094")
+		unrelated := configuration("https://api-4.example.com")
 		unrelated["session_ttl"] = "16m"
 		_, headers = owner.request("GET", path+"/configuration", nil, 200)
 		_, headers = owner.request("PUT", path+"/configuration", unrelated, 200, "If-Match", headers.Get("ETag"))
-		if stored := providerFile(owner, id).AppleOAuth.RedirectURI; stored != "http://localhost:19093"+authkit.AppleCallbackPath {
+		if stored := providerFile(owner, id).AppleOAuth.RedirectURI; stored != "https://api-3.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("an unrelated edit changed the Apple callback to %q", stored)
 		}
 		resaved, headers := owner.request("PATCH", providers, map[string]any{"apple": map[string]any{"team_id": "TEAMID5678"}}, 200, "If-Match", headers.Get("ETag"))
-		if resaved["apple"].(map[string]any)["redirect_uri"] != "http://localhost:19094"+authkit.AppleCallbackPath {
+		if resaved["apple"].(map[string]any)["redirect_uri"] != "https://api-4.example.com"+authkit.AppleCallbackPath {
 			t.Fatalf("Apple save did not derive the callback: %v", resaved["apple"])
 		}
 		owner.request("POST", path+"/activations", map[string]any{"revision": resaved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "apple-callback-resaved")

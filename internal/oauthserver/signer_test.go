@@ -20,12 +20,11 @@ import (
 func TestSignerUsesRetainedPublicKeyForRevocationRouting(t *testing.T) {
 	activeKey := generateSignerTestKey(t)
 	retiredKey := generateSignerTestKey(t)
-	issuer := "http://127.0.0.1:9090"
+	issuer := "https://127.0.0.1:9090"
 	configDocument := fmt.Sprintf(`server:
   listen_addr: "127.0.0.1:9090"
 oauth:
   enabled: true
-  allow_insecure_http: true
   issuer: %q
   authorization_endpoint: %q
   token_endpoint: %q

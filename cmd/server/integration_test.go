@@ -21,10 +21,10 @@ func TestConsoleIntegrationAndKeyExport(t *testing.T) {
 		path := headers.Get("Location")
 		owner.request("GET", path+"/integration", nil, 409)
 		_, headers = owner.request("GET", path+"/configuration", nil, 200)
-		saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "http://localhost:9592", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}, 200, "If-Match", headers.Get("ETag"))
+		saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "https://localhost:9592", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}, 200, "If-Match", headers.Get("ETag"))
 		owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "integration-active")
 		public, activeHeaders := owner.request("GET", path+"/integration", nil, 200)
-		if public["revision"] != saved["revision"] || public["api_base_url"] != "http://localhost:9592" {
+		if public["revision"] != saved["revision"] || public["api_base_url"] != "https://localhost:9592" {
 			t.Fatalf("incorrect integration: %v", public)
 		}
 		challenge, challengeHeaders := owner.request("POST", path+"/reauthentications", map[string]any{"revision": saved["revision"], "operation": "session-key-export"}, 201, "If-Match", activeHeaders.Get("ETag"), "Idempotency-Key", "export-challenge")
@@ -46,7 +46,7 @@ func TestConsoleIntegrationAndKeyExport(t *testing.T) {
 		_, otherHeaders := owner.request("POST", "/api/management/tenants", owner.tenantInput("Other integration"), 201, "Idempotency-Key", "other-integration")
 		otherPath := otherHeaders.Get("Location")
 		_, otherHeaders = owner.request("GET", otherPath+"/configuration", nil, 200)
-		otherSaved, otherHeaders := owner.request("PUT", otherPath+"/configuration", map[string]any{"google_web_client_id": "other-google", "frontend_origins": []string{"http://localhost:9593"}, "api_base_url": "http://localhost:9594", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}, 200, "If-Match", otherHeaders.Get("ETag"))
+		otherSaved, otherHeaders := owner.request("PUT", otherPath+"/configuration", map[string]any{"google_web_client_id": "other-google", "frontend_origins": []string{"http://localhost:9593"}, "api_base_url": "https://localhost:9594", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}, 200, "If-Match", otherHeaders.Get("ETag"))
 		owner.request("POST", otherPath+"/activations", map[string]any{"revision": otherSaved["revision"]}, 201, "If-Match", otherHeaders.Get("ETag"), "Idempotency-Key", "other-active")
 		owner.request("POST", otherPath+"/key-exports", makeBody(), 403, "If-Match", otherHeaders.Get("ETag"), "Idempotency-Key", "cross-tenant")
 		outsider := owner
@@ -69,7 +69,7 @@ func TestConsoleIntegrationAndKeyExport(t *testing.T) {
 		retry, _ := owner.request("POST", path+"/key-exports", makeBody(), 201, "If-Match", activeHeaders.Get("ETag"), "Idempotency-Key", "fresh-export")
 		owner.request("POST", path+"/key-exports", makeBody(), 409, "If-Match", activeHeaders.Get("ETag"), "Idempotency-Key", "replayed-export")
 		staleChallenge, _ := owner.request("POST", path+"/reauthentications", map[string]any{"revision": saved["revision"], "operation": "session-key-export"}, 201, "If-Match", activeHeaders.Get("ETag"), "Idempotency-Key", "revision-challenge")
-		next, nextHeaders := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "http://localhost:9592", "local_development": true, "session_ttl": "2m", "refresh_ttl": "1h"}, 200, "If-Match", activeHeaders.Get("ETag"))
+		next, nextHeaders := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "https://localhost:9592", "local_development": true, "session_ttl": "2m", "refresh_ttl": "1h"}, 200, "If-Match", activeHeaders.Get("ETag"))
 		stillActive, _ := owner.request("GET", path+"/integration", nil, 200)
 		if stillActive["revision"] != next["revision"] {
 			t.Fatal("public integration did not use the saved configuration")

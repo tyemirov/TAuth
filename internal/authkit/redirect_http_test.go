@@ -78,7 +78,6 @@ func expectRedirectError(t *testing.T, response *http.Response, code string) {
 func newAppleRedirectFixture(t *testing.T) (*gin.Engine, TenantRegistry) {
 	t.Helper()
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.TenantOrigins = []string{redirectOrigin}
 	config.AppleOAuth = AppleOAuthConfig{Enabled: true, ClientID: "com.example.shop", RedirectURI: redirectAPI + AppleCallbackPath, AuthorizationEndpoint: "https://appleid.apple.com/auth/authorize"}
 	router := gin.New()
@@ -120,11 +119,9 @@ func TestAppleRedirectBoundaries(t *testing.T) {
 	}
 	query, cookie := redirectStart(t, router, "apple")
 	form := url.Values{"state": {query.Get("state")}, "error": {"access_denied"}}.Encode()
-	for _, target := range []string{"https://other.example" + AppleCallbackPath, "http://api.example.com" + AppleCallbackPath} {
-		response := redirectHTTP(t, router, target, "https://appleid.apple.com", form, cookie)
-		if response.StatusCode < 400 || response.Header.Get("Location") != "" {
-			t.Fatal("different Apple callback host or insecure request redirected")
-		}
+	response = redirectHTTP(t, router, "https://other.example"+AppleCallbackPath, "https://appleid.apple.com", form, cookie)
+	if response.StatusCode < 400 || response.Header.Get("Location") != "" {
+		t.Fatal("a different Apple callback host redirected")
 	}
 	changed := config
 	changed.AppleOAuth.ClientID = "other-service"
@@ -143,16 +140,11 @@ func TestAppleRedirectBoundaries(t *testing.T) {
 func TestAppleRedirectStartHost(t *testing.T) {
 	router, registry := newAppleRedirectFixture(t)
 	config := registry.DefaultConfig()
-	config.AllowInsecureHTTP = true
 	registry.configs[config.TenantID] = config
-	for _, origin := range []string{"https://other.example.com", "http://api.example.com"} {
-		t.Run(origin, func(t *testing.T) {
-			start := origin + "/auth/apple/start?tenant_id=tenant-test&return_to=" + url.QueryEscape(redirectDestination)
-			response := redirectHTTP(t, router, start, redirectOrigin, "")
-			if response.StatusCode != http.StatusBadRequest || response.Header.Get("Location") != "" || len(response.Cookies()) != 0 {
-				t.Fatal("Apple started a redirect outside its configured HTTPS callback host")
-			}
-		})
+	start := "https://other.example.com/auth/apple/start?tenant_id=tenant-test&return_to=" + url.QueryEscape(redirectDestination)
+	response := redirectHTTP(t, router, start, redirectOrigin, "")
+	if response.StatusCode != http.StatusBadRequest || response.Header.Get("Location") != "" || len(response.Cookies()) != 0 {
+		t.Fatal("Apple started a redirect outside its configured callback host")
 	}
 }
 
@@ -286,7 +278,6 @@ func (failingNonceConsumption) Consume(context.Context, string, string) error {
 
 func TestAppleCallbackFailureDiagnostics(t *testing.T) {
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.TenantOrigins = []string{redirectOrigin}
 	config.AppleOAuth = AppleOAuthConfig{Enabled: true, ClientID: "com.example.shop", RedirectURI: redirectAPI + AppleCallbackPath, AuthorizationEndpoint: "https://appleid.apple.com/auth/authorize"}
 	router := gin.New()

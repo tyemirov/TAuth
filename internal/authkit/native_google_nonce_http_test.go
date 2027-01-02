@@ -90,7 +90,7 @@ func TestNativeGoogleIssuedNonceHTTP(t *testing.T) {
 					mount := func(config ServerConfig) *httptest.Server {
 						router := gin.New()
 						MountAuthRoutes(router, NewSingleTenantRegistry(config), users, refresh, nonces, accounts, newTestPasswordResetDispatcher(t))
-						server := httptest.NewServer(router)
+						server := httptest.NewTLSServer(router)
 						t.Cleanup(server.Close)
 						return server
 					}

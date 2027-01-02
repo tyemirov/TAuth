@@ -154,6 +154,11 @@ export function configurationNeed(values, stored, facts, github) {
   if (values.api_base_url) {
     const message = check(values.api_base_url, [stored.api_base_url]);
     if (message) return { field: "api-base", message };
+    if (!values.api_base_url.startsWith("https://"))
+      return {
+        field: "api-base",
+        message: "Use an HTTPS origin. TAuth requires HTTPS for the customer API.",
+      };
   } else if (stored.api_base_url && facts.appleNeedsOrigin)
     return {
       field: "api-base",
@@ -165,11 +170,11 @@ export function configurationNeed(values, stored, facts, github) {
     values.api_base_url !== stored.api_base_url &&
     values.google_web_client_id === stored.google_web_client_id &&
     facts.googleRedirectConfigured &&
-    !values.api_base_url.startsWith("https://")
+    !values.api_base_url
   )
     return {
       field: "api-base",
-      message: "Google sign-in redirects need an HTTPS customer API origin.",
+      message: "Google sign-in returns through this origin, so it cannot be empty.",
     };
   for (const [url, page, label] of [
     [facts.invitationURL, "invitation", "setup page URL"],

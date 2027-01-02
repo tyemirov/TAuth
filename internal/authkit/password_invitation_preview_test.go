@@ -139,23 +139,6 @@ func TestPasswordInvitationPreviewTenantBudget(t *testing.T) {
 	})
 }
 
-func TestPasswordInvitationPreviewTransportNoStore(t *testing.T) {
-	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
-	router := gin.New()
-	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t), nil, nil)
-	server := httptest.NewServer(router)
-	t.Cleanup(server.Close)
-	response, err := server.Client().Post(server.URL+passwordInvitationPreviewsPath, "application/json", strings.NewReader(`{"token":"invalid"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusBadRequest || response.Header.Get("Cache-Control") != "no-store" || len(response.Cookies()) != 0 {
-		t.Fatalf("transport preview: %d %v", response.StatusCode, response.Header)
-	}
-}
-
 func TestHTTPPasswordInvitationAcceptsExactPassword(t *testing.T) {
 	invitationStoreCases(t, func(t *testing.T, store invitationTestStore, now *time.Time) {
 		config := newTestServerConfig()

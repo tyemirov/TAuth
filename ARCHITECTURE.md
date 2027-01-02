@@ -98,7 +98,7 @@ The access cookie authenticates `/me` and downstream protected routes. When `/au
 
 1. The browser requests a nonce from `/auth/nonce` and passes it to Google Identity Services through `google.accounts.id.initialize({ nonce })`.
 2. Google Identity Services returns an ID token. The browser posts it to `/auth/google` with the same nonce in `{ "google_id_token": "...", "nonce_token": "..." }`.
-3. `MountAuthRoutes` enforces HTTPS unless `AllowInsecureHTTP` is explicitly enabled for local development.
+3. TAuth does not check the protocol. The reverse proxy in front of it terminates HTTPS.
 4. `idtoken.NewValidator` validates issuer and audience against `ServerConfig.GoogleWebClientID`.
 5. If the tenant config includes `allowed_users`, `/auth/google` rejects any email not on the list with `403` and `error: "user_not_allowed"`.
 6. TAuth resolves the verified Google subject to its tenant account. `UserStore.UpsertAccountUser` updates the application profile and returns its public user ID and roles.
@@ -459,7 +459,6 @@ tenants:
     session_ttl: "30m"
     refresh_ttl: "720h"
     nonce_ttl: "10m"
-    allow_insecure_http: true
 ```
 
 Validation rules baked into the loader:
@@ -481,7 +480,7 @@ Validation rules baked into the loader:
 - Account management requires email delivery. Pingwin messages carry single-use challenge URLs whose tokens are in URL fragments. HTTP responses contain no challenge tokens. Tests use an injected email sender.
 - Each tenant requires a `jwt_signing_key`. The server rejects a missing key.
 - Cookie names are mandatory. Use a different name for each tenant that shares a cookie domain.
-- `nonce_ttl` defaults to `5m` when omitted; `allow_insecure_http` defaults to `false`.
+- `nonce_ttl` defaults to `5m` when omitted.
 - String fields expand environment variables (`$VAR` / `${VAR}`) during bounded tenant import. Unset variables resolve to empty strings and use the same validation rules as blank values. Argon2id and bcrypt hashes can be supplied as literal text.
 
 Tenant resolution & runtime:
@@ -494,7 +493,7 @@ Tenant resolution & runtime:
 - Native clients without a browser `Origin` header must send `X-TAuth-Tenant`. Google mobile clients use `platform` to select iOS or Android audiences. Without `platform`, `/auth/google/native` accepts any configured native Google audience for the tenant. Native Apple login accepts only the resolved tenant's `native_client_ids` audiences.
 - Apple start requests can include `tenant_id` when the initiating page configured a tenant explicitly. Apple callbacks do not rely on `Origin`; the signed state token identifies the tenant after the provider redirect.
 - Front-ends pass `tenantId` to `initAuthClient` when they need to pin a tenant explicitly; the helper automatically sets the `X-TAuth-Tenant` header on its own `/auth/session`, `/me`, `/auth/*`, and logout requests to line up with the override flow above while leaving product APIs untouched. When no tenant ID is supplied, the helper relies on the request `Origin` header instead of sending overrides.
-- All per-tenant server configs live inside `authkit.TenantRegistry`, which backs `MountAuthRoutes` and `RequireSession` so cookies, TTLs, and SameSite/AllowInsecure decisions reflect the resolved tenant.
+- All per-tenant server configs live inside `authkit.TenantRegistry`, which backs `MountAuthRoutes` and `RequireSession` so cookies, TTLs, and SameSite decisions reflect the resolved tenant.
 - Refresh token stores, nonce pools, and in-memory user stores are keyed by tenant ID, and JWT sessions embed a `tenant_id` claim that `RequireSession` verifies against the resolved tenant to prevent cross-tenant cookie replay. Front-end clients normally rely on origins, but when multiple tenants share the same origin (local dev boxes, automation rigs) you can enable the header override and pass `tenantId` to `initAuthClient`. The helper adds `X-TAuth-Tenant` to `/auth/session`, `/me`, `/auth/*`, and logout requests without touching product APIs so you can switch tenants without DNS changes.
 
 ## 6. Persistence Model
@@ -556,13 +555,9 @@ Signup request budgets apply before password hashing. Account, source, and globa
 
 ## 7. Security Considerations
 
-Authentication and OAuth routes accept direct TLS. Forwarded HTTPS requires one exact `X-Forwarded-Proto: https` value from a trusted connection peer.
-The transport policy matches the peer in `RemoteAddr` against a configured CIDR or the addresses resolved from a configured proxy hostname for that request.
-The deployment manifest configures the managed service to trust the `caddy` Docker DNS name. See [HTTPS and proxy trust](docs/deployment.md#https-and-proxy-trust).
-The transport guard runs before credential parsing, state mutation, recovery admission, and cookie emission.
-Health and public discovery remain available. Explicit local HTTP uses the configured tenant or loopback OAuth exception.
+TAuth assumes HTTPS and does not inspect the protocol of a request. A reverse proxy terminates HTTPS, and the deployment keeps the TAuth HTTP port private. See [HTTPS](docs/deployment.md#https).
 
-- Always run behind HTTPS in production; set a tenant’s `allow_insecure_http` to `true` only for local development.
+- Always run behind HTTPS, including in local development. Session and refresh cookies always have the `Secure` attribute.
 - Access cookies are short-lived; refresh cookies survive longer but are `HttpOnly` and scoped to `/auth`.
 - Validate provider tokens strictly: issuer, audience, expiry, signature, and nonce where applicable.
 - Rate limit all login, signup, password reset, refresh, and Apple callback endpoints. Monitor failures through zap logs.
@@ -586,9 +581,9 @@ Health and public discovery remain available. Explicit local HTTP uses the confi
 
 ### 8.2 Split Origin (local labs)
 
-- UI: `http://localhost:5173`, API: `http://localhost:8080`.
-- Set `enable_cors: true` and mark the tenant’s `allow_insecure_http` as `true`.
-- Browser will require HTTPS + `SameSite=None` in production for cross-origin cookies.
+- UI: `https://localhost:5173`, API: `https://localhost:8080`.
+- Terminate HTTPS in a local proxy with a certificate that the browser trusts. The [local stack](docs/deployment.md#local-development) is an example.
+- Set `enable_cors: true`. Cookies then use `SameSite=None`.
 
 ## 9. CLI and Server Lifecycle
 

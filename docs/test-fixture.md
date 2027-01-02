@@ -161,7 +161,9 @@ Paths, credentials, query strings, and fragments are prohibited in the origin.
 The listener requires an explicit port and supports the container's declared network interface.
 The tool validates provider settings, cookie names, and positive lifetimes through the current tenant contract.
 
-The fixture uses an empty cookie domain and permits HTTP for its loopback origin.
+The fixture uses an empty cookie domain. Its loopback origin can use HTTP or HTTPS.
+Cookies always use `Secure`. Safari does not keep them over HTTP, so put an HTTPS proxy in front of the service for tests in Safari.
+After a TAuth upgrade, make a new output directory. TAuth rejects the `service.yaml` of v2.2.53 and earlier, because it contains removed settings.
 The service enables CORS and tenant header selection.
 The tool does not accept a database URL, an overwrite option, or production import arguments.
 

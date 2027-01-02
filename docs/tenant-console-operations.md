@@ -19,7 +19,7 @@ The service applies the pending schema migrations at startup. The [database sche
 ## Service inputs
 
 The [configuration reference](service-configuration.md) defines service fields.
-The [deployment guide](deployment.md#https-and-proxy-trust) defines proxy trust and database retention.
+The [deployment guide](deployment.md#https) defines HTTPS and database retention.
 
 The service uses AES-256-GCM for stored secret values.
 Each application secret binds its ciphertext to the tenant, secret ID, purpose, and encryption key ID.
@@ -156,8 +156,8 @@ docker compose -f local/compose.yml run --rm --no-deps tauth \
 
 Set `TAUTH_CONSOLE_GOOGLE_CLIENT_ID` in `.cache/tauth-local/runtime.env` to the new client ID.
 Keep every other value in that file. Start the local stack with `make up`.
-The API bootstrap address is `http://localhost:8082/.well-known/tauth-console`.
-The console address is `http://localhost:8081/app/`.
+The API bootstrap address is `https://localhost:8082/.well-known/tauth-console`.
+The console address is `https://localhost:8081/app/`.
 
 ## Owner resources
 
@@ -233,6 +233,7 @@ The service generates the tenant ID, keys, cookie names, and session lifetimes.
 Creation validates and publishes the complete configuration in one transaction.
 A failed creation leaves no tenant record.
 The optional customer API origin supports integration instructions and does not control creation.
+A customer API origin must use HTTPS, because TAuth derives HTTPS callback addresses for it. Another scheme returns `422` with `management.api_base_url_https_required`.
 Use one `Idempotency-Key` for each POST operation. Keep the same body and precondition on a retry.
 A changed retry returns `409`. Successful creation returns `201` and a resource Location.
 An owner can create up to 100 tenants. The service permits up to 60 recorded mutations per owner per minute.
@@ -334,7 +335,7 @@ Open the tenant's **Invitations** section. Until invitations work, **Finish invi
 
 1. **Allow email and password sign-in.** **Allow** turns on the sign-in method in place and saves the configuration.
 2. **Add a Pingwin API key.** TAuth sends invitations through the operator's Pingwin service. In Pingwin, add your SMTP relay, such as Gmail, SES, or Postmark, and create an API key. When the operator configures a key setup page, **Delivery setup** links to it.
-3. **Set the invitation setup URL.** Enter an HTTPS page on one of the tenant's frontend origins that serves the invitation form.
+3. **Set the invitation setup URL.** Enter an HTTPS page on one of the tenant's frontend origins that serves the invitation form. A loopback origin can use HTTP.
 4. **Activate the configuration.** **Activate** applies the latest saved revision in place and shows an activation error under the steps. A suspended tenant shows **Resume** instead.
 
 **Add key** and **Enter URL** open **Delivery setup** in the same section, highlight the field, and state why invitations need it. Delivery setup saves when every value is valid, after an edit is committed or Enter is pressed, and creates a draft revision. A contribution-bound tenant shows that its deployment manifest manages the delivery steps. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.
@@ -365,7 +366,7 @@ Production addresses require HTTPS and DNS hostnames.
 DNS ownership verification is not a creation or activation prerequisite.
 The optional origin-proof API records DNS evidence without controlling activation.
 The service rejects reserved console hostnames and hostnames that another active tenant uses.
-Local development permits localhost, `127.0.0.1`, and `::1` with HTTP or HTTPS.
+Local development permits the frontend origins `localhost`, `127.0.0.1`, and `::1` with HTTP or HTTPS. The customer API origin requires HTTPS.
 Creation detects these local addresses and enables the tenant-header setting.
 Each local request must send the exact tenant ID in `X-TAuth-Tenant`.
 New tenants have distinct session and refresh cookie names.
@@ -458,9 +459,9 @@ An identical generation and contribution retain the configuration revision.
 A changed contribution at the same generation fails. A console edit causes a revision conflict.
 A provisioning client cannot overwrite that edit or reactivate a suspended tenant.
 Existing validator keys and cookie settings must match the active tenant contract.
-Provisioning writes keep `allow_insecure_http` and `require_tenant_header` from the active tenant configuration.
+Provisioning writes keep `require_tenant_header` from the active tenant configuration.
 This rule applies to the first write after import and to later generations.
-For a tenant without an active revision, loopback origins set both policies to `true`.
+For a tenant without an active revision, loopback origins set it to `true`.
 Loopback origins still control origin validation for each configuration write.
 Advanced provisioning integrations can retain their existing API topology without the console API-base field.
 Public console integration setup requires that field before it can produce complete settings.

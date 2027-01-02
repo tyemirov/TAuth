@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+### Breaking Changes
+- TAuth assumes HTTPS and does not inspect the protocol of a request. Cookies always use `Secure`, and no request returns `https_required`. Terminate HTTPS in a reverse proxy and keep the TAuth HTTP port private.
+- The tenant and OAuth `allow_insecure_http` settings and the `trusted_proxy_cidrs`, `trusted_proxy_hosts`, and `trusted_proxy_lookup_timeout` settings are removed. Configuration rejects them, so remove them from the private service configuration in the same deployment.
+- The customer API origin and the OAuth issuer must use HTTPS. Account email pages must use HTTPS on a public domain or on one of the tenant's origins. Apple callbacks need a public domain.
+- Tenant pages and OAuth resource identifiers can use `http://` on a loopback host without a setting. Stored tenants need no change.
+- The test fixture issues `Secure` cookies. Make a new fixture directory after the upgrade, because TAuth rejects the `service.yaml` of earlier fixtures.
+- `make up` serves the local console and API over HTTPS at the same ports. It creates the certificate and prints the path of the authority to trust.
+
 ### Features
 - Added an **Allowed users** editor to the tenant console and the `allowed_users` field to the owner configuration API. Owners can limit sign-in to listed emails.
 - Added Apple sign-in to the OAuth login page for tenants whose Apple return URL uses the login page origin. The token subject is the website user ID.

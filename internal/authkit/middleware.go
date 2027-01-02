@@ -86,29 +86,3 @@ func RequireActiveAccountSession(registry TenantRegistry, accountStore AccountMa
 		contextGin.Next()
 	}
 }
-
-// RequireCredentialTransport rejects insecure requests before credential parsing and effects.
-func RequireCredentialTransport(registry TenantRegistry) gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		if strings.HasSuffix(ctx.FullPath(), "/native/config") {
-			ctx.Next()
-			return
-		}
-		config := registry.DefaultConfig()
-		if config.TransportPolicy.IsHTTPS(ctx.Request) {
-			ctx.Next()
-			return
-		}
-		tenantID, resolved := resolveTenantIDRequired(ctx, registry)
-		if ctx.FullPath() == appleStartPath {
-			tenantID, resolved = resolveAppleStartTenantID(ctx, registry)
-		}
-		if resolved {
-			if tenantConfig, exists := registry.ConfigByID(tenantID); exists && tenantConfig.AllowInsecureHTTP {
-				ctx.Next()
-				return
-			}
-		}
-		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "https_required"})
-	}
-}

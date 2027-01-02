@@ -37,7 +37,7 @@ func TestRunServerAccountErasureStatusCORS(t *testing.T) {
 	served := false
 	restoreServe := withServeHTTPStub(func(server *http.Server) error {
 		served = true
-		listener := httptest.NewServer(server.Handler)
+		listener := httptest.NewTLSServer(server.Handler)
 		defer listener.Close()
 		for _, scenario := range []struct {
 			origin string

@@ -78,7 +78,6 @@ tenants:
     session_ttl: "15m"
     refresh_ttl: "720h"
     nonce_ttl: "5m"
-    allow_insecure_http: true
 `, "{{DB_URL}}", databaseURL)) + "\n"
 }
 
@@ -145,7 +144,6 @@ type testTenantPayload struct {
 	SessionTTL                 string                          `json:"session_ttl"`
 	RefreshTTL                 string                          `json:"refresh_ttl"`
 	NonceTTL                   string                          `json:"nonce_ttl"`
-	AllowInsecureHTTP          bool                            `json:"allow_insecure_http"`
 	SameSiteMode               string                          `json:"same_site_mode"`
 	JWTIssuer                  string                          `json:"jwt_issuer"`
 	JWTSigningKeyFingerprint   string                          `json:"jwt_signing_key_fingerprint"`

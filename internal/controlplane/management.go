@@ -205,6 +205,10 @@ func validateConfiguration(input configurationInput) error {
 			return err
 		}
 	}
+	// TAuth always derives HTTPS callback addresses for the customer API.
+	if input.APIBaseURL != "" && !strings.HasPrefix(input.APIBaseURL, "https://") {
+		return failure(422, "api_base_url_https_required")
+	}
 	for _, raw := range input.FrontendOrigins {
 		if raw == "" || seen[raw] {
 			return failure(422, "origin_invalid")

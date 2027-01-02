@@ -63,21 +63,21 @@ The stack includes a persistent SQLite database and a separate static frontend.
 
 1. Clone this repository and open its root directory.
 2. For your own Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first start.
-3. Authorize `http://localhost:8081` in that Google client's JavaScript origins.
+3. Authorize `https://localhost:8081` in that Google client's JavaScript origins.
 4. Start the stack:
 
    ```sh
    make up
    ```
 
-5. Open the console at <http://localhost:8081/app/>.
+5. Trust the [local certificate](docs/deployment.md#local-certificate), then open the console at <https://localhost:8081/app/>.
 6. Sign in with Google and create an App.
 7. Create a tenant with its name, application origin, and Google Web client ID.
 8. Set the customer API origin in Configuration, on the same cookie site as the application frontend.
 9. Wait for the valid edit to apply automatically.
 10. Expand **Browser and backend integration** in Configuration for the browser example and backend settings.
 
-The API is at `http://localhost:8082`.
+The API is at `https://localhost:8082`.
 Both published ports bind to `127.0.0.1`.
 The default console client is the public Google client used by the Ledger demo.
 Each verified Google user can enroll as an owner.
@@ -120,8 +120,7 @@ Self-hosted integrations must select their own API origin explicitly.
 - **Secrets:** Retain the server encryption key with the database across restarts and upgrades.
   Keep tenant session keys in backend secret stores.
   OAuth ES256 keys and tenant HS256 session keys have separate purposes.
-- **Transport:** Production credential routes require HTTPS or verified HTTPS forwarding from a configured reverse proxy.
-  Local HTTP mode changes cookie attributes.
+- **Transport:** TAuth assumes HTTPS and always sets `Secure` on cookies. Terminate HTTPS in a reverse proxy and keep the TAuth port private.
   Browser cookie rules still apply across origins and sites.
 - **Browser:** The helper requires Web Locks in a secure context.
   TAuth session credentials use HttpOnly cookies.
@@ -141,7 +140,7 @@ make deploy
 
 This target calls the installed `fwd deploy --app-root` coordinator with the selected `.mprlab/deploy/resources.yml` manifest.
 FWD completes missing preparation, publication, deployment, and verification for one selected version.
-The guide also covers standalone startup, proxy trust, and database retention.
+The guide also covers standalone startup, HTTPS, and database retention.
 
 ## Documentation
 

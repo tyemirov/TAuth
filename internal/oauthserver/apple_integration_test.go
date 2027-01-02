@@ -36,7 +36,7 @@ type appleOAuthFixture struct {
 
 func newAppleOAuthFixture(t *testing.T, configure ...func(*tenants.FileDocument)) *appleOAuthFixture {
 	t.Helper()
-	return newAppleOAuthHostFixture(t, "127.0.0.1", configure...)
+	return newAppleOAuthHostFixture(t, "auth.example.com", configure...)
 }
 
 func newAppleOAuthHostFixture(t *testing.T, host string, configure ...func(*tenants.FileDocument)) *appleOAuthFixture {

@@ -10,6 +10,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync, spawn } = require("node:child_process");
+const { startHTTPSProxy } = require("./support/httpsProxy.js");
 
 let puppeteer = null;
 try {
@@ -54,7 +55,11 @@ if (!puppeteer) {
     /** @type {import("puppeteer").Browser | null} */
     let browser = null;
     const port = await reservePort();
-    const issuer = `http://127.0.0.1:${port}`;
+    const proxy = await startHTTPSProxy(port);
+    testingHandle.after(() => proxy.close());
+    const issuer = proxy.origin;
+    // Requests outside the browser skip the proxy, because TAuth does not inspect the protocol.
+    const service = `http://127.0.0.1:${port}`;
     const resource = "https://llm-proxy-api.mprlab.com/mcp";
     let callbackOrigin = issuer;
     if (callbackLocation === "cross-origin") {
@@ -97,7 +102,7 @@ if (!puppeteer) {
     });
     const keyBase64 = Buffer.from(privateKey).toString("base64");
     const configPath = path.join(temporaryDirectory, "config.yaml");
-    await fs.writeFile(configPath, oauthConfig({ issuer, resource, redirectUri, keyBase64 }), { mode: 0o600 });
+    await fs.writeFile(configPath, oauthConfig({ issuer, port, resource, redirectUri, keyBase64 }), { mode: 0o600 });
 
     const databasePath = path.join(temporaryDirectory, "tauth.db");
     execFileSync("make", ["test-database-fixture"], {
@@ -119,9 +124,9 @@ if (!puppeteer) {
     server = serverProcess;
     serverProcess.stdout.on("data", (chunk) => { serverLogs += chunk.toString(); });
     serverProcess.stderr.on("data", (chunk) => { serverLogs += chunk.toString(); });
-    await waitForHealth(`${issuer}/healthz`, serverProcess);
+    await waitForHealth(`${service}/healthz`, serverProcess);
 
-    const launchOptions = { headless: "new", args: ["--no-sandbox", "--disable-setuid-sandbox"] };
+    const launchOptions = { headless: "new", acceptInsecureCerts: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] };
     if (chromiumExecutable) {
       launchOptions.executablePath = chromiumExecutable;
     }
@@ -289,7 +294,7 @@ if (!puppeteer) {
     assert.equal(callback.searchParams.has("access_token"), false);
     assert.equal(callback.searchParams.has("refresh_token"), false);
 
-    const tokenResponse = await fetch(`${issuer}/oauth/token`, {
+    const tokenResponse = await fetch(`${service}/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -330,7 +335,7 @@ if (!puppeteer) {
     ]);
     assert.equal(rejectedLoginResponse.status(), 401);
     assert.match(await page.$eval('[role="alert"]', (node) => node.textContent), /Authentication was not accepted/);
-    const delayedLoginResponse = await fetch(`${issuer}/oauth/login`, {
+    const delayedLoginResponse = await fetch(`${service}/oauth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: issuer },
       body: new URLSearchParams({
@@ -365,7 +370,7 @@ if (!puppeteer) {
       const formAction = response.headers()["content-security-policy"].split(";").find((directive) => directive.trim().startsWith("form-action ")).trim();
       assert.equal(formAction, `form-action 'self' ${callbackOrigin}`);
     }
-    const freshTokenResponse = await fetch(`${issuer}/oauth/token`, {
+    const freshTokenResponse = await fetch(`${service}/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -378,7 +383,7 @@ if (!puppeteer) {
     });
     assert.equal(freshTokenResponse.status, 200, "Fresh login code must support PKCE exchange");
 
-    const revokeResponse = await fetch(`${issuer}/oauth/revoke`, {
+    const revokeResponse = await fetch(`${service}/oauth/revoke`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: tokens.refresh_token, client_id: "browser-test-client" }),
@@ -395,13 +400,12 @@ if (!puppeteer) {
   }
 }
 
-function oauthConfig({ issuer, resource, redirectUri, keyBase64 }) {
+function oauthConfig({ issuer, port, resource, redirectUri, keyBase64 }) {
   return `server:
-  listen_addr: "${new URL(issuer).host}"
+  listen_addr: "127.0.0.1:${port}"
   database_url: ""
 oauth:
   enabled: true
-  allow_insecure_http: true
   issuer: "${issuer}"
   authorization_endpoint: "${issuer}/oauth/authorize"
   token_endpoint: "${issuer}/oauth/token"
@@ -458,7 +462,6 @@ tenants:
     session_ttl: "15m"
     refresh_ttl: "1h"
     nonce_ttl: "5m"
-    allow_insecure_http: true
 `;
 }
 

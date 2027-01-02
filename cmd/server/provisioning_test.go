@@ -48,7 +48,7 @@ func TestConsoleProvisioningCredentialScope(t *testing.T) {
 		path := headers.Get("Location")
 		machine.request("PATCH", path, map[string]any{"name": "Unauthorized metadata edit"}, 403, append(auth, "If-Match", headers.Get("ETag"))...)
 		_, headers = machine.request("GET", path+"/configuration", nil, 200, auth...)
-		browserConfig := map[string]any{"google_web_client_id": "console-client-change", "frontend_origins": []string{"http://localhost:9291"}, "api_base_url": "http://localhost:9292", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
+		browserConfig := map[string]any{"google_web_client_id": "console-client-change", "frontend_origins": []string{"http://localhost:9291"}, "api_base_url": "https://localhost:9292", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
 		machine.request("PUT", path+"/configuration", browserConfig, 422, append(auth, "If-Match", headers.Get("ETag"))...)
 		contribution := map[string]any{
 			"owner": "test-application", "id": "authentication", "kind": "tauth_tenant",
@@ -65,7 +65,7 @@ func TestConsoleProvisioningCredentialScope(t *testing.T) {
 		application := machine
 		application.origin = "http://localhost:9291"
 		application.tenant = "gateway-app"
-		verifyProvisionedPolicies(application, true, true, "gateway-client")
+		verifyProvisionedPolicies(application, true, "gateway-client")
 		// Ordinary console edits invalidate the last revision controlled by Gateway.
 		machine.request("PUT", path+"/configuration", browserConfig, 422, append(auth, "If-Match", updated.Get("ETag"))...)
 		ownerSaved, ownerHeaders := owner.request("PUT", path+"/configuration", browserConfig, 200, "If-Match", updated.Get("ETag"))
@@ -102,7 +102,7 @@ func TestConsoleProvisioningCredentialScope(t *testing.T) {
 	})
 }
 
-func verifyImportedProvisioning(owner consoleHTTP, insecure, requireHeader bool) {
+func verifyImportedProvisioning(owner consoleHTTP, requireHeader bool) {
 	owner.t.Helper()
 	issued, _ := owner.request("POST", "/api/management/provisioning-credentials", map[string]any{"app_id": "imported-app", "name": "Imported Gateway", "operations": []string{"read", "configure", "activate"}, "tenant_ids": []string{"imported"}, "allow_create": false}, 201, "Idempotency-Key", "imported-gateway")
 	machine := owner
@@ -120,7 +120,7 @@ func verifyImportedProvisioning(owner consoleHTTP, insecure, requireHeader bool)
 		application := machine
 		application.origin = "http://127.0.0.1:4443"
 		application.tenant = "imported"
-		verifyProvisionedPolicies(application, insecure, requireHeader, "imported-client")
+		verifyProvisionedPolicies(application, requireHeader, "imported-client")
 	}
 	assertPolicies()
 	for _, generation := range []int{1, 1, 2, 2} {
@@ -144,7 +144,7 @@ func TestConsoleProvisioningCannotReactivateSuspendedTenant(t *testing.T) {
 		tenant, headers := owner.request("POST", "/api/management/tenants", owner.tenantInput("Owner controlled suspension"), 201, "Idempotency-Key", "suspension-app")
 		path := headers.Get("Location")
 		_, headers = owner.request("GET", path+"/configuration", nil, 200)
-		saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{"http://localhost:9391"}, "api_base_url": "http://localhost:9392", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, 200, "If-Match", headers.Get("ETag"))
+		saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{"http://localhost:9391"}, "api_base_url": "https://localhost:9392", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, 200, "If-Match", headers.Get("ETag"))
 		etag := headers.Get("ETag")
 		credential, _ := owner.request("POST", "/api/management/provisioning-credentials", map[string]any{"app_id": owner.fixtureApp(), "name": "Activator", "operations": []string{"read", "activate"}, "tenant_ids": []string{tenant["id"].(string)}, "allow_create": false}, 201, "Idempotency-Key", "activation-credential")
 		machine := owner
@@ -174,7 +174,7 @@ func TestConsoleProvisioningCannotReactivateSuspendedTenant(t *testing.T) {
 	})
 }
 
-func verifyProvisionedPolicies(application consoleHTTP, insecure, requireHeader bool, audience string) {
+func verifyProvisionedPolicies(application consoleHTTP, requireHeader bool, audience string) {
 	application.t.Helper()
 	tenantID := application.tenant
 	application.tenant = ""
@@ -197,8 +197,8 @@ func verifyProvisionedPolicies(application consoleHTTP, insecure, requireHeader 
 		application.t.Fatalf("expected session and refresh cookies, got %d", len(cookies))
 	}
 	for _, cookie := range cookies {
-		if cookie.Secure == insecure {
-			application.t.Fatalf("cookie %s: Secure=%t, allow_insecure_http=%t", cookie.Name, cookie.Secure, insecure)
+		if !cookie.Secure {
+			application.t.Fatalf("cookie %s is not Secure", cookie.Name)
 		}
 	}
 }

@@ -140,7 +140,6 @@ tenants:
     session_ttl: 30m
     refresh_ttl: 720h
     nonce_ttl: 5m
-    allow_insecure_http: true
 `
 
 const validDoctorConfig2YAML = `
@@ -160,7 +159,6 @@ tenants:
     session_ttl: 30m
     refresh_ttl: 720h
     nonce_ttl: 5m
-    allow_insecure_http: true
 `
 
 const invalidDoctorConfigYAML = `

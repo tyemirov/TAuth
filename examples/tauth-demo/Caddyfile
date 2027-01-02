@@ -1,0 +1,15 @@
+# HTTPS edge of the tauth-demo example. Caddy issues the certificates from its own local authority.
+{
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://localhost:8081 {
+	tls internal
+	reverse_proxy demo-frontend:8081
+}
+
+https://localhost:8082 {
+	tls internal
+	reverse_proxy tauth:8082
+}

@@ -75,7 +75,8 @@ for alias,status in [('active',200),('disabled',403),('unknown',404)]:
     if status==200: assert account['user_id'] in payload and account['email'] in payload,payload
     else: assert json.loads(payload)=={'error':'account_disabled' if alias=='disabled' else 'account_not_found'},payload
 import http.cookiejar
-jar=http.cookiejar.CookieJar()
+# Browsers keep Secure cookies on http://localhost. The Python jar needs an explicit policy.
+jar=http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(secure_protocols=('http',)))
 opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 def password_request(path,body=None,expected=200):
     request=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json','Origin':'http://localhost:32123','X-TAuth-Tenant':'fixture-runtime-application'})

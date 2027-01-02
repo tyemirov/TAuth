@@ -52,7 +52,6 @@ tenants:
     session_ttl: "15m"
     refresh_ttl: "720h"
     nonce_ttl: "5m"
-    allow_insecure_http: "true"
 `)
 
 	config, loadErr := appconfig.LoadImportSource(configPath)
@@ -178,7 +177,6 @@ func TestLoadApplicationConfigMultiTenantFixture(testingHandle *testing.T) {
 	testingHandle.Setenv("TAUTH_NOTES_JWT_SIGNING_KEY", "notes-signing-key")
 	testingHandle.Setenv("TAUTH_GOOGLE_WEB_CLIENT_ID2", "portal-client")
 	testingHandle.Setenv("TAUTH_PORTAL_JWT_SIGNING_KEY", "portal-signing-key")
-	testingHandle.Setenv("TAUTH_ALLOW_INSECURE_HTTP", "true")
 
 	_, filename, _, ok := runtime.Caller(0)
 	if !ok {

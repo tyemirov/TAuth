@@ -60,7 +60,7 @@ func TestClientMetadataNetworkAndCacheBoundaries(t *testing.T) {
 		t.Fatal("expected public address to be accepted")
 	}
 
-	appConfig, _ := loadOAuthTestConfig(t, "http://127.0.0.1:9998")
+	appConfig, _ := loadOAuthTestConfig(t, "https://127.0.0.1:9998")
 	policy := appConfig.OAuthServer().ClientMetadata()
 	now := time.Date(2026, time.August, 8, 0, 0, 0, 0, time.UTC)
 	headers := http.Header{"Cache-Control": {"public, max-age=7200"}}

@@ -147,7 +147,6 @@ func TestTenantSigningKeyReturnsCopyAndHandlesEmptyKey(t *testing.T) {
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
 				NonceTTL:          "5m",
-				AllowInsecureHTTP: true,
 			},
 		},
 	}
@@ -346,7 +345,6 @@ func TestLoadConfigExpandsEnvironmentVariables(t *testing.T) {
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
 				NonceTTL:          "5m",
-				AllowInsecureHTTP: true,
 			},
 		},
 	}

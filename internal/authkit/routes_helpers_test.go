@@ -2,12 +2,9 @@ package authkit
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
-	"net/http"
 	"testing"
 
-	"github.com/tyemirov/tauth/internal/transportsecurity"
 	"google.golang.org/api/idtoken"
 )
 
@@ -79,55 +76,5 @@ func TestResolveGoogleValidatorForwardsBuilderError(t *testing.T) {
 
 	if _, err := resolveGoogleValidator(context.Background()); err == nil {
 		t.Fatalf("expected resolve to fail")
-	}
-}
-
-func TestIsHTTPSDetectsSignals(t *testing.T) {
-	testCases := []struct {
-		name     string
-		request  *http.Request
-		expected bool
-	}{
-		{
-			name:     "tls_present",
-			request:  &http.Request{TLS: &tls.ConnectionState{}},
-			expected: true,
-		},
-		{
-			name: "x_forwarded_proto",
-			request: func() *http.Request {
-				req := &http.Request{Header: make(http.Header)}
-				req.Header.Set("X-Forwarded-Proto", "https")
-				return req
-			}(),
-			expected: false,
-		},
-		{
-			name: "forwarded_proto",
-			request: func() *http.Request {
-				req := &http.Request{Header: make(http.Header)}
-				req.Header.Set("Forwarded", "for=192.0.2.1;proto=https")
-				return req
-			}(),
-			expected: false,
-		},
-		{
-			name:     "localhost_with_port",
-			request:  &http.Request{Host: "localhost:8080"},
-			expected: false,
-		},
-		{
-			name:     "plain_http",
-			request:  &http.Request{Host: "example.com"},
-			expected: false,
-		},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			if got := (transportsecurity.Policy{}).IsHTTPS(testCase.request); got != testCase.expected {
-				t.Fatalf("expected %v, got %v", testCase.expected, got)
-			}
-		})
 	}
 }

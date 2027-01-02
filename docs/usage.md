@@ -57,8 +57,8 @@ The local console starts with Google. Operators can add Apple or email and passw
 ### 2.4 Local Docker Compose
 
 Run `make up` from the repository root.
-Open `http://localhost:8081/app/` for the console.
-The API uses `http://localhost:8082`.
+Open `https://localhost:8081/app/` for the console.
+The API uses `https://localhost:8082`.
 Run `make down` to stop the stack and retain its data.
 The [local guide](deployment.md#local-development) defines keys, client selection, and software checks.
 
@@ -1015,7 +1015,6 @@ Starts a Sign in with Apple redirect for a tenant that enables `apple_oauth`.
   - `400` with `error: "invalid_redirect_uri"` when the tenant does not register the Android address
   - `400` with `error: "invalid_return_to"` when the destination fails validation or the signed state exceeds the limit
   - `400` with `error: "invalid_callback_origin"` when the start request with `return_to` or `redirect_uri` uses a different host or an insecure connection
-  - `400` with `error: "https_required"` when the tenant disallows insecure HTTP and the start request is not HTTPS
 
 ### 6.2d `GET` or `POST /auth/apple/callback`
 

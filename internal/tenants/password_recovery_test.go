@@ -11,10 +11,10 @@ func TestPasswordRecoveryDelivery(t *testing.T) {
 	const resetURL = origin + "/login?flow=reset"
 	const invitationURL = origin + "/login?flow=invitation"
 	for _, test := range []struct {
-		name                            string
-		reset, invitation               string
-		disabled, missingKey, allowHTTP bool
-		wantError                       string
+		name                              string
+		reset, invitation                 string
+		disabled, missingKey, httpOrigins bool
+		wantError                         string
 	}{
 		{name: "reset only", reset: resetURL},
 		{name: "combined", reset: resetURL, invitation: invitationURL},
@@ -29,15 +29,16 @@ func TestPasswordRecoveryDelivery(t *testing.T) {
 		{name: "fragment", reset: resetURL + "#token", wantError: errorCodeInvalidPasswordResetURL},
 		{name: "empty fragment", reset: resetURL + "#", wantError: errorCodeInvalidPasswordResetURL},
 		{name: "userinfo", reset: "https://user@app.example/login", wantError: errorCodeInvalidPasswordResetURL},
-		{name: "insecure remote", reset: "http://app.example/login", allowHTTP: true, wantError: errorCodeInvalidPasswordResetURL},
-		{name: "loopback", reset: "http://localhost:3000/login", allowHTTP: true},
+		{name: "insecure remote", reset: "http://app.example/login", httpOrigins: true, wantError: errorCodeInvalidPasswordResetURL},
+		{name: "plaintext loopback", reset: "http://localhost:3000/login", httpOrigins: true},
+		{name: "loopback", reset: "https://localhost:3000/login"},
+		{name: "unlisted loopback", reset: "https://localhost:3001/login", wantError: errorCodeInvalidPasswordResetURL},
 		{name: "invalid invitation", reset: resetURL, invitation: "https://other.example/invite", wantError: "tenant.invalid_password_invitation_url"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			tenant := buildTestTenant("demo", []string{origin}, "", "app_session", "app_refresh", "demo-key")
+			tenant := buildTestTenant("demo", []string{origin, "https://localhost:3000"}, "", "app_session", "app_refresh", "demo-key")
 			tenant.PasswordAuth.Enabled = true
-			if test.allowHTTP {
-				tenant.AllowInsecureHTTP = true
+			if test.httpOrigins {
 				tenant.TenantOrigins = []string{"http://app.example", "http://localhost:3000"}
 			}
 			if !test.disabled {
