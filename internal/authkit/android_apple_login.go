@@ -233,6 +233,9 @@ func mountAndroidAppleSessions(router gin.IRouter, registry TenantRegistry, user
 		}
 		profile, err := codes.accounts.ResolveAccountProfile(ctx.Request.Context(), tenantID, accountID)
 		if err == nil {
+			err = requireAllowedAccount(ctx.Request.Context(), config, codes.accounts, tenantID, profile)
+		}
+		if err == nil {
 			err = finalizeAccountLogin(ctx, users, refreshTokens, codes.clock, config, tenantID, profile)
 		}
 		if err != nil {

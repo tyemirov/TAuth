@@ -232,7 +232,7 @@ paths:
                     uniqueItems: true
                     items: {type: string, enum: [apple, github, google, password]}
         "401": {description: The session is missing or invalid.}
-        "403": {description: The account is not active.}
+        "403": {description: The account is not active or `allowed_users` does not list the user.}
         "404": {description: Account management is disabled or the tenant account is missing.}
         "412": {$ref: '#/components/responses/ExpectedUserMismatch'}
         "500": {description: The account read failed.}
@@ -243,7 +243,7 @@ paths:
       responses:
         "200": {description: The account metadata has no body. The response uses Cache-Control no-store.}
         "401": {description: The session is missing or invalid.}
-        "403": {description: The account is not active.}
+        "403": {description: The account is not active or `allowed_users` does not list the user.}
         "404": {description: Account management is disabled or the tenant account is missing.}
         "412": {$ref: '#/components/responses/ExpectedUserMismatch'}
         "500": {description: The account read failed.}
@@ -296,7 +296,7 @@ paths:
             application/json:
               schema: {type: object, required: [error], properties: {error: {type: string, const: invalid_json}}}
         "401": {description: The session is missing or invalid.}
-        "403": {description: The account is not active.}
+        "403": {description: The account is not active or `allowed_users` does not list the user.}
         "404": {description: Account management is disabled or the tenant account is missing.}
         "412": {$ref: '#/components/responses/ExpectedUserMismatch'}
         "415": {description: The request media type is unsupported.}

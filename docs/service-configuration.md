@@ -219,10 +219,24 @@ The optional `desired.tenant.allowed_users` field limits sign-in to specified em
 | `null` | The stored list is removed. All emails can sign in. |
 
 Set this field in the first contribution of a tenant that serves specified users only.
-The list controls new sign-ins. It does not end existing sessions or OAuth grants.
-To end them, the tenant owner must [suspend the tenant](tenant-console-operations.md#activation-and-recovery) and activate it again.
+The active list also applies to users who signed in before the change. See [existing access](#existing-access-and-allowed_users).
 
 Treat the contribution as a private value, because its outputs contain keys.
+
+### Existing access and `allowed_users`
+
+TAuth checks the active list each time a user uses existing access. For a user outside the list:
+
+- TAuth does not renew the session. `/auth/session` reports no session, and `/auth/refresh` returns `401`. Both clear the session cookies.
+- `/me` and the account endpoints return `403` with `error: "user_not_allowed"`. The user can still disable or erase the account.
+- OAuth authorization requires a new sign-in, which the list refuses. Authorization codes and OAuth refresh tokens return `invalid_grant`.
+
+A listed email gives access when it is the account email or the email of the account's password.
+
+An issued session cookie or OAuth access token stays valid until it expires for services that validate it without a request to TAuth.
+The TAuth route `/api/me` also reads only the session cookie.
+The list does not delete sessions or OAuth grants. If you list the user again, credentials that have not expired can work again.
+To end them permanently, [suspend the tenant](tenant-console-operations.md#activation-and-recovery) and activate it again. This ends the access of all users.
 
 ## Native tenant field reference
 
@@ -294,7 +308,7 @@ Rules enforced at the tenant configuration boundary:
 - `display_name` is required so operators can distinguish tenants in logs.
 - `tenant_origins` entries are validated and normalized as origins (scheme + host + optional port). Add every browser origin for this tenant, such as `https://app.example.com` or `http://localhost:8000`. If multiple tenants share the same origin, enable the header override and send `X-TAuth-Tenant`.
 - `allowed_users` is optional. An absent list permits all emails. An empty list denies all logins.
-  A populated list permits only the listed emails.
+  A populated list permits only the listed emails. The list also applies to [existing access](#existing-access-and-allowed_users).
 - Login rejects an email outside `allowed_users`. Google and Apple browser redirects return `auth_error=user_not_allowed` to the verified frontend. JSON sign-in requests return `403` with `error: "user_not_allowed"`.
 - Each tenant must configure at least one authentication provider. The provider can be browser Google, native Google, Apple, GitHub, or password login.
 - `google_web_client_id` enables Google Identity Services. An optional `google_web_client_secret` and `google_web_redirect_uri` pair enables [Google web redirects](usage.md#google-web-redirect) for that client. The callback must use HTTPS, a lowercase host without the default port, and the exact path `/auth/google/callback`. Keep the secret in the encrypted tenant configuration. The [providers resource](tenant-console-operations.md#google-web-redirects) derives the callback from the customer API origin.

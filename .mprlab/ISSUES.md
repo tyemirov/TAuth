@@ -199,10 +199,15 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Improvements
 
-- [ ] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
+- [x] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
   TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. `/oauth/authorize` and the consent page accept the session cookie of this user without a check of the list, so the user can also authorize a new OAuth client. The owner must suspend and activate the tenant to end this access.
   Requirements: Decide whether activation of a shorter list revokes the sessions and OAuth grants of users outside the list, or whether each refresh checks the list. Apply one rule to application sessions, OAuth grants, and new OAuth authorizations. Refuse a new authorization also when the session cookie has not expired, because revocation of refresh credentials does not invalidate that cookie.
   Validation: Sign in a user, activate a list without this user, and verify that the session refresh and the OAuth refresh are refused. With the session cookie of this user, verify that `/oauth/authorize` and consent approval issue no authorization code. Verify that listed users keep their access.
+  Decision: TAuth checks the active list at each use of existing access. Activation revokes nothing, so a user who is listed again can use credentials that have not expired.
+  Resolution: `requireAllowedAccount` applies the active list to session reads, session refresh, `/me`, `/auth/account` requests, OAuth authorization, consent approval, and OAuth code and refresh exchanges. It also applies to email verification, password reset completion, and the Android Apple code exchange, because the list can change before these steps complete. A listed email of the account's password also gives access, because password sign-in accepts it. A removed user can still disable or erase the account.
+  Remaining: Issued session cookies and OAuth access tokens stay valid until they expire for services that validate them without a request to TAuth. `/api/me` also reads only the session cookie.
+  Validation: The new tests in `internal/authkit/allowed_users_session_http_test.go` and `TestConsoleProvisioningEndsExistingAccess` failed on each listed path before the fix and pass after it. They also verify that listed users keep their access. `make test-authkit`, `make test-oauth-login-browser`, `make lint`, and the `internal/oauthserver`, `internal/controlplane`, and `cmd/server` tests passed. `make ci` did not run.
+  Changed files: `internal/authkit/routes.go`, `internal/authkit/account_management.go`, `internal/authkit/account_profile.go`, `internal/authkit/android_apple_login.go`, `internal/authkit/allowed_users_session_http_test.go`, `cmd/server/provisioning_allowed_users_test.go`, `docs/service-configuration.md`, `docs/usage.md`, `docs/openapi.yaml`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
 
 - [x] [I247] (P1) {B171} Test MCP authorization with the production LLM Proxy contract
   The OAuth tests used an invented tenant, resource, and client, and no check compared the deployed MCP endpoint with the deployed tenant.

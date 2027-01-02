@@ -1155,6 +1155,10 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			writeAccountError(contextGin, verifyErr)
 			return
 		}
+		if allowedErr := requireAllowedAccount(contextGin.Request.Context(), config, store, tenantID, profile); allowedErr != nil {
+			writeAccountError(contextGin, allowedErr)
+			return
+		}
 		if finalizeErr := finalizeAccountLogin(contextGin, users, refreshTokens, clock, config, tenantID, profile); finalizeErr != nil {
 			if errors.Is(finalizeErr, ErrTransientCapacity) {
 				contextGin.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": errorTransientCapacity})
@@ -1212,9 +1216,9 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			writeAccountError(contextGin, resetErr)
 			return
 		}
-		if !isAllowedUser(profile.UserEmail, config.AllowedUsers) {
-			logAuthWarning("auth.account.reset_user_not_allowed", nil)
-			contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": errorUserNotAllowed})
+		if allowedErr := requireAllowedAccount(contextGin.Request.Context(), config, store, tenantID, profile); allowedErr != nil {
+			logAuthWarning("auth.account.reset_user_not_allowed", allowedErr)
+			writeAccountError(contextGin, allowedErr)
 			return
 		}
 		if revokeErr := refreshTokens.RevokeUser(contextGin.Request.Context(), tenantID, profile.UserID); revokeErr != nil {
@@ -2301,11 +2305,34 @@ func activeAccountProfileForSession(ctx context.Context, config ServerConfig, ac
 	if profile.State != accountStateActive {
 		return AccountProfile{}, ErrAccountNotActive
 	}
+	if err := requireAllowedAccount(ctx, config, accountStore, tenantID, profile); err != nil {
+		return AccountProfile{}, err
+	}
 	return profile, nil
 }
 
+// requireAllowedAccount applies the current allowed users to an account that already has access.
+// A linked password can have a different email from the account. Password sign-in accepts that email,
+// so a listed password email also keeps the account allowed.
+func requireAllowedAccount(ctx context.Context, config ServerConfig, accountStore AccountManagementStore, tenantID string, profile AccountProfile) error {
+	if isAllowedUser(profile.UserEmail, config.AllowedUsers) {
+		return nil
+	}
+	identities, err := accountStore.AccountIdentities(ctx, tenantID, profile.AccountID)
+	if err != nil {
+		return err
+	}
+	for _, identity := range identities {
+		if identity.Provider == accountProviderPassword && isAllowedUser(identity.ProviderID, config.AllowedUsers) {
+			return nil
+		}
+	}
+	return ErrAccountNotAllowed
+}
+
+// isInactiveAccountSessionError reports whether an account can no longer use its existing sessions and grants.
 func isInactiveAccountSessionError(err error) bool {
-	return errors.Is(err, ErrAccountDisabled) || errors.Is(err, ErrAccountNotActive) || errors.Is(err, ErrAccountNotFound) || errors.Is(err, ErrAccountInvalidID)
+	return errors.Is(err, ErrAccountNotAllowed) || errors.Is(err, ErrAccountDisabled) || errors.Is(err, ErrAccountNotActive) || errors.Is(err, ErrAccountNotFound) || errors.Is(err, ErrAccountInvalidID)
 }
 
 func currentAccountProfile(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, AccountProfile, AccountManagementStore, bool) {
@@ -2355,9 +2382,14 @@ func activeAccountContext(contextGin *gin.Context, registry TenantRegistry, acco
 		writeAccountError(contextGin, ErrAccountNotActive)
 		return "", ServerConfig{}, AccountProfile{}, nil, false
 	}
+	if err := requireAllowedAccount(contextGin.Request.Context(), config, store, tenantID, profile); err != nil {
+		writeAccountError(contextGin, err)
+		return "", ServerConfig{}, AccountProfile{}, nil, false
+	}
 	return tenantID, config, profile, store, true
 }
 
+// currentAccountDisableContext does not apply the allowed users, so a removed user can still disable the account.
 func currentAccountDisableContext(contextGin *gin.Context, registry TenantRegistry, accountStore AccountManagementStore) (string, ServerConfig, string, AccountManagementStore, bool) {
 	tenantID, config, profile, store, ok := currentAccountProfile(contextGin, registry, accountStore)
 	if !ok {
@@ -2393,7 +2425,7 @@ func writeAccountError(contextGin *gin.Context, err error) {
 		contextGin.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": errorAccountExists})
 	case errors.Is(err, ErrPasswordInvitationInvalid):
 		contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_password_invitation"})
-	case errors.Is(err, ErrPasswordInvitationNotAllowed):
+	case errors.Is(err, ErrPasswordInvitationNotAllowed), errors.Is(err, ErrAccountNotAllowed):
 		contextGin.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": errorUserNotAllowed})
 	case errors.Is(err, ErrAccountChallengeInvalid):
 		contextGin.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": errorAccountChallengeInvalid})
