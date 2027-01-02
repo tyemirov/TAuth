@@ -76,7 +76,7 @@ func TestImportRollbackPreservesExistingData(t *testing.T) {
 
 func TestOwnershipDatabaseConstraints(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "owners.db")
-	if err := databasemigration.Migrate(context.Background(), "sqlite://"+path, ""); err != nil {
+	if err := databasemigration.Migrate(context.Background(), "sqlite://"+path); err != nil {
 		t.Fatal(err)
 	}
 	store, err := controlplane.Open(context.Background(), "sqlite://"+path, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)))

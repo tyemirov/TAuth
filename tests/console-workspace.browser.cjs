@@ -1588,7 +1588,7 @@ test(
       ],
       [
         "http://localhost:9492",
-        "Use an HTTPS origin. TAuth cookies use HTTPS only.",
+        "Use an HTTPS origin. TAuth requires HTTPS for the customer API.",
       ],
       [
         "https://customer-api.example.com/v1",

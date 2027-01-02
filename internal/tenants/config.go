@@ -1197,7 +1197,8 @@ func applePrivateKeyPEMValid(value string) bool {
 	return ok
 }
 
-func normalizeHTTPSURL(raw string) (string, *url.URL, error) {
+// normalizeTenantPageURL accepts HTTPS, and HTTP on a loopback host for local development.
+func normalizeTenantPageURL(raw string) (string, *url.URL, error) {
 	trimmed := strings.TrimSpace(raw)
 	parsed, parseErr := url.Parse(trimmed)
 	if parseErr != nil {
@@ -1212,7 +1213,7 @@ func normalizeHTTPSURL(raw string) (string, *url.URL, error) {
 	if parsed.Fragment != "" {
 		return "", nil, fmt.Errorf("fragment is not allowed")
 	}
-	if parsed.Scheme != originSchemeHTTPS {
+	if !usesHTTPSOrLoopback(parsed) {
 		return "", nil, fmt.Errorf("https required")
 	}
 	return trimmed, parsed, nil
@@ -1220,7 +1221,7 @@ func normalizeHTTPSURL(raw string) (string, *url.URL, error) {
 
 // normalizeAppleRedirectURI requires a public domain, because Apple accepts no other callback.
 func normalizeAppleRedirectURI(rawRedirectURI string) (string, error) {
-	redirectURI, parsed, err := normalizeHTTPSURL(rawRedirectURI)
+	redirectURI, parsed, err := normalizeTenantPageURL(rawRedirectURI)
 	if err != nil {
 		return "", err
 	}
@@ -1232,7 +1233,7 @@ func normalizeAppleRedirectURI(rawRedirectURI string) (string, error) {
 
 // normalizeAccountURL accepts an account page on a public domain or on a tenant origin.
 func normalizeAccountURL(raw string, origins []string) (string, error) {
-	accountURL, parsed, err := normalizeHTTPSURL(raw)
+	accountURL, parsed, err := normalizeTenantPageURL(raw)
 	if err != nil {
 		return "", err
 	}
@@ -1240,6 +1241,14 @@ func normalizeAccountURL(raw string, origins []string) (string, error) {
 		return "", fmt.Errorf("public domain or tenant origin required")
 	}
 	return accountURL, nil
+}
+
+func usesHTTPSOrLoopback(address *url.URL) bool {
+	return address.Scheme == originSchemeHTTPS || address.Scheme == originSchemeHTTP && isLoopbackHost(address.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
 func isPublicDomain(host string) bool {
@@ -1477,7 +1486,7 @@ func parseEmailDelivery(settings FileAccountManagement, tenantID TenantID, origi
 }
 
 func validPasswordChallengeURL(raw string, origins []string) bool {
-	canonical, parsed, err := normalizeHTTPSURL(raw)
+	canonical, parsed, err := normalizeTenantPageURL(raw)
 	return err == nil && !strings.Contains(canonical, "#") && parsed.User == nil && originListed(parsed, origins)
 }
 

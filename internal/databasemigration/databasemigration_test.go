@@ -14,13 +14,13 @@ import (
 func TestNewDatabaseMatchesCurrentModels(t *testing.T) {
 	ctx := context.Background()
 	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "tauth.db")
-	if err := Migrate(ctx, databaseURL, ""); err != nil {
+	if err := Migrate(ctx, databaseURL); err != nil {
 		t.Fatal(err)
 	}
 	if err := Verify(ctx, databaseURL); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, databaseURL, ""); err != nil {
+	if err := Migrate(ctx, databaseURL); err != nil {
 		t.Fatalf("second Migrate() = %v", err)
 	}
 	if err := Initialize(ctx, databaseURL); err != nil {

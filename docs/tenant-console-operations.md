@@ -233,7 +233,7 @@ The service generates the tenant ID, keys, cookie names, and session lifetimes.
 Creation validates and publishes the complete configuration in one transaction.
 A failed creation leaves no tenant record.
 The optional customer API origin supports integration instructions and does not control creation.
-A customer API origin must use HTTPS, because browsers return `Secure` cookies over HTTPS. Another scheme returns `422` with `management.api_base_url_https_required`.
+A customer API origin must use HTTPS, because TAuth derives HTTPS callback addresses for it. Another scheme returns `422` with `management.api_base_url_https_required`.
 Use one `Idempotency-Key` for each POST operation. Keep the same body and precondition on a retry.
 A changed retry returns `409`. Successful creation returns `201` and a resource Location.
 An owner can create up to 100 tenants. The service permits up to 60 recorded mutations per owner per minute.
@@ -325,7 +325,7 @@ Open the tenant's **Invitations** section. Until invitations work, **Finish invi
 
 1. **Allow email and password sign-in.** **Allow** turns on the sign-in method in place and saves the configuration.
 2. **Add a Pingwin API key.** TAuth sends invitations through the operator's Pingwin service. In Pingwin, add your SMTP relay, such as Gmail, SES, or Postmark, and create an API key. When the operator configures a key setup page, **Delivery setup** links to it.
-3. **Set the invitation setup URL.** Enter an HTTPS page on one of the tenant's frontend origins that serves the invitation form.
+3. **Set the invitation setup URL.** Enter an HTTPS page on one of the tenant's frontend origins that serves the invitation form. A loopback origin can use HTTP.
 4. **Activate the configuration.** **Activate** applies the latest saved revision in place and shows an activation error under the steps. A suspended tenant shows **Resume** instead.
 
 **Add key** and **Enter URL** open **Delivery setup** in the same section, highlight the field, and state why invitations need it. Delivery setup saves when every value is valid, after an edit is committed or Enter is pressed, and creates a draft revision. A contribution-bound tenant shows that its deployment manifest manages the delivery steps. Serve the shared invitation form at the setup URL. For invitation-only access, keep public signup and account management disabled.

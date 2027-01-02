@@ -19,7 +19,6 @@ const (
 	dropDeploymentMigrationsID   = "202612110001_drop_deployment_migrations"
 	refreshRotationID            = "202612190000_refresh_rotation"
 	applicationInvitationsID     = "202612200000_application_invitations"
-	requireHTTPSID               = "202701020000_require_https"
 	refreshRotationField         = "RotatedAtUnix"
 	deploymentMigrationsTable    = "deployment_migrations"
 	legacyStoreNameColumn        = "store_name"
@@ -38,15 +37,13 @@ type legacyStoreVersion struct {
 func (legacyStoreVersion) TableName() string { return schemamigration.HistoryTable }
 
 // Migrations returns the ordered TAuth schema migrations. Append new schema migrations. Do not
-// change, move, or remove a released schema migration. encryptionKey decrypts stored tenant
-// configurations. A database without them, and a comparison of migration IDs, need no key.
-func Migrations(encryptionKey string) []*gormigrate.Migration {
+// change, move, or remove a released schema migration.
+func Migrations() []*gormigrate.Migration {
 	return []*gormigrate.Migration{
 		{ID: baselineMigrationID, Migrate: migrateBaseline},
 		{ID: dropDeploymentMigrationsID, Migrate: dropDeploymentMigrations},
 		{ID: refreshRotationID, Migrate: addRefreshRotation},
 		{ID: applicationInvitationsID, Migrate: addApplicationInvitations},
-		{ID: requireHTTPSID, Migrate: requireHTTPS(encryptionKey)},
 	}
 }
 
@@ -57,20 +54,20 @@ func Migrations(encryptionKey string) []*gormigrate.Migration {
 // history name and no migration ID column. Migrate drops that table first, and the baseline schema
 // migration then checks the schema that those versions described. Remove this adoption step when
 // the baseline schema migration is folded.
-func Migrate(transaction *gorm.DB, encryptionKey string) error {
+func Migrate(transaction *gorm.DB) error {
 	if err := dropLegacyStoreVersions(transaction); err != nil {
 		return err
 	}
-	return schemamigration.ApplyMigrations(transaction, Migrations(encryptionKey))
+	return schemamigration.ApplyMigrations(transaction, Migrations())
 }
 
 // MigrateAndCheck applies the pending TAuth schema migrations in transaction, rejects a recorded
 // schema migration that the sequence does not contain, and compares the resulting schema with models.
-func MigrateAndCheck(transaction *gorm.DB, encryptionKey string, models []interface{}) error {
-	if err := Migrate(transaction, encryptionKey); err != nil {
+func MigrateAndCheck(transaction *gorm.DB, models []interface{}) error {
+	if err := Migrate(transaction); err != nil {
 		return err
 	}
-	return schemamigration.Verify(transaction, Migrations(encryptionKey), models)
+	return schemamigration.Verify(transaction, Migrations(), models)
 }
 
 // Initialize applies the TAuth schema migrations to a new database and compares the result with
@@ -81,7 +78,7 @@ func Initialize(transaction *gorm.DB, models []interface{}) error {
 		return fmt.Errorf("list tables: %w", err)
 	}
 	if len(tables) == 0 {
-		return MigrateAndCheck(transaction, "", models)
+		return MigrateAndCheck(transaction, models)
 	}
 	return Verify(transaction, models)
 }
@@ -92,11 +89,11 @@ func Verify(database *gorm.DB, models []interface{}) error {
 	if hasLegacyStoreVersions(database) {
 		return fmt.Errorf("%w: %s (%s)", schemamigration.ErrPendingMigrations, strings.Join(migrationIDs(), migrationIDSeparator), legacyStoreVersionsCondition)
 	}
-	return schemamigration.Verify(database, Migrations(""), models)
+	return schemamigration.Verify(database, Migrations(), models)
 }
 
 func migrationIDs() []string {
-	migrations := Migrations("")
+	migrations := Migrations()
 	ids := make([]string, 0, len(migrations))
 	for _, migration := range migrations {
 		ids = append(ids, migration.ID)

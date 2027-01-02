@@ -2,7 +2,6 @@ package tenants
 
 import (
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -446,7 +445,7 @@ func normalizeOAuthRedirectURI(raw string, applicationType string) (string, erro
 	if parsed.Scheme == "https" {
 		return trimmed, nil
 	}
-	if applicationType == oauthApplicationTypeNative && parsed.Scheme == "http" && isOAuthLoopbackHost(parsed.Hostname()) {
+	if applicationType == oauthApplicationTypeNative && parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname()) {
 		return trimmed, nil
 	}
 	return "", fmt.Errorf("HTTPS or native loopback HTTP is required")
@@ -462,7 +461,7 @@ func parseOAuthLoopbackPorts(raw FileOAuthLoopbackPortRange, redirectURIs []stri
 	foundLoopback := false
 	for _, redirectURI := range redirectURIs {
 		parsed, _ := url.Parse(redirectURI)
-		if parsed.Scheme != "http" || !isOAuthLoopbackHost(parsed.Hostname()) {
+		if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) {
 			continue
 		}
 		if parsed.Port() != "" {
@@ -518,18 +517,10 @@ func normalizeOAuthResourceIdentifier(raw string) (string, error) {
 	if parseErr != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return "", fmt.Errorf("invalid resource identifier")
 	}
-	if parsed.Scheme == "https" {
+	if usesHTTPSOrLoopback(parsed) {
 		return trimmed, nil
 	}
-	return "", fmt.Errorf("resource identifier must use HTTPS")
-}
-
-func isOAuthLoopbackHost(host string) bool {
-	if strings.EqualFold(strings.TrimSpace(host), "localhost") {
-		return true
-	}
-	ipAddress := net.ParseIP(strings.TrimSpace(host))
-	return ipAddress != nil && ipAddress.IsLoopback()
+	return "", fmt.Errorf("resource identifier must use HTTPS or a loopback host")
 }
 
 func fileOAuthAuthorizationHasValues(raw FileOAuthAuthorization) bool {

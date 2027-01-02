@@ -60,7 +60,7 @@ Its signing key is synthetic test data.
   "tenant": {
     "id": "prompt-bubbles-smoke",
     "display_name": "Prompt Bubbles Smoke",
-    "origin": "https://localhost:32123",
+    "origin": "http://localhost:32123",
     "google_web_client_id": "fixture-web.apps.googleusercontent.com",
     "google_native_client_id": "fixture-native.apps.googleusercontent.com",
     "jwt_signing_key": "synthetic-test-signing-key",
@@ -161,8 +161,9 @@ Paths, credentials, query strings, and fragments are prohibited in the origin.
 The listener requires an explicit port and supports the container's declared network interface.
 The tool validates provider settings, cookie names, and positive lifetimes through the current tenant contract.
 
-The fixture uses an empty cookie domain. Cookies always use `Secure`, so put an HTTPS proxy in front of the service for browser tests.
-Password recovery and password invitations require an HTTPS origin.
+The fixture uses an empty cookie domain. Its loopback origin can use HTTP or HTTPS.
+Cookies always use `Secure`. Safari does not keep them over HTTP, so put an HTTPS proxy in front of the service for tests in Safari.
+After a TAuth upgrade, make a new output directory. TAuth rejects the `service.yaml` of v2.2.53 and earlier, because it contains removed settings.
 The service enables CORS and tenant header selection.
 The tool does not accept a database URL, an overwrite option, or production import arguments.
 

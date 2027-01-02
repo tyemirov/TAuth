@@ -17,9 +17,9 @@ func TestTenantFileRejectsTheInsecureHTTPSetting(t *testing.T) {
 	}
 }
 
-func TestAccountPagesUseHTTPSOnAPublicDomainOrATenantOrigin(t *testing.T) {
+func TestAccountPagesUseHTTPSOrALocalTenantOrigin(t *testing.T) {
 	load := func(page func(*FileEmailDelivery)) error {
-		tenant := buildTestTenant("demo", []string{"https://localhost:3000", "http://localhost:8000"}, "", "app_session", "app_refresh", "demo-key")
+		tenant := buildTestTenant("demo", []string{"https://localhost:3000", "http://localhost:8000", "http://app.example.com"}, "", "app_session", "app_refresh", "demo-key")
 		delivery := FileEmailDelivery{
 			APIKey: "fixture", EmailVerificationURL: "https://localhost:3000/verify",
 			PasswordResetURL: "https://localhost:3000/reset", PasswordLinkURL: "https://localhost:3000/link",
@@ -40,10 +40,12 @@ func TestAccountPagesUseHTTPSOnAPublicDomainOrATenantOrigin(t *testing.T) {
 		{errorCodeInvalidPasswordResetURL, func(delivery *FileEmailDelivery, page string) { delivery.PasswordResetURL = page }},
 		{errorCodeInvalidPasswordLinkURL, func(delivery *FileEmailDelivery, page string) { delivery.PasswordLinkURL = page }},
 	} {
-		if err := load(func(delivery *FileEmailDelivery) { field.set(delivery, "https://accounts.example.com/page") }); err != nil {
-			t.Errorf("%s: a page on a public domain: %v", field.code, err)
+		for _, page := range []string{"https://accounts.example.com/page", "http://localhost:8000/page"} {
+			if err := load(func(delivery *FileEmailDelivery) { field.set(delivery, page) }); err != nil {
+				t.Errorf("%s: %s = %v", field.code, page, err)
+			}
 		}
-		for _, page := range []string{"http://localhost:8000/page", "http://accounts.example.com/page", "https://localhost:3001/page", "https://127.0.0.1:3000/page"} {
+		for _, page := range []string{"http://app.example.com/page", "http://accounts.example.com/page", "http://localhost:8001/page", "https://localhost:3001/page", "https://127.0.0.1:3000/page"} {
 			err := load(func(delivery *FileEmailDelivery) { field.set(delivery, page) })
 			if err == nil || !containsStableCode(err, field.code) {
 				t.Errorf("%s: %s = %v", field.code, page, err)

@@ -5,7 +5,6 @@ import (
 
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/databaseschema"
-	"gorm.io/gorm"
 )
 
 // migrateTestDatabase applies the TAuth schema migrations, as the tauth-api service does at startup.
@@ -15,7 +14,7 @@ func migrateTestDatabase(t testing.TB, databaseURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Transaction(func(transaction *gorm.DB) error { return databaseschema.Migrate(transaction, "") }); err != nil {
+	if err := database.Transaction(databaseschema.Migrate); err != nil {
 		t.Fatal(err)
 	}
 	connection, err := database.DB()

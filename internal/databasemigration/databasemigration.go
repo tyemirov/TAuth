@@ -24,15 +24,11 @@ func Models() []interface{} {
 	return append(models, &migrations.Receipt{})
 }
 
-// Migrate applies the pending schema migrations, runs the schema check, and loads every active
-// tenant in one transaction. A tenant that this release cannot load rolls back the migrations.
+// Migrate applies the pending schema migrations and runs the schema check in one transaction.
 // The tauth-api service calls it at startup.
-func Migrate(ctx context.Context, databaseURL string, encryptionKey string) error {
+func Migrate(ctx context.Context, databaseURL string) error {
 	return inTransaction(ctx, databaseURL, "migrate", func(transaction *gorm.DB) error {
-		if err := databaseschema.MigrateAndCheck(transaction, encryptionKey, Models()); err != nil {
-			return err
-		}
-		return controlplane.CheckTenants(ctx, transaction, encryptionKey)
+		return databaseschema.MigrateAndCheck(transaction, Models())
 	})
 }
 

@@ -82,6 +82,13 @@ A registered native OAuth client can receive its callback on `http://localhost` 
 
 Service configuration rejects the removed `trusted_proxy_cidrs`, `trusted_proxy_hosts`, and `trusted_proxy_lookup_timeout` fields and the removed `oauth.allow_insecure_http` field.
 Remove them from the private service configuration in the same deployment that installs this release.
+A retained [test fixture](test-fixture.md) directory from an earlier release also contains them, so make a new directory.
+
+Stored tenants need no change. An `allow_insecure_http` value that an earlier release stored has no effect.
+
+Production addresses must use `https://`. Tenant page origins, account email pages, and OAuth resource identifiers can use `http://` on a loopback host, such as `http://localhost:3000`.
+The OAuth issuer and the customer API origin always use `https://`.
+Safari does not keep `Secure` cookies from an `http://localhost` page, so use HTTPS for local tests in Safari.
 
 ## Pingwin email delivery
 
@@ -150,10 +157,6 @@ Before the first schema migration, the service drops the per-store schema versio
 The second schema migration removes the orphaned `deployment_migrations` table.
 The third schema migration, `202612190000_refresh_rotation`, adds `refresh_tokens.rotated_at_unix`. It keeps existing sessions and changes no row.
 The fourth schema migration, `202612200000_application_invitations`, adds issuer grants and delivery attempts. It adds the current delivery attempt ID and release time to `password_invitations`. Existing invitation links keep their tokens and expiration times. Every tenant starts with application invitations off. The owner can [authorize a backend](application-invitations.md#authorize-the-backend) after deployment.
-The fifth schema migration, `202701020000_require_https`, changes no table. It decrypts each stored tenant configuration and removes the `allow_insecure_http` setting.
-For a tenant that had the setting on, it also changes that tenant's `http://` URLs to `https://`. Other tenants keep their URLs.
-After this change, the service loads each active tenant before it commits. If a tenant is not valid, the transaction rolls back and the error names the tenant.
-A tenant with an Apple callback on `localhost` is an example. Before the upgrade, run the release against a copy of the database.
 A database from v2.2.38 that does not have the production schema fails the baseline check. A local database is an example.
 
 To change the schema, add a schema migration at the end of the sequence:
@@ -192,8 +195,8 @@ For a command-line client, pass the file as its certificate authority, for examp
 
 The first start creates random keys in `.cache/tauth-local/runtime.env` and initializes the reserved console tenant.
 Later starts, including starts after a source update, use the same keys and database. Keep the key file with the database.
-A database that an earlier release started over HTTP changes to the HTTPS addresses at the next `make up`.
-A local database from v2.2.38 or earlier stops `make up` with `pending schema migrations` or a `schema mismatch`. Remove that database with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
+A local database that an earlier release started over HTTP stops `make up` with a `tauth` container that exits. Its log shows `config.cors_origin_not_allowed`, because the console address changed to HTTPS.
+A local database from v2.2.38 or earlier stops `make up` with `pending schema migrations` or a `schema mismatch`. Remove such a database with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
 
 The local stack uses the same public Google client ID as the Ledger demo.
 For another Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first `make up`.

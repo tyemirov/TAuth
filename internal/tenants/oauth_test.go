@@ -31,7 +31,7 @@ func TestTenantOAuthConfigurationContract(t *testing.T) {
 			value.GoogleNativeClientID = "oauth-test-native.apps.googleusercontent.com"
 		}, code: errorCodeOAuthMissingBrowserAuth},
 		{name: "resource must be declared URL", mutate: func(value *FileTenant) { value.OAuth.Resources[0].Identifier = "not-a-resource" }, code: errorCodeOAuthInvalidResource},
-		{name: "loopback resource uses https", mutate: func(value *FileTenant) { value.OAuth.Resources[0].Identifier = "http://localhost:9000/mcp" }, code: errorCodeOAuthInvalidResource},
+		{name: "public resource uses https", mutate: func(value *FileTenant) { value.OAuth.Resources[0].Identifier = "http://mcp.example.com/mcp" }, code: errorCodeOAuthInvalidResource},
 		{name: "scope must have description", mutate: func(value *FileTenant) { value.OAuth.Resources[0].Scopes[0].Description = "" }, code: errorCodeOAuthInvalidScope},
 		{name: "redirect must be exact URL", mutate: func(value *FileTenant) { value.OAuth.Clients[0].RedirectURIs[0] = "http://private.example/callback" }, code: errorCodeOAuthInvalidRedirectURI},
 		{name: "client grant must name resource", mutate: func(value *FileTenant) { value.OAuth.Clients[0].Grants[0].Resource = "https://other.example" }, code: errorCodeOAuthInvalidClientGrant},

@@ -14,6 +14,7 @@ const ANDROID_HOST = String.raw`[\w.~!$&'()*+,;=-]+(?::\d*)?`;
 const ANDROID_ADDRESS = new RegExp(
   `^${ANDROID_SCHEME}:(?:(?!//)${ANDROID_PATH}|//(?:${ANDROID_HOST})?${ANDROID_PATH}|//${ANDROID_HOST})$`,
 );
+const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
 /** @typedef {{field:string,message:string,missing:boolean}} FieldProblem */
 /** @typedef {{body:Record<string,Record<string,unknown>>|null,problem:FieldProblem|null}} PatchResult */
@@ -34,16 +35,18 @@ const invalid = (field, message) => ({
 });
 
 /**
- * Accepts an absolute HTTPS URL without user information or a fragment.
+ * Accepts an absolute URL without user information or a fragment. HTTP needs a
+ * loopback host.
  * @param {string} value @returns {URL|null}
  */
 function absoluteURL(value) {
   try {
     const url = new URL(value);
     if (
-      !/^https:\/\/[^/?#@]+(?:[/?]|$)/i.test(value) ||
+      !/^https?:\/\/[^/?#@]+(?:[/?]|$)/i.test(value) ||
       /[#\\\s]/.test(value) ||
-      !url.host
+      !url.host ||
+      (url.protocol === "http:" && !LOOPBACK.includes(url.hostname))
     )
       return null;
     return url;

@@ -161,7 +161,7 @@ func runServer(command *cobra.Command, arguments []string) error {
 	listenAddr := appConfig.Server.ListenAddr
 	databaseURL := strings.TrimSpace(appConfig.Server.DatabaseURL)
 
-	if err := databasemigration.Migrate(shutdownContext, databaseURL, appConfig.Server.TenantEncryptionKey); err != nil {
+	if err := databasemigration.Migrate(shutdownContext, databaseURL); err != nil {
 		return err
 	}
 	managementStore, err := controlplane.Open(shutdownContext, databaseURL, appConfig.Server.TenantEncryptionKey)

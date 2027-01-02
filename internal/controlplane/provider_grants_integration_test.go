@@ -15,7 +15,7 @@ import (
 
 func TestCanonicalProviderGrantCipherBoundary(t *testing.T) {
 	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "provider-grants.db")
-	if err := databasemigration.Migrate(context.Background(), databaseURL, ""); err != nil {
+	if err := databasemigration.Migrate(context.Background(), databaseURL); err != nil {
 		t.Fatal(err)
 	}
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))

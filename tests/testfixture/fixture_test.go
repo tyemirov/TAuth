@@ -44,7 +44,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("public fixture build: %v\n%s", err, output)
 	}
-	request := map[string]any{"schema": "tauth.test-fixture.v1", "test_only": true, "app_id": "fixture-app", "server": map[string]any{"listen_addr": ":8081"}, "tenant": map[string]any{"id": "fixture-application", "display_name": "Fixture application", "origin": "https://localhost:32123", "google_web_client_id": "fixture-web.apps.googleusercontent.com", "google_native_client_id": "fixture-native.apps.googleusercontent.com", "jwt_signing_key": "synthetic-fixture-signing-key", "session_cookie_name": "fixture_session", "refresh_cookie_name": "fixture_refresh", "session_ttl": "30m", "refresh_ttl": "720h", "nonce_ttl": "10m"}}
+	request := map[string]any{"schema": "tauth.test-fixture.v1", "test_only": true, "app_id": "fixture-app", "server": map[string]any{"listen_addr": ":8081"}, "tenant": map[string]any{"id": "fixture-application", "display_name": "Fixture application", "origin": "http://localhost:32123", "google_web_client_id": "fixture-web.apps.googleusercontent.com", "google_native_client_id": "fixture-native.apps.googleusercontent.com", "jwt_signing_key": "synthetic-fixture-signing-key", "session_cookie_name": "fixture_session", "refresh_cookie_name": "fixture_refresh", "session_ttl": "30m", "refresh_ttl": "720h", "nonce_ttl": "10m"}}
 	request["accounts"] = map[string]any{"writer": map[string]any{"subject": "fixture-writer", "email": "writer@example.com", "display_name": "Writer Block Test", "avatar_url": "https://example.com/avatar.png", "state": "active"}, "disabled": map[string]any{"subject": "fixture-disabled", "email": "disabled@example.com", "display_name": "Disabled writer", "avatar_url": "https://example.com/avatar.png", "state": "disabled"}}
 
 	request["password_users"] = map[string]any{"owner": map[string]any{"email": "owner@test-fixture.invalid", "display_name": "Fixture owner", "password": "fixture-owner-password-only"}}
@@ -237,7 +237,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		token := fragment.Get("token")
-		if invitation.Email != "invitee@example.com" || token == "" || setupURL.Scheme != "https" || setupURL.Host != "localhost:32123" || setupURL.Path != "/app/" || setupURL.RawQuery != "auth=invitation" {
+		if invitation.Email != "invitee@example.com" || token == "" || setupURL.Scheme != "http" || setupURL.Host != "localhost:32123" || setupURL.Path != "/app/" || setupURL.RawQuery != "auth=invitation" {
 			t.Fatal("invitation output has an unexpected recipient or setup URL")
 		}
 		for _, name := range []string{"receipt.json", "service.yaml", "validator.yaml", "tauth.db"} {
@@ -276,7 +276,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 			t.Fatalf("read invitation tenant: %v", err)
 		}
 		application := tenants.Tenants[0]
-		if !bool(application.PasswordAuth.Enabled) || bool(application.AccountManagement.Enabled) || bool(application.AccountManagement.PasswordSignup.Enabled) || application.AccountManagement.EmailDelivery.PasswordInvitationURL != "https://localhost:32123/app/?auth=invitation" {
+		if !bool(application.PasswordAuth.Enabled) || bool(application.AccountManagement.Enabled) || bool(application.AccountManagement.PasswordSignup.Enabled) || application.AccountManagement.EmailDelivery.PasswordInvitationURL != "http://localhost:32123/app/?auth=invitation" {
 			t.Fatal("invitation tenant has unexpected password or account settings")
 		}
 		users, err := authkit.NewDatabaseUserStore(t.Context(), databaseURL)
@@ -421,14 +421,14 @@ func TestPublicFixtureCLI(t *testing.T) {
 			if len(application.PasswordAuth.Users) != 0 {
 				t.Fatal("recovery fixture must not retain startup password seeds")
 			}
-			if delivery.PasswordResetURL != "https://localhost:32123/app/?auth=reset" || delivery.APIKey != "test-only" {
+			if delivery.PasswordResetURL != "http://localhost:32123/app/?auth=reset" || delivery.APIKey != "test-only" {
 				t.Fatal("recovery fixture has unexpected reset or notification settings")
 			}
 			if delivery.EmailVerificationURL != "" || delivery.PasswordLinkURL != "" {
 				t.Fatal("recovery fixture must leave verification and password linking unconfigured")
 			}
 			if scenario.invitation {
-				if delivery.PasswordInvitationURL != "https://localhost:32123/app/?auth=invitation" {
+				if delivery.PasswordInvitationURL != "http://localhost:32123/app/?auth=invitation" {
 					t.Fatal("recovery fixture lost invitation setup")
 				}
 				if _, err := os.Stat(filepath.Join(destination, "invitation.json")); err != nil {

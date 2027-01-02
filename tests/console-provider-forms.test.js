@@ -55,7 +55,7 @@ test('delivery rejects pages off the tenant origins', async () => {
     assert.equal(result.problem.missing, false);
   }
   assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'https://localhost:3000/invite' }), ['https://localhost:3000']).problem, null);
-  assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://localhost:3000/invite' }), ['http://localhost:3000']).problem.field, 'delivery-invitation-url');
+  assert.equal(deliveryPatch(configuredDelivery, deliveryValues({ invitationURL: 'http://localhost:3000/invite' }), ['http://localhost:3000']).problem, null);
 });
 
 test('provider settings require the recovery state and reset URL from TAuth', async () => {
@@ -87,7 +87,7 @@ test('password recovery needs a trusted reset page, password sign-in and a mail 
   const local = { ...unconfiguredDelivery, keyConfigured: true };
   const localValues = (page) => ({ ...values(page), invitationURL: '' });
   assert.equal(deliveryPatch(local, localValues('https://localhost:3000/reset'), ['https://localhost:3000']).problem, null);
-  assert.equal(deliveryPatch(local, localValues('http://localhost:3000/reset'), ['http://localhost:3000']).problem.field, 'delivery-reset-url');
+  assert.equal(deliveryPatch(local, localValues('http://localhost:3000/reset'), ['http://localhost:3000']).problem, null);
   assert.equal(deliveryPatch(unconfiguredDelivery, values(resetURL), origins).problem.field, 'delivery-api-key');
   assert.equal(deliveryPatch({ ...configuredDelivery, passwordEnabled: false }, values(resetURL), origins).problem.field, 'delivery-recovery-enabled');
 });

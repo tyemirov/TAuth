@@ -30,7 +30,7 @@ func TestPasswordRecoveryDelivery(t *testing.T) {
 		{name: "empty fragment", reset: resetURL + "#", wantError: errorCodeInvalidPasswordResetURL},
 		{name: "userinfo", reset: "https://user@app.example/login", wantError: errorCodeInvalidPasswordResetURL},
 		{name: "insecure remote", reset: "http://app.example/login", httpOrigins: true, wantError: errorCodeInvalidPasswordResetURL},
-		{name: "plaintext loopback", reset: "http://localhost:3000/login", httpOrigins: true, wantError: errorCodeInvalidPasswordResetURL},
+		{name: "plaintext loopback", reset: "http://localhost:3000/login", httpOrigins: true},
 		{name: "loopback", reset: "https://localhost:3000/login"},
 		{name: "unlisted loopback", reset: "https://localhost:3001/login", wantError: errorCodeInvalidPasswordResetURL},
 		{name: "invalid invitation", reset: resetURL, invitation: "https://other.example/invite", wantError: "tenant.invalid_password_invitation_url"},
