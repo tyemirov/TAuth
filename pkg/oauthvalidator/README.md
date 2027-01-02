@@ -9,6 +9,7 @@ package main
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/tyemirov/tauth/pkg/oauthvalidator"
@@ -30,6 +31,11 @@ func main() {
 		if errors.Is(validateErr, oauthvalidator.ErrInsufficientScope) {
 			response.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="documents:read", resource_metadata="https://api.example.com/.well-known/oauth-protected-resource"`)
 			http.Error(response, "forbidden", http.StatusForbidden)
+			return
+		}
+		if errors.Is(validateErr, oauthvalidator.ErrKeySourceUnavailable) {
+			slog.ErrorContext(request.Context(), "TAuth keys unavailable", "error", validateErr)
+			http.Error(response, "service unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		if validateErr != nil {
@@ -54,12 +60,25 @@ trusted configuration channel.
 
 The validator gives `ErrInsufficientScope` when a valid token does not contain
 each required scope. Use HTTP 403 and the `insufficient_scope` challenge for
-this error. The validator gives `ErrInvalidToken` for all other token errors.
-Use HTTP 401 and the protected-resource metadata challenge for those errors.
+this error.
+
+The validator gives `ErrKeySourceUnavailable` when it cannot get the keys that
+it needs to check a token. The token can be valid. Causes include an
+unreachable JWKS URL, a status other than 200, and a malformed or oversized
+document. Use HTTP 503 without a `WWW-Authenticate` challenge, because a new
+sign-in does not correct this error. Record the error in the server log. Its
+text contains the cause and does not contain the token or the response body.
+Use `errors.Is` to identify it.
+
+The validator gives `ErrInvalidToken` for all other token errors. These include
+a key ID that is absent from an available key source. Use HTTP 401 and the
+protected-resource metadata challenge for those errors.
 
 The validator caches remote JWKS responses. It sends one JWKS request for
 concurrent key checks. It sends no more than one unknown-key refresh request in
-five seconds.
+five seconds. The same limit applies after a failed request, so the validator can
+report an outage for up to five seconds after the key source recovers. During an
+outage, tokens that use a cached key remain valid until the cached keys expire.
 
 Revocation stops refresh and revokes the consent grant at TAuth. A previously
 issued access token remains valid until its short expiry. Set a bounded tenant

@@ -21,6 +21,7 @@
 - Added tenant-enabled email/password login via `POST /auth/password/login`, with bcrypt-hashed configured users, persistent credential storage, and the `exchangePasswordCredential` browser helper.
 
 ### Bug Fixes
+- `pkg/oauthvalidator` now returns `ErrKeySourceUnavailable` when it cannot get the OAuth signing keys. It returned `ErrInvalidToken`, so a protected resource rejected valid tokens with HTTP 401 during a key outage. Protected resources must handle the new error with HTTP 503 and a log entry.
 - Replaced the removed Gateway `app-deploy` CLI call with the `deploy` coordinator.
 - Exposed only `make deploy` and assigned its internal manifest policy a complete pipeline budget.
 - Required new consent when a resource scope changed its identity disclosure policy.

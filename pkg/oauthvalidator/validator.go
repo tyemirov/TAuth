@@ -25,9 +25,15 @@ var (
 	ErrInvalidToken = errors.New("oauthvalidator.invalid_token")
 	// ErrInsufficientScope means a valid bearer token does not contain each required scope.
 	ErrInsufficientScope = errors.New("oauthvalidator.insufficient_scope")
+	// ErrKeySourceUnavailable means the validator could not get the keys that it needs to check the bearer token.
+	// The token can be valid. The error text contains the cause.
+	ErrKeySourceUnavailable = errors.New("oauthvalidator.key_source_unavailable")
 )
 
-const minimumJWKSRefreshInterval = 5 * time.Second
+const (
+	minimumJWKSRefreshInterval = 5 * time.Second
+	maximumJWKSBytes           = 64 * 1024
+)
 
 // JWK is one public ES256 verification key.
 type JWK struct {
@@ -131,6 +137,7 @@ func (validator *Validator) ValidateRequest(request *http.Request) (*Claims, err
 // ValidateToken validates one compact JWT access token.
 func (validator *Validator) ValidateToken(ctx context.Context, tokenValue string) (*Claims, error) {
 	claims := &Claims{}
+	var keyErr error
 	parsed, parseErr := jwt.ParseWithClaims(tokenValue, claims, func(token *jwt.Token) (any, error) {
 		if token.Method != jwt.SigningMethodES256 || token.Header["typ"] != "at+jwt" {
 			return nil, ErrInvalidToken
@@ -139,7 +146,9 @@ func (validator *Validator) ValidateToken(ctx context.Context, tokenValue string
 		if !ok || strings.TrimSpace(keyID) == "" {
 			return nil, ErrInvalidToken
 		}
-		return validator.verificationKey(ctx, keyID)
+		var key *ecdsa.PublicKey
+		key, keyErr = validator.verificationKey(ctx, keyID)
+		return key, keyErr
 	},
 		jwt.WithIssuer(validator.issuer),
 		jwt.WithAudience(validator.audience),
@@ -148,6 +157,9 @@ func (validator *Validator) ValidateToken(ctx context.Context, tokenValue string
 		jwt.WithValidMethods([]string{jwt.SigningMethodES256.Alg()}),
 		jwt.WithTimeFunc(func() time.Time { return validator.clock().UTC() }),
 	)
+	if errors.Is(keyErr, ErrKeySourceUnavailable) {
+		return nil, keyErr
+	}
 	if parseErr != nil || !parsed.Valid || claims.IssuedAt == nil || len(claims.Audience) != 1 || claims.Audience[0] != validator.audience || strings.TrimSpace(claims.Subject) == "" || strings.TrimSpace(claims.ClientID) == "" || strings.TrimSpace(claims.TenantID) == "" || strings.TrimSpace(claims.GrantID) == "" || strings.TrimSpace(claims.Scope) == "" {
 		return nil, ErrInvalidToken
 	}
@@ -176,19 +188,29 @@ func (validator *Validator) verificationKey(ctx context.Context, keyID string) (
 		select {
 		case <-refreshDone:
 		case <-ctx.Done():
-			return nil, ErrInvalidToken
+			return nil, keySourceUnavailable("wait for JWKS", ctx.Err())
 		}
 		validator.mu.RLock()
 		key = validator.keys[keyID]
 		refreshErr := validator.refreshErr
 		validator.mu.RUnlock()
-		if refreshErr != nil || key == nil {
+		if refreshErr != nil {
+			return nil, refreshErr
+		}
+		if key == nil {
 			return nil, ErrInvalidToken
 		}
 		return key, nil
 	}
 	if validator.nextRefreshAt.After(now) {
+		refreshErr := validator.refreshErr
 		validator.mu.Unlock()
+		if refreshErr != nil {
+			return nil, refreshErr
+		}
+		if key != nil {
+			return nil, keySourceUnavailable("refresh JWKS", errors.New("keys expired before the next permitted request"))
+		}
 		return nil, ErrInvalidToken
 	}
 	refreshDone := make(chan struct{})
@@ -196,7 +218,7 @@ func (validator *Validator) verificationKey(ctx context.Context, keyID string) (
 	validator.mu.Unlock()
 	if refreshErr := validator.refreshKeys(ctx, now); refreshErr != nil {
 		validator.finishRefresh(refreshDone, refreshErr)
-		return nil, ErrInvalidToken
+		return nil, refreshErr
 	}
 	validator.finishRefresh(refreshDone, nil)
 	validator.mu.RLock()
@@ -220,34 +242,43 @@ func (validator *Validator) finishRefresh(refreshDone chan struct{}, refreshErr 
 func (validator *Validator) refreshKeys(ctx context.Context, now time.Time) error {
 	request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, validator.jwksURL, nil)
 	if requestErr != nil {
-		return requestErr
+		return keySourceUnavailable("create JWKS request", requestErr)
 	}
 	request.Header.Set("Accept", "application/json")
 	response, responseErr := validator.httpClient.Do(request)
 	if responseErr != nil {
-		return responseErr
+		return keySourceUnavailable("request JWKS", responseErr)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return ErrInvalidToken
+		return keySourceUnavailable("request JWKS", fmt.Errorf("status %d", response.StatusCode))
 	}
-	payload, readErr := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
-	if readErr != nil || len(payload) > 64*1024 {
-		return ErrInvalidToken
+	payload, readErr := io.ReadAll(io.LimitReader(response.Body, maximumJWKSBytes+1))
+	if readErr != nil {
+		return keySourceUnavailable("read JWKS", readErr)
+	}
+	if len(payload) > maximumJWKSBytes {
+		return keySourceUnavailable("read JWKS", fmt.Errorf("document exceeds %d bytes", maximumJWKSBytes))
 	}
 	var document JWKSet
 	if decodeErr := json.Unmarshal(payload, &document); decodeErr != nil {
-		return decodeErr
+		return keySourceUnavailable("decode JWKS", decodeErr)
 	}
 	keys, keyErr := parseJWKSet(document)
 	if keyErr != nil {
-		return keyErr
+		return keySourceUnavailable("parse JWKS", errors.New("document has no keys or an unsupported key"))
 	}
 	validator.mu.Lock()
 	validator.keys = keys
 	validator.keysExpiresAt = now.Add(jwksCacheTTL(response.Header))
 	validator.mu.Unlock()
 	return nil
+}
+
+// keySourceUnavailable keeps the cause as text. One refresh result goes to many requests,
+// so a cancellation of the request that sent it must not match context.Canceled in the others.
+func keySourceUnavailable(operation string, cause error) error {
+	return fmt.Errorf("%w: %s: %v", ErrKeySourceUnavailable, operation, cause)
 }
 
 func parseJWKSet(document JWKSet) (map[string]*ecdsa.PublicKey, error) {
