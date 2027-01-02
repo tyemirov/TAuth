@@ -203,7 +203,7 @@ func (validator *Validator) verificationKey(ctx context.Context, keyID string) (
 	}
 	if validator.refreshDone == nil {
 		validator.refreshDone = make(chan struct{})
-		go validator.runRefresh(context.WithoutCancel(ctx), validator.refreshDone, now)
+		go validator.runRefresh(validator.refreshDone, now)
 	}
 	refreshDone := validator.refreshDone
 	validator.mu.Unlock()
@@ -225,10 +225,10 @@ func (validator *Validator) verificationKey(ctx context.Context, keyID string) (
 	return key, nil
 }
 
-// runRefresh gets the keys for all requests that wait for refreshDone. No single request can cancel it,
-// so requestTimeout is its only limit.
-func (validator *Validator) runRefresh(ctx context.Context, refreshDone chan struct{}, now time.Time) {
-	refreshContext, cancel := context.WithTimeout(ctx, validator.requestTimeout)
+// runRefresh gets the keys for all requests that wait for refreshDone. It can continue after the request that
+// started it ends, so it does not use the context of that request. requestTimeout is its only limit.
+func (validator *Validator) runRefresh(refreshDone chan struct{}, now time.Time) {
+	refreshContext, cancel := context.WithTimeout(context.Background(), validator.requestTimeout)
 	defer cancel()
 	validator.finishRefresh(refreshDone, validator.refreshKeys(refreshContext, now))
 }

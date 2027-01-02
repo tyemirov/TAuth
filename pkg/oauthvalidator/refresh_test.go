@@ -84,6 +84,59 @@ func TestValidatorKeepsRefreshAfterFirstRequestIsCancelled(t *testing.T) {
 	}
 }
 
+// requestValueKey identifies a value that belongs to one request.
+type requestValueKey struct{}
+
+func TestValidatorRefreshDoesNotUseRequestValues(t *testing.T) {
+	source := newKeySource(t)
+	source.handler = source.healthy(t, "public, max-age=300")
+	transport := source.server.Client().Transport
+	var observed any
+	source.validator = mustValidator(t, Config{
+		Issuer: keySourceIssuer, Audience: keySourceAudience, JWKSURL: source.server.URL, Clock: func() time.Time { return source.now },
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			observed = request.Context().Value(requestValueKey{})
+			return transport.RoundTrip(request)
+		})},
+	})
+	requestContext := context.WithValue(context.Background(), requestValueKey{}, "first request")
+	if _, validateErr := source.validator.ValidateToken(requestContext, source.token(t, "active")); validateErr != nil {
+		t.Fatalf("validate token: %v", validateErr)
+	}
+	if observed != nil {
+		t.Fatalf("shared JWKS request used the value of one request: %v", observed)
+	}
+}
+
+func TestValidatorRecoversAfterMissingContext(t *testing.T) {
+	source := newKeySource(t)
+	source.handler = source.healthy(t, "public, max-age=300")
+	credential := source.token(t, "active")
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("expected a panic for a missing context")
+			}
+		}()
+		var missing context.Context
+		_, _ = source.validator.ValidateToken(missing, credential)
+	}()
+
+	result := make(chan error, 1)
+	go func() {
+		_, validateErr := source.validator.ValidateToken(context.Background(), credential)
+		result <- validateErr
+	}()
+	select {
+	case validateErr := <-result:
+		if validateErr != nil {
+			t.Fatalf("validate after a missing context: %v", validateErr)
+		}
+	case <-time.After(defaultJWKSRequestTimeout):
+		t.Fatal("validator stayed locked after a missing context")
+	}
+}
+
 // roundTripFunc is an HTTP transport without a network connection.
 type roundTripFunc func(request *http.Request) (*http.Response, error)
 

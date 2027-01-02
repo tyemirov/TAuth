@@ -81,11 +81,12 @@ report an outage for up to five seconds after the key source recovers. During an
 outage, tokens that use a cached key remain valid until the cached keys expire.
 
 Concurrent requests share the JWKS request, so the cancellation of one request
-does not stop it. The cancelled request returns `ErrKeySourceUnavailable`
-immediately. The other requests get the keys when the response arrives. The
-`Timeout` of `Config.HTTPClient` limits the JWKS request. If the client has no
-`Timeout`, the limit is five seconds. A custom `Transport` must obey the context
-of its request for this limit to apply.
+does not stop it. The JWKS request does not use context values, such as a trace
+span, from any of these requests. The cancelled request returns
+`ErrKeySourceUnavailable` immediately. The other requests get the keys when the
+response arrives. The `Timeout` of `Config.HTTPClient` limits the JWKS request.
+If the client has no `Timeout`, the limit is five seconds. A custom `Transport`
+must obey the context of its request for this limit to apply.
 
 Revocation stops refresh and revokes the consent grant at TAuth. A previously
 issued access token remains valid until its short expiry. Set a bounded tenant
