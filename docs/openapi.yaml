@@ -2757,7 +2757,11 @@ components:
         identifier: {type: string, minLength: 1}
         display_name: {type: string, minLength: 1}
         description: {type: string, minLength: 1, description: Text that the consent page shows.}
-        identity_providers: {type: array, maxItems: 1, items: {type: string, enum: [github]}}
+        identity_providers:
+          type: array
+          maxItems: 1
+          description: Identities that the scope discloses. A change returns 422 if github is listed and the tenant has no GitHub sign-in.
+          items: {type: string, enum: [github]}
     TenantProviders:
       type: object
       additionalProperties: false

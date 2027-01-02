@@ -179,20 +179,23 @@ func TestManagementProvidersRejectInvalidMCPSettingsHTTP(t *testing.T) {
 		withoutClients["allow_client_metadata_documents"] = false
 		withoutScope := namesResource(namesEndpoint)
 		withoutScope["scopes"] = []any{}
+		withoutGitHub := namesResource(namesEndpoint)
+		withoutGitHub["scopes"].([]any)[0].(map[string]any)["identity_providers"] = []any{tenants.GitHubProvider}
 		for name, scenario := range map[string]struct {
 			oauth  map[string]any
 			status int
 		}{
-			"null resources":             {map[string]any{"resources": nil}, 400},
-			"unknown field":              {map[string]any{"clients": []any{}}, 400},
-			"backend credential":         {namesOAuth(withCredential), 400},
-			"settings without enabled":   {withoutEnabled, 422},
-			"no permitted client":        {withoutClients, 422},
-			"no endpoint":                {namesOAuth(), 422},
-			"endpoint without scope":     {namesOAuth(withoutScope), 422},
-			"endpoint without HTTPS":     {namesOAuth(namesResource("http://names.example.com/mcp")), 422},
-			"duplicate endpoint":         {namesOAuth(namesResource(namesEndpoint), namesResource(namesEndpoint)), 422},
-			"disabled with new settings": {map[string]any{"enabled": false, "access_token_ttl": "5m"}, 422},
+			"null resources":              {map[string]any{"resources": nil}, 400},
+			"unknown field":               {map[string]any{"clients": []any{}}, 400},
+			"backend credential":          {namesOAuth(withCredential), 400},
+			"settings without enabled":    {withoutEnabled, 422},
+			"no permitted client":         {withoutClients, 422},
+			"no endpoint":                 {namesOAuth(), 422},
+			"endpoint without scope":      {namesOAuth(withoutScope), 422},
+			"GitHub scope without GitHub": {namesOAuth(withoutGitHub), 422},
+			"endpoint without HTTPS":      {namesOAuth(namesResource("http://names.example.com/mcp")), 422},
+			"duplicate endpoint":          {namesOAuth(namesResource(namesEndpoint), namesResource(namesEndpoint)), 422},
+			"disabled with new settings":  {map[string]any{"enabled": false, "access_token_ttl": "5m"}, 422},
 		} {
 			failure, _ := tenant.patch(scenario.oauth, scenario.status)
 			if scenario.status == 422 && failure["code"] != "management.provider_configuration_invalid" {

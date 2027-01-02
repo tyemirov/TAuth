@@ -353,6 +353,9 @@ func (store *Store) writeProviders(ctx *gin.Context, owner, id, keySetupURL stri
 	}
 	if patch.OAuth != nil {
 		patch.OAuth.apply(&file.OAuth)
+		if !bool(file.GitHubOAuth.Enabled) && requiresGitHubIdentity(file.OAuth) {
+			return resourceResult{}, failure(422, "provider_configuration_invalid")
+		}
 	}
 	if _, err = tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{file}}); err != nil {
 		if errors.Is(err, tenants.ErrSignInProviderNotConfigured) || errors.Is(err, tenants.ErrNoSignInProvider) || errors.Is(err, tenants.ErrOAuthSignInProviderRequired) {

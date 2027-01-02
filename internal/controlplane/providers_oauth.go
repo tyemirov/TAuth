@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tyemirov/tauth/internal/tenants"
@@ -117,6 +118,16 @@ func replaceOAuthResources(stored []tenants.FileOAuthResource, supplied []oauthR
 		})
 	}
 	return resources
+}
+
+// requiresGitHubIdentity reports whether a scope needs a GitHub identity. Without GitHub sign-in,
+// the OAuth server denies each authorization for that scope.
+func requiresGitHubIdentity(stored tenants.FileOAuthAuthorization) bool {
+	return slices.ContainsFunc(stored.Resources, func(resource tenants.FileOAuthResource) bool {
+		return slices.ContainsFunc(resource.Scopes, func(scope tenants.FileOAuthScope) bool {
+			return slices.Contains(scope.IdentityProviders, tenants.GitHubProvider)
+		})
+	})
 }
 
 // comparableOAuth gives empty optional collections one form, so an unchanged request creates no revision.
