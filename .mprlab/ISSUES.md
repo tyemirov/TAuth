@@ -5,6 +5,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B174] (P1) Accept HTTP loopback URLs in a local provisioning contribution
+  A contribution with the origin `http://localhost:4179` and the OAuth resource `http://localhost:8080/mcp` returned `422` with `management.contribution_invalid`. TAuth checked each contribution with the HTTPS-only policy before it applied the local development policy. Thus, a provisioning client could not create a local tenant with an OAuth resource or password account URLs.
+  Requirements: Apply the local development policy before the validation when all contribution origins are loopback origins. Keep the HTTPS-only policy for a contribution with a public origin. Validate a later contribution with the policy of the active tenant.
+  Resolution: The contribution resolver selects the policy from the origins. The provisioning write applies the active policies before it validates the proposed tenant. The console and the resolver use one definition of a local host.
+  Validation: The new resolver test and the two HTTP provisioning tests failed before the fix and pass after it. They cover a local tenant, a later local change, public and mixed origins, and a public active tenant that rejects HTTP. `make test-console` and `make lint` passed.
+  Remaining: LLM Proxy I395 needs a TAuth image with this fix.
+
 - [x] [B173] (P1) {B172} Keep the shared JWKS request after the first request is cancelled
   `pkg/oauthvalidator` used the context of the first request for the JWKS request that concurrent validations share. When that client disconnected, the validator cancelled the JWKS request and stored the error. All waiting requests, and new requests that needed the refresh in the next five seconds, failed although the key source was healthy.
   Requirements: Make the shared JWKS request independent of the cancellation of any single request. Limit its time, also for a caller-supplied HTTP client without a timeout. Return the cancelled request promptly. Keep one shared request and the five-second refresh limit.

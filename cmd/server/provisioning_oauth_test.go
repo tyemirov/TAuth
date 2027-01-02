@@ -182,3 +182,43 @@ func (machine consoleHTTP) checkClientTarget(client, redirect, resource string, 
 		t.Fatalf("authorize %s for %s: error %q", resource, client, failure.Error)
 	}
 }
+
+// useLoopbackOrigin changes the contribution to the local development profile of LLM Proxy.
+func (tenant *llmProxyProvisioning) useLoopbackOrigin() {
+	file := tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)
+	file["origins"] = []any{"http://localhost:4179"}
+	file["cookie"].(map[string]any)["domain"] = ""
+}
+
+func TestConsoleProvisioningLoopbackHTTPResource(t *testing.T) {
+	const endpoint, changed = "http://localhost:8080/mcp", "http://localhost:8081/mcp"
+	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
+		tenant.useLoopbackOrigin()
+		tenant.activate(tenant.save(1, endpoint))
+		tenant.checkOAuthTarget(endpoint, http.StatusSeeOther)
+		file := providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant)
+		if !bool(file.AllowInsecureHTTP) || !bool(file.RequireTenantHeader) {
+			t.Fatal("a loopback tenant must use the local development policies")
+		}
+		tenant.activate(tenant.save(2, changed))
+		tenant.checkOAuthTarget(changed, http.StatusSeeOther)
+		tenant.checkOAuthTarget(endpoint, http.StatusBadRequest)
+	})
+}
+
+func TestConsoleProvisioningKeepsHTTPSPolicyOfActiveTenant(t *testing.T) {
+	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
+		tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)["cookie"].(map[string]any)["domain"] = ""
+		tenant.activate(tenant.save(1, testsupport.LLMProxyMCPResource))
+		tenant.useLoopbackOrigin()
+		oauth := tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)["oauth"].(map[string]any)
+		oauth["resources"].([]any)[0].(map[string]any)["identifier"] = "http://localhost:8080/mcp"
+		_, current := tenant.request("GET", tenant.path+"/configuration", nil, 200, tenant.auth...)
+		body := map[string]any{"provisioning": map[string]any{"generation": 2, "contribution": tenant.contribution}}
+		rejected, _ := tenant.request("PUT", tenant.path+"/configuration", body, 422, append(tenant.auth, "If-Match", current.Get("ETag"))...)
+		if rejected["code"] != "management.runtime_invalid" {
+			t.Fatalf("rejection code = %v, want management.runtime_invalid", rejected["code"])
+		}
+		tenant.checkOAuthTarget(testsupport.LLMProxyMCPResource, http.StatusSeeOther)
+	})
+}

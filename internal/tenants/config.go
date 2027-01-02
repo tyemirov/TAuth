@@ -1760,6 +1760,11 @@ func originError(reason string) error {
 	return fmt.Errorf("%s (%s)", reason, originExpectation)
 }
 
+// IsLocalHostname reports whether the host selects the local development policy.
+func IsLocalHostname(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
 // NormalizeOrigin returns the canonical origin string or an error for invalid origins.
 func NormalizeOrigin(origin string) (string, error) {
 	return normalizeOrigin(origin)

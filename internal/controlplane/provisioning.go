@@ -108,6 +108,9 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		if err != nil {
 			return resourceResult{}, err
 		}
+		// The active policies also control the validation of the proposed tenant.
+		next.RequireTenantHeader = active.RequireTenantHeader
+		next.AllowInsecureHTTP = active.AllowInsecureHTTP
 		effective, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{active}})
 		if err != nil {
 			return resourceResult{}, err
@@ -120,8 +123,6 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		if !bytes.Equal(currentTenant.SigningKey(), nextTenant.SigningKey()) || currentTenant.SessionCookieName() != nextTenant.SessionCookieName() || currentTenant.RefreshCookieName() != nextTenant.RefreshCookieName() || currentTenant.CookieDomain() != nextTenant.CookieDomain() {
 			return resourceResult{}, failure(409, "validator_contract_conflict")
 		}
-		next.RequireTenantHeader = active.RequireTenantHeader
-		next.AllowInsecureHTTP = active.AllowInsecureHTTP
 	}
 
 	local := false
@@ -130,7 +131,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 		if err != nil {
 			return resourceResult{}, failure(422, "origin_invalid")
 		}
-		if address.Hostname() == "localhost" || address.Hostname() == "127.0.0.1" || address.Hostname() == "::1" {
+		if tenants.IsLocalHostname(address.Hostname()) {
 			local = true
 		}
 	}

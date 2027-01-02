@@ -198,3 +198,45 @@ func appleContribution(t *testing.T, kind string, appleSettings fixtureObject) f
 	}
 	return contribution
 }
+
+func TestContributionLoopbackOriginsPermitHTTP(t *testing.T) {
+	const httpOrigin = "http://localhost:4179"
+	accountURLs := []string{"email_verification_url", "password_reset_url", "password_link_url"}
+	for _, test := range []struct {
+		name     string
+		origins  []string
+		expected string
+	}{
+		{"localhost", []string{httpOrigin}, ""},
+		{"all loopback hosts", []string{httpOrigin, "http://127.0.0.1:4179", "http://[::1]:4179"}, ""},
+		{"public origin", []string{"https://ui.example.invalid"}, "https required"},
+		{"mixed origins", []string{httpOrigin, "https://ui.example.invalid"}, "https required"},
+		{"no origins", []string{}, "tenant.missing_origins"},
+		{"malformed origin", []string{"http://local host"}, "tenant.invalid_origin"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			contribution := browserContribution(t, resourceKindTenant)
+			tenant := fixtureTenant(contribution)
+			tenant["origins"] = test.origins
+			tenant["cookie"].(fixtureObject)["domain"] = ""
+			delivery := tenant["account_management"].(fixtureObject)["email_delivery"].(fixtureObject)
+			for _, field := range accountURLs {
+				delivery[field] = httpOrigin + "/account"
+			}
+			projection, err := resolveFixture(t, contribution)
+			if test.expected != "" {
+				if err == nil || !strings.Contains(err.Error(), test.expected) {
+					t.Fatalf("contribution error = %v, want %q", err, test.expected)
+				}
+				return
+			}
+			if err != nil || !bool(projection.Tenant.AllowInsecureHTTP) {
+				t.Fatalf("loopback contribution: allow_insecure_http=%v, error=%v", projection.Tenant.AllowInsecureHTTP, err)
+			}
+		})
+	}
+	projection, err := resolveFixture(t, browserContribution(t, resourceKindTenant))
+	if err != nil || bool(projection.Tenant.AllowInsecureHTTP) {
+		t.Fatalf("public contribution: allow_insecure_http=%v, error=%v", projection.Tenant.AllowInsecureHTTP, err)
+	}
+}

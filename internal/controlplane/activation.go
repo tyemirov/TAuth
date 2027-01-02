@@ -161,7 +161,7 @@ func (management *Management) checkOrigins(ctx context.Context, store *Store, te
 		}
 		for _, reserved := range console.TenantOrigins {
 			address, _ := url.Parse(reserved)
-			if parsed.Hostname() == address.Hostname() && (!isLocalHostname(parsed.Hostname()) || origin == reserved) {
+			if parsed.Hostname() == address.Hostname() && (!tenants.IsLocalHostname(parsed.Hostname()) || origin == reserved) {
 				return failure(409, "console_origin_reserved")
 			}
 		}
@@ -264,10 +264,6 @@ func (management *Management) activate(ctx *gin.Context, store *Store, tenant te
 		body = gin.H{"code": record.ErrorCode, "message": strings.ReplaceAll(record.ErrorCode, "_", " "), "details": gin.H{"activation": record}, "request_id": newID()}
 	}
 	return resourceResult{Status: status, Body: body, Location: TenantsPath + "/" + tenant.ID + "/activations/" + record.ID}, candidate, nil
-}
-
-func isLocalHostname(host string) bool {
-	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // publishConfiguration prepares the runtime inside the caller's transaction.

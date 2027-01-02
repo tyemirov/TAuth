@@ -234,7 +234,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			file.TenantOrigins = []string{body.ApplicationOrigin}
 			file.GoogleWebClientID = body.GoogleWebClientID
 			address, _ := canonicalAddress(body.ApplicationOrigin, true)
-			local := isLocalHostname(address.Hostname())
+			local := tenants.IsLocalHostname(address.Hostname())
 			if local {
 				file.AllowInsecureHTTP = true
 				file.RequireTenantHeader = true

@@ -451,6 +451,8 @@ Provisioning writes keep `allow_insecure_http` and `require_tenant_header` from 
 This rule applies to the first write after import and to later generations.
 For a tenant without an active revision, loopback origins set both policies to `true`.
 Loopback origins still control origin validation for each configuration write.
+A contribution can contain `http` URLs only when all its origins use `localhost`, `127.0.0.1`, or `::1`. An OAuth resource with `http` must also use a loopback host.
+An active tenant must also have `allow_insecure_http`. Otherwise, the write returns `422` with `management.runtime_invalid`.
 Advanced provisioning integrations can retain their existing API topology without the console API-base field.
 Public console integration setup requires that field before it can produce complete settings.
 

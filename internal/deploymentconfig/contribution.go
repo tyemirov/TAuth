@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/tyemirov/tauth/internal/tenants"
@@ -328,7 +330,7 @@ func buildTenant(item contribution) (nativeTenant, error) {
 		SessionTTL:          "15m",
 		RefreshTTL:          "1440h",
 		NonceTTL:            "5m",
-		AllowInsecureHTTP:   false,
+		AllowInsecureHTTP:   hasOnlyLocalOrigins(resource.Tenant.Origins),
 	}
 	if resource.Tenant.GitHubOAuth != nil {
 		settings := resource.Tenant.GitHubOAuth
@@ -439,7 +441,16 @@ type ProvisioningConfiguration struct {
 	Tenant         tenants.FileTenant
 }
 
+// hasOnlyLocalOrigins keeps a tenant with a public origin on the HTTPS-only policy.
+func hasOnlyLocalOrigins(origins []string) bool {
+	return len(origins) > 0 && !slices.ContainsFunc(origins, func(origin string) bool {
+		address, err := url.Parse(origin)
+		return err != nil || !tenants.IsLocalHostname(address.Hostname())
+	})
+}
+
 // ResolveContribution projects literal resolved outputs without environment expansion.
+// A contribution with only local origins can contain HTTP URLs.
 func ResolveContribution(payload json.RawMessage) (ProvisioningConfiguration, error) {
 	var item contribution
 	if err := strictJSON(payload, &item); err != nil {
