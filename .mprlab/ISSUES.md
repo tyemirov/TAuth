@@ -267,19 +267,17 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Decision:
   - Use one issuer per tenant instead of a DNS proof of hostname control. Owners then publish no DNS record, and TAuth checks none.
   - This issue replaces I251. An exact issuer match rejects the tokens of other tenants without a change to the Go API.
+  - Use the tenant ID in the issuer path, because it does not change while the tenant exists.
+  - Keep the login page, the consent page, and the JWKS shared by all tenants. The Google, Apple, and GitHub callback addresses then stay the same.
 
   Requirements:
-  - First, test a prototype issuer with a path, such as `https://<auth-host>/<tenant-id>`, with Claude Code and Codex. If one of them cannot complete discovery and authorization, stop and request a decision.
-  - Publish RFC 8414 metadata for each tenant issuer at `/.well-known/oauth-authorization-server/<issuer-path>`. Include only the scopes of that tenant.
+  - First, test a prototype issuer with a path, `https://<auth-host>/<tenant-id>`, with Claude Code and Codex. If one of them cannot complete discovery and authorization, stop and request a decision.
+  - Publish RFC 8414 metadata for each tenant issuer at `/.well-known/oauth-authorization-server/<tenant-id>`. Include only the scopes of that tenant.
   - Bind authorization, token, and revocation requests to the tenant of the issuer. Find a resource only in that tenant.
   - Use the tenant issuer in the `iss` claim of access tokens and in the `iss` parameter of authorization responses.
   - Permit different tenants to register the same resource identifier. Keep the identifier unique in one tenant.
   - Remove the shared issuer. Do not keep a fallback or a compatibility route for it.
   - Document the changes that each protected resource must make: the issuer that it advertises and the issuer that it validates. State that users must connect their clients again.
-
-  Open decisions:
-  - Select the tenant identifier in the issuer path. It must not change while the tenant exists.
-  - Decide whether the login and consent pages and the JWKS stay shared. Provider callback addresses depend on the login page origin.
 
   Validation:
   - HTTP tests register the same resource in two tenants. They verify that each issuer starts the login of its own tenant, and that a validator for one issuer rejects the tokens of the other.
