@@ -616,6 +616,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Features
 
+- [x] [F033] (P2) {B174} Edit the `allowed_users` list in the tenant console
+  Only a provisioning contribution could set the list of an existing tenant. An owner could not see or change it in the console.
+  Requirements: Show and edit the list in Configuration. Separate unrestricted sign-in from an empty list. Prevent an accidental empty list. Keep the owner's list through contributions that omit the field.
+  Resolution: The owner configuration API returns and accepts `allowed_users`. Omission keeps the list, `null` removes it, and `[]` permits no one. The console has an **Allowed users** section with a switch and one email per line. It saves valid edits automatically and holds an empty or invalid list. A change to the list alone is an owner policy change, so the next contribution does not conflict.
+  Validation: HTTP tests cover the field values, rejected lists, and sign-in before and after the next contribution. Unit tests and a Chrome test cover the editor. `make test-console`, `make test-console-browser`, `make test-js`, `make verify-js`, and `make lint` passed.
+  Changed files include `internal/controlplane/management.go`, `internal/controlplane/resources.go`, `internal/controlplane/provisioning.go`, `internal/tenants/config.go`, `web/app/workspace.js`, `web/app/requirements.js`, `web/app/index.html`, `docs/openapi.yaml`, and `docs/tenant-console-operations.md`.
+
 - [x] [F032] (P1) Add Apple sign-in to the OAuth login page
   Let a user who has only an Apple account authorize an MCP client without an existing website session.
   Requirements: Show an Apple control only for tenants that can complete Apple sign-in on the issuer. Use the existing Apple flow and continue the same pending authorization request. Keep the website user ID as the token subject.
