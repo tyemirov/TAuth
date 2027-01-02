@@ -5,6 +5,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B173] (P1) {B172} Keep the shared JWKS request after the first request is cancelled
+  `pkg/oauthvalidator` used the context of the first request for the JWKS request that concurrent validations share. When that client disconnected, the validator cancelled the JWKS request and stored the error. All waiting requests, and new requests that needed the refresh in the next five seconds, failed although the key source was healthy.
+  Requirements: Make the shared JWKS request independent of the cancellation of any single request. Limit its time, also for a caller-supplied HTTP client without a timeout. Return the cancelled request promptly. Keep one shared request and the five-second refresh limit.
+  Resolution: The validator gets the keys in a separate goroutine that does not use the context of any request. Each request, including the first, waits for the result or for its own cancellation. The `Timeout` of the configured HTTP client limits the JWKS request. A client without a `Timeout` gets a limit of five seconds.
+  Validation: The tests in `pkg/oauthvalidator/refresh_test.go` cover the cancelled first request, a waiting request, a later request, the time limit, the isolation from request values, and recovery after a missing context. Before the fix, the cancellation tests failed with `context canceled` and the time-limit test never completed. `make test-oauth-validator`, `make test-github-oauth`, and `make lint` passed.
+  Changed files: `pkg/oauthvalidator/validator.go`, `pkg/oauthvalidator/refresh_test.go`, `pkg/oauthvalidator/README.md`, and `CHANGELOG.md`.
+
 - [x] [B172] (P1) Report an unavailable key source from the OAuth validator
   An independent review of the NameSignal MCP endpoint found that `pkg/oauthvalidator` returned `ErrInvalidToken` when it could not get the signing keys. During a key outage, a protected resource rejected valid tokens with HTTP 401, asked users to sign in again, and could not log the cause.
   Requirements: Return a distinct exported error when the key source is unreachable, returns a status other than 200, or returns a malformed document. Keep `ErrInvalidToken` for invalid tokens, including an unknown key ID from an available key source.
