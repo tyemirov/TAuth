@@ -5,13 +5,14 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
-- [x] [B174] (P1) Keep and set the sign-in restriction in provisioning contributions
-  A provisioning contribution could not contain `allowed_users`. A new contribution for a tenant with a stored list also removed that list, so all emails could sign in. A tenant that serves one person, such as MailGoblin, could not limit sign-in through a supported path.
-  Requirements: Accept an optional `allowed_users` list. Keep the stored list when a contribution omits the field. Deny all logins for an empty list. Remove the list only for an explicit `null`. Reject invalid and duplicate emails.
-  Resolution: The contribution resolver reports whether a contribution sets the field. A provisioning write keeps the stored list when it does not. The native tenant validation checks the emails.
-  Validation: `TestContributionAllowedUsers` and `TestContributionRejectsInvalidAllowedUsers` cover the contribution. `TestConsoleProvisioningAllowedUsers` saves and activates each value through the management API and signs in two users on the OAuth login page. Without the change to the provisioning write, this test failed because the stored list was empty. `make test-console`, `make test-oauth-login-go`, and `make lint` passed.
-  Remaining: I249 covers sessions that exist when the list changes.
-  Changed files: `internal/deploymentconfig/contribution.go`, `internal/deploymentconfig/allowed_users_test.go`, `internal/controlplane/provisioning.go`, `cmd/server/provisioning_allowed_users_test.go`, `docs/service-configuration.md`, `docs/tenant-console-operations.md`, `docs/openapi.yaml`, and `CHANGELOG.md`.
+- [x] [B174] (P1) Keep the sign-in restriction in provisioning contributions
+  A new contribution for a tenant with a stored `allowed_users` list removed that list, so all emails could sign in.
+  Requirements: Keep the stored list for each contribution. Let only the owner configuration change the list.
+  Decision: The database is the only source of the list. A contribution cannot contain `allowed_users`, because a deployment could then restore a user whom the owner removed.
+  Resolution: A provisioning write keeps the stored list. TAuth rejects a contribution that contains `allowed_users` with `422`. F033 adds the owner setting.
+  Validation: `TestConsoleProvisioningKeepsAllowedUsers` saves each value as the owner and signs in two users on the OAuth login page before and after the next contribution. `TestConsoleProvisioningRejectsAllowedUsers` verifies that a contribution with the field changes nothing.
+  Remaining: A new tenant permits all emails until the owner sets a list. The MailGoblin setup runbook puts the list in its first contribution and must change.
+  Changed files: `internal/controlplane/provisioning.go`, `cmd/server/provisioning_allowed_users_test.go`, `docs/service-configuration.md`, `docs/tenant-console-operations.md`, and `CHANGELOG.md`.
 
 - [x] [B173] (P1) {B172} Keep the shared JWKS request after the first request is cancelled
   `pkg/oauthvalidator` used the context of the first request for the JWKS request that concurrent validations share. When that client disconnected, the validator cancelled the JWKS request and stored the error. All waiting requests, and new requests that needed the refresh in the next five seconds, failed although the key source was healthy.
@@ -206,7 +207,7 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Decision: TAuth checks the active list at each use of existing access. Activation revokes nothing, so a user who is listed again can use credentials that have not expired.
   Resolution: `requireAllowedAccount` applies the active list to session reads, session refresh, `/me`, `/auth/account` requests, OAuth authorization, consent approval, and OAuth code and refresh exchanges. It also applies to email verification, password reset completion, and the Android Apple code exchange, because the list can change before these steps complete. A listed email of the account's password also gives access, because password sign-in accepts it. A removed user can still disable or erase the account.
   Remaining: Issued session cookies and OAuth access tokens stay valid until they expire for services that validate them without a request to TAuth. `/api/me` also reads only the session cookie.
-  Validation: The new tests in `internal/authkit/allowed_users_session_http_test.go` and `TestConsoleProvisioningEndsExistingAccess` failed on each listed path before the fix and pass after it. They also verify that listed users keep their access. `make test-authkit`, `make test-oauth-login-browser`, `make lint`, and the `internal/oauthserver`, `internal/controlplane`, and `cmd/server` tests passed. `make ci` did not run.
+  Validation: The new tests in `internal/authkit/allowed_users_session_http_test.go` and `TestConsoleAllowedUsersEndExistingAccess` failed on each listed path before the fix and pass after it. They also verify that listed users keep their access. `make test-authkit`, `make test-oauth-login-browser`, `make lint`, and the `internal/oauthserver`, `internal/controlplane`, and `cmd/server` tests passed. `make ci` did not run.
   Changed files: `internal/authkit/routes.go`, `internal/authkit/account_management.go`, `internal/authkit/account_profile.go`, `internal/authkit/android_apple_login.go`, `internal/authkit/allowed_users_session_http_test.go`, `cmd/server/provisioning_allowed_users_test.go`, `docs/service-configuration.md`, `docs/usage.md`, `docs/openapi.yaml`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
 
 - [x] [I247] (P1) {B171} Test MCP authorization with the production LLM Proxy contract
@@ -617,8 +618,8 @@ Planning and recurring entries stay in this tracker with unresolved work.
 ## Features
 
 - [x] [F033] (P2) {B174} Edit the `allowed_users` list in the tenant console
-  Only a provisioning contribution could set the list of an existing tenant. An owner could not see or change it in the console.
-  Requirements: Show and edit the list in Configuration. Separate unrestricted sign-in from an empty list. Prevent an accidental empty list. Keep the owner's list through contributions that omit the field.
+  An owner could not see or change the list in the console.
+  Requirements: Show and edit the list in Configuration. Separate unrestricted sign-in from an empty list. Prevent an accidental empty list. Keep the owner's list through contributions.
   Resolution: The owner configuration API returns and accepts `allowed_users`. Omission keeps the list, `null` removes it, and `[]` permits no one. The console has an **Allowed users** section with a switch and one email per line. It saves a valid list when the owner leaves the field and holds an empty or invalid list. The section title shows the saved restriction. A change to the list alone is an owner policy change, so the next contribution does not conflict.
   Validation: HTTP tests cover the field values, rejected lists, and sign-in before and after the next contribution. Unit tests and a Chrome test cover the editor. `make test-console`, `make test-console-browser`, `make test-js`, `make verify-js`, and `make lint` passed.
   Changed files include `internal/controlplane/management.go`, `internal/controlplane/resources.go`, `internal/controlplane/provisioning.go`, `internal/tenants/config.go`, `web/app/workspace.js`, `web/app/requirements.js`, `web/app/index.html`, `docs/openapi.yaml`, and `docs/tenant-console-operations.md`.
