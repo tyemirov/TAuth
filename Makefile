@@ -82,6 +82,10 @@ MCP_ENDPOINTS ?= https://llm-proxy-api.mprlab.com/mcp
 test-live-mcp-oauth:
 	MCP_ENDPOINTS="$(MCP_ENDPOINTS)" $(GO) test -tags live ./tests -run '^TestLiveMCPAuthorizationReachesLogin$$' -count=1 -v
 
+.PHONY: test-oauth-validator
+test-oauth-validator:
+	$(GO) test -race ./pkg/oauthvalidator -count=1
+
 .PHONY: test-github-http test-github-config test-github-oauth test-github-browser
 
 test-github-http:

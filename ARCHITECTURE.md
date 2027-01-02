@@ -353,7 +353,7 @@ Downstream services can read `auth_claims` and rely on `JwtCustomClaims` to auth
 - `MemoryStore` and `DatabaseStore` implement one store contract. The database implementation uses atomic code consumption and refresh rotation for SQLite and Postgres.
 - `ClientMetadataResolver` permits only HTTPS client IDs with a non-root path. It resolves public DNS addresses and dials a validated address. It disables proxy and redirect use and limits response time and size. It validates public-client metadata and bounds valid-document caching.
 - `authkit.OAuthBrowserSessions` resolves and creates the same tenant session used by the existing TAuth routes. The OAuth login page shows controls for enabled Google, Apple, GitHub, and password providers. Apple also requires a callback on the login page origin, because the callback sets host session cookies.
-- `pkg/oauthvalidator` is the public protected-resource library. It accepts only ES256 access tokens with `typ=at+jwt` and a known key ID. It also requires the configured issuer, audience, expiry, and scopes.
+- `pkg/oauthvalidator` is the public protected-resource library. It accepts only ES256 access tokens with `typ=at+jwt` and a known key ID. It also requires the configured issuer, audience, expiry, and scopes. It reports `ErrKeySourceUnavailable` when it cannot get the JWKS, and `ErrInvalidToken` when the token is invalid.
 
 ## 5. Configuration Surface
 

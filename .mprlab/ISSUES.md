@@ -5,6 +5,14 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B172] (P1) Report an unavailable key source from the OAuth validator
+  An independent review of the NameSignal MCP endpoint found that `pkg/oauthvalidator` returned `ErrInvalidToken` when it could not get the signing keys. During a key outage, a protected resource rejected valid tokens with HTTP 401, asked users to sign in again, and could not log the cause.
+  Requirements: Return a distinct exported error when the key source is unreachable, returns a status other than 200, or returns a malformed document. Keep `ErrInvalidToken` for invalid tokens, including an unknown key ID from an available key source.
+  Resolution: The validator returns `ErrKeySourceUnavailable` with the cause as text. Requests that wait for a refresh and requests in the five seconds after a failed refresh receive the same error. Expired keys that the validator cannot refresh yet also give this error. Cached keys remain in use during an outage until they expire.
+  Validation: The tests in `pkg/oauthvalidator/key_source_test.go` failed with `oauthvalidator.invalid_token` before the fix and pass after it. They send requests to a local HTTP key server. `make test-oauth-validator`, `make test-github-oauth`, and `make lint` passed.
+  Remaining: NameSignal, LLM Proxy, and MailGoblin must update TAuth and handle the new error. They return 401 for it until then.
+  Changed files: `pkg/oauthvalidator/validator.go`, `pkg/oauthvalidator/key_source_test.go`, `pkg/oauthvalidator/README.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, and `Makefile`.
+
 - [x] [B171] (P0) Register the LLM Proxy MCP endpoint in the production tenant
   LLM Proxy v1.12.49 advertises `https://llm-proxy-api.mprlab.com/mcp` as its OAuth resource. The production `llm-proxy` tenant still registered the bare origin, so TAuth rejected each Claude Code connection with `invalid_target`.
   Resolution: Saved and activated revision 2 of the tenant through the management API on 2027-01-01. All other visible settings stayed the same. The tenant now has a provisioning binding, so the console no longer accepts provider edits for it.
