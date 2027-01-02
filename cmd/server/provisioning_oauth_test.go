@@ -74,6 +74,9 @@ func (tenant *llmProxyProvisioning) save(generation int, resource string) (map[s
 	tenant.t.Helper()
 	oauth := tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)["oauth"].(map[string]any)
 	oauth["resources"].([]any)[0].(map[string]any)["identifier"] = resource
+	for _, client := range oauth["clients"].([]any) {
+		client.(map[string]any)["grants"].([]any)[0].(map[string]any)["resource"] = resource
+	}
 	_, current := tenant.request("GET", tenant.path+"/configuration", nil, 200, tenant.auth...)
 	body := map[string]any{"provisioning": map[string]any{"generation": generation, "contribution": tenant.contribution}}
 	return tenant.request("PUT", tenant.path+"/configuration", body, 200, append(tenant.auth, "If-Match", current.Get("ETag"))...)
@@ -111,37 +114,71 @@ func TestConsoleProvisioningMCPResourceActivation(t *testing.T) {
 	})
 }
 
+// TestConsoleProvisioningRegisteredClientActivation uses an invented client, because LLM Proxy registers none.
+func TestConsoleProvisioningRegisteredClientActivation(t *testing.T) {
+	const origin, endpoint = testsupport.LLMProxyOrigin, testsupport.LLMProxyMCPResource
+	const clientID, redirect = "registered-client", "https://client.example.invalid/callback"
+	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
+		oauth := tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)["oauth"].(map[string]any)
+		oauth["clients"] = []any{map[string]any{
+			"id": clientID, "display_name": "Registered client", "application_type": "web", "redirect_uris": []any{redirect},
+			"grants": []any{map[string]any{"resource": origin, "scopes": []any{testsupport.LLMProxyScope}}},
+		}}
+		tenant.activate(tenant.save(1, origin))
+		previous := providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant)
+		tenant.checkClientTarget(clientID, redirect, origin, http.StatusSeeOther)
+		draft, headers := tenant.save(2, endpoint)
+		tenant.checkClientTarget(clientID, redirect, origin, http.StatusSeeOther)
+		tenant.checkClientTarget(clientID, redirect, endpoint, http.StatusBadRequest)
+
+		tenant.activate(draft, headers)
+		tenant.checkClientTarget(clientID, redirect, endpoint, http.StatusSeeOther)
+		tenant.checkClientTarget(clientID, redirect, origin, http.StatusBadRequest)
+		previous.OAuth.Resources[0].Identifier = endpoint
+		previous.OAuth.Clients[0].Grants[0].Resource = endpoint
+		if !reflect.DeepEqual(providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant), previous) {
+			t.Fatal("persisted tenant update must change only the resource identifier and client grant")
+		}
+	})
+}
+
 // checkOAuthTarget sends the authorization requests of Claude Code and Codex for one resource.
 func (machine consoleHTTP) checkOAuthTarget(resource string, status int) {
-	t := machine.t
-	t.Helper()
+	machine.t.Helper()
 	for client, redirect := range map[string]string{
 		testsupport.ClaudeCodeClient: "http://localhost:53682/callback",
 		testsupport.CodexClient:      "http://127.0.0.1:51196/callback",
 	} {
-		query := url.Values{
-			"response_type": {"code"}, "client_id": {client}, "redirect_uri": {redirect},
-			"resource": {resource}, "scope": {testsupport.LLMProxyScope}, "state": {"test-state"},
-			"code_challenge": {strings.Repeat("a", 43)}, "code_challenge_method": {"S256"},
+		machine.checkClientTarget(client, redirect, resource, status)
+	}
+}
+
+// checkClientTarget expects the login redirect or an invalid_target error for one client.
+func (machine consoleHTTP) checkClientTarget(client, redirect, resource string, status int) {
+	t := machine.t
+	t.Helper()
+	query := url.Values{
+		"response_type": {"code"}, "client_id": {client}, "redirect_uri": {redirect},
+		"resource": {resource}, "scope": {testsupport.LLMProxyScope}, "state": {"test-state"},
+		"code_challenge": {strings.Repeat("a", 43)}, "code_challenge_method": {"S256"},
+	}
+	response, err := machine.client.Get(machine.base + "/oauth/authorize?" + query.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var failure struct{ Error string }
+	if response.StatusCode == http.StatusBadRequest {
+		err = json.NewDecoder(response.Body).Decode(&failure)
+	}
+	if err != nil || response.StatusCode != status {
+		t.Fatalf("authorize %s for %s: status %d %s, want %d, decode error %v", resource, client, response.StatusCode, failure.Error, status, err)
+	}
+	if status == http.StatusSeeOther {
+		if !strings.HasPrefix(response.Header.Get("Location"), machine.configuration.OAuthServer().LoginEndpoint()+"?request=") {
+			t.Fatalf("authorize %s for %s did not reach login", resource, client)
 		}
-		response, err := machine.client.Get(machine.base + "/oauth/authorize?" + query.Encode())
-		if err != nil {
-			t.Fatal(err)
-		}
-		var failure struct{ Error string }
-		if response.StatusCode == http.StatusBadRequest {
-			err = json.NewDecoder(response.Body).Decode(&failure)
-		}
-		response.Body.Close()
-		if err != nil || response.StatusCode != status {
-			t.Fatalf("authorize %s for %s: status %d %s, want %d, decode error %v", resource, client, response.StatusCode, failure.Error, status, err)
-		}
-		if status == http.StatusSeeOther {
-			if !strings.HasPrefix(response.Header.Get("Location"), machine.configuration.OAuthServer().LoginEndpoint()+"?request=") {
-				t.Fatalf("authorize %s for %s did not reach login", resource, client)
-			}
-		} else if failure.Error != "invalid_target" {
-			t.Fatalf("authorize %s for %s: error %q", resource, client, failure.Error)
-		}
+	} else if failure.Error != "invalid_target" {
+		t.Fatalf("authorize %s for %s: error %q", resource, client, failure.Error)
 	}
 }

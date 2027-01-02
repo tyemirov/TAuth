@@ -110,8 +110,9 @@ func runLLMProxyRelease(t *testing.T, version string) protectedResource {
 	go func() { _ = command.Wait(); close(exited) }()
 	defer func() { cancel(); <-exited }()
 	deadline := time.After(30 * time.Second)
+	client := http.Client{Timeout: 5 * time.Second} // A stalled response must not outlast the deadline.
 	for {
-		response, err := http.Get("http://" + address.String() + "/.well-known/oauth-protected-resource/mcp")
+		response, err := client.Get("http://" + address.String() + "/.well-known/oauth-protected-resource/mcp")
 		if err == nil {
 			defer response.Body.Close()
 			var metadata protectedResource
