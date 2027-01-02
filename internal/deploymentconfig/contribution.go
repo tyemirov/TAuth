@@ -222,6 +222,8 @@ type tenantOAuthGrant struct {
 }
 
 type nativeTenant struct {
+	allowedUsersDeclared bool
+
 	ID                  string                   `yaml:"id"`
 	DisplayName         string                   `yaml:"display_name"`
 	TenantOrigins       []string                 `yaml:"tenant_origins"`
@@ -241,8 +243,6 @@ type nativeTenant struct {
 	RefreshTTL          string                   `yaml:"refresh_ttl"`
 	NonceTTL            string                   `yaml:"nonce_ttl"`
 	AllowInsecureHTTP   bool                     `yaml:"allow_insecure_http"`
-
-	allowedUsersDeclared bool
 }
 
 type nativeGoogleClient struct {
@@ -332,6 +332,8 @@ func buildTenant(item contribution) (nativeTenant, error) {
 		})
 	}
 	tenant := nativeTenant{
+		allowedUsersDeclared: resource.Tenant.AllowedUsers.declared,
+
 		ID:                  resource.Tenant.ID,
 		DisplayName:         resource.Tenant.DisplayName,
 		TenantOrigins:       resource.Tenant.Origins,
@@ -346,8 +348,6 @@ func buildTenant(item contribution) (nativeTenant, error) {
 		RefreshTTL:          "1440h",
 		NonceTTL:            "5m",
 		AllowInsecureHTTP:   false,
-
-		allowedUsersDeclared: resource.Tenant.AllowedUsers.declared,
 	}
 	if resource.Tenant.GitHubOAuth != nil {
 		settings := resource.Tenant.GitHubOAuth
