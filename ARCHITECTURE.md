@@ -95,7 +95,7 @@ The access cookie authenticates `/me` and downstream protected routes. When `/au
 
 1. The browser requests a nonce from `/auth/nonce` and passes it to Google Identity Services through `google.accounts.id.initialize({ nonce })`.
 2. Google Identity Services returns an ID token. The browser posts it to `/auth/google` with the same nonce in `{ "google_id_token": "...", "nonce_token": "..." }`.
-3. `MountAuthRoutes` requires HTTPS for every tenant, including tenants on a loopback host.
+3. TAuth does not check the protocol. The reverse proxy in front of it terminates HTTPS.
 4. `idtoken.NewValidator` validates issuer and audience against `ServerConfig.GoogleWebClientID`.
 5. If the tenant config includes `allowed_users`, `/auth/google` rejects any email not on the list with `403` and `error: "user_not_allowed"`.
 6. TAuth resolves the verified Google subject to its tenant account. `UserStore.UpsertAccountUser` updates the application profile and returns its public user ID and roles.
@@ -552,11 +552,7 @@ Signup request budgets apply before password hashing. Account, source, and globa
 
 ## 7. Security Considerations
 
-Authentication and OAuth routes accept direct TLS. Forwarded HTTPS requires one exact `X-Forwarded-Proto: https` value from a trusted connection peer.
-The transport policy matches the peer in `RemoteAddr` against a configured CIDR or the addresses resolved from a configured proxy hostname for that request.
-The deployment manifest configures the managed service to trust the `caddy` Docker DNS name. See [HTTPS and proxy trust](docs/deployment.md#https-and-proxy-trust).
-The transport guard runs before credential parsing, state mutation, recovery admission, and cookie emission.
-Health and public discovery remain available over HTTP. No configuration permits credentials over HTTP.
+TAuth assumes HTTPS and does not inspect the protocol of a request. A reverse proxy terminates HTTPS, and the deployment keeps the TAuth HTTP port private. See [HTTPS](docs/deployment.md#https).
 
 - Always run behind HTTPS, including in local development. Session and refresh cookies always have the `Secure` attribute.
 - Access cookies are short-lived; refresh cookies survive longer but are `HttpOnly` and scoped to `/auth`.

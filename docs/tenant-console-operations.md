@@ -19,7 +19,7 @@ The service applies the pending schema migrations at startup. The [database sche
 ## Service inputs
 
 The [configuration reference](service-configuration.md) defines service fields.
-The [deployment guide](deployment.md#https-and-proxy-trust) defines proxy trust and database retention.
+The [deployment guide](deployment.md#https) defines HTTPS and database retention.
 
 The service uses AES-256-GCM for stored secret values.
 Each application secret binds its ciphertext to the tenant, secret ID, purpose, and encryption key ID.
@@ -233,7 +233,7 @@ The service generates the tenant ID, keys, cookie names, and session lifetimes.
 Creation validates and publishes the complete configuration in one transaction.
 A failed creation leaves no tenant record.
 The optional customer API origin supports integration instructions and does not control creation.
-A customer API origin must use HTTPS. Another scheme returns `422` with `management.api_base_url_https_required`.
+A customer API origin must use HTTPS, because browsers return `Secure` cookies over HTTPS. Another scheme returns `422` with `management.api_base_url_https_required`.
 Use one `Idempotency-Key` for each POST operation. Keep the same body and precondition on a retry.
 A changed retry returns `409`. Successful creation returns `201` and a resource Location.
 An owner can create up to 100 tenants. The service permits up to 60 recorded mutations per owner per minute.

@@ -99,7 +99,7 @@ func TestResolveTenantIDUsesResolvedTenantFromContext(t *testing.T) {
 	})
 
 	recorder := httptest.NewRecorder()
-	request := newHTTPSRequest(http.MethodGet, "/resolved", nil)
+	request := httptest.NewRequest(http.MethodGet, "/resolved", nil)
 	request.Header.Set("Origin", "https://context.localhost")
 	router.ServeHTTP(recorder, request)
 

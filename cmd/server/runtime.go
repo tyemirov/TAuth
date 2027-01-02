@@ -183,7 +183,6 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 		}
 	}()
 	baseServerConfig := authkit.ServerConfig{
-		TransportPolicy:   appConfig.TransportPolicy(),
 		AppJWTSigningKey:  nil,
 		AppJWTIssuer:      defaultAppJWTIssuer,
 		TenantID:          defaultTenantID,
@@ -279,7 +278,6 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 		}
 		oauthHandler, oauthHandlerErr := oauthserver.NewServer(
 			appConfig.OAuthServer(),
-			appConfig.TransportPolicy(),
 			oauthRegistry,
 			oauthStore,
 			oauthSigner,
@@ -321,7 +319,6 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 	authkit.MountAuthRoutesWithPassword(tenantRouter, registry, userStore, refreshStore, nonceStore, passwordCredentialStore, resetDispatcher, emailChallengeSender, oauthStore, deps.provider)
 
 	protected := tenantRouter.Group("/api")
-	protected.Use(authkit.RequireCredentialTransport(registry))
 	protected.Use(authkit.RequireSession(registry))
 	protected.GET("/me", web.HandleWhoAmI(logger))
 

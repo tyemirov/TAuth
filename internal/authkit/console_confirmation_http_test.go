@@ -48,7 +48,7 @@ func TestConsolePasswordConfirmationUsesLinkedIdentity(t *testing.T) {
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, accounts, newTestPasswordResetDispatcher(t), nil, nil)
 	started := time.Now()
 	inputJSON := `{"reauthentication_id":"` + testConsoleConfirmationID + `","email":"linked@example.com","password":"fixture-password"}`
-	request := newHTTPSRequest(http.MethodPost, "https://auth.example.com"+ConsolePasswordConfirmationsPath, strings.NewReader(inputJSON))
+	request := httptest.NewRequest(http.MethodPost, "https://auth.example.com"+ConsolePasswordConfirmationsPath, strings.NewReader(inputJSON))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", config.TenantOrigins[0])
 	request.Header.Set("X-TAuth-CSRF", "1")
@@ -64,7 +64,7 @@ func TestConsolePasswordConfirmationUsesLinkedIdentity(t *testing.T) {
 		cookies[0].Name == config.SessionCookieName || cookies[0].Name == config.RefreshCookieName {
 		t.Fatal("same-site password confirmation must set only a secure host-only Strict proof")
 	}
-	proofRequest := newHTTPSRequest(http.MethodPost, "https://auth.example.com/api/management/tenants/tenant/key-exports", nil)
+	proofRequest := httptest.NewRequest(http.MethodPost, "https://auth.example.com/api/management/tenants/tenant/key-exports", nil)
 	proofRequest.AddCookie(cookies[0])
 	proof, err := ReadConsoleConfirmation(proofRequest, config, owner.UserID, testConsoleConfirmationID, started, time.Now())
 	if err != nil || proof.Method != "password" || !proof.MatchesIdentity(AccountIdentity{Provider: accountProviderPassword, ProviderID: input.UserEmail}) || proof.MatchesIdentity(AccountIdentity{Provider: accountProviderPassword, ProviderID: owner.UserEmail}) {
@@ -94,7 +94,7 @@ func TestConsolePasswordConfirmationUsesLinkedIdentity(t *testing.T) {
 		{"unlinked email", config.TenantOrigins[0], "1", strings.Replace(inputJSON, "linked@example.com", "owner@example.com", 1), http.StatusUnauthorized},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			request := newHTTPSRequest(http.MethodPost, "https://auth.example.com"+ConsolePasswordConfirmationsPath, strings.NewReader(scenario.body))
+			request := httptest.NewRequest(http.MethodPost, "https://auth.example.com"+ConsolePasswordConfirmationsPath, strings.NewReader(scenario.body))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Origin", scenario.origin)
 			request.Header.Set(ConsoleCSRFHeader, scenario.csrf)
@@ -172,7 +172,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), accounts, NewMemoryRefreshTokenStore(), nil, accounts, newTestPasswordResetDispatcher(t), nil, nil)
 	request := func(path, body, contentType string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
-		request := newHTTPSRequest(http.MethodPost, "https://auth.example.com"+path, strings.NewReader(body))
+		request := httptest.NewRequest(http.MethodPost, "https://auth.example.com"+path, strings.NewReader(body))
 		request.Header.Set("Content-Type", contentType)
 		if path == AppleCallbackPath {
 			request.Header.Set("Origin", appleIssuer)
@@ -298,7 +298,7 @@ func TestConsoleAppleAuthorizationKeepsAndConfirmsOwner(t *testing.T) {
 	if confirmation := cookies[1]; !confirmation.HttpOnly || !confirmation.Secure || confirmation.Domain != "" || confirmation.SameSite != http.SameSiteNoneMode || confirmation.Path != consoleConfirmationCookiePath {
 		t.Fatalf("cross-site console confirmation requires a secure host-only SameSite=None proof, got SameSite=%d", confirmation.SameSite)
 	}
-	proofRequest := newHTTPSRequest(http.MethodPost, "https://auth.example.com/api/management/tenants/tenant/key-exports", nil)
+	proofRequest := httptest.NewRequest(http.MethodPost, "https://auth.example.com/api/management/tenants/tenant/key-exports", nil)
 	proofRequest.AddCookie(cookies[1])
 	proof, err := ReadConsoleConfirmation(proofRequest, config, owner.UserID, testConsoleConfirmationID, started, time.Now())
 	if err != nil || proof.Method != "apple" || !proof.MatchesIdentity(AccountIdentity{Provider: accountProviderApple, ProviderID: appleSubject}) {

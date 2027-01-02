@@ -72,7 +72,7 @@ func TestSignInPolicyEnforcesApplicationRoutes(t *testing.T) {
 	}
 	request := func(router *gin.Engine, method, path, body string, cookies []*http.Cookie, expected int) *httptest.ResponseRecorder {
 		t.Helper()
-		request := newHTTPSRequest(method, "https://tauth.example.com"+path, strings.NewReader(body))
+		request := httptest.NewRequest(method, "https://tauth.example.com"+path, strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		for _, cookie := range cookies {
 			request.AddCookie(cookie)

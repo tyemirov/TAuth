@@ -194,7 +194,7 @@ func addCookies(request *http.Request, cookies map[string]*http.Cookie, names ..
 func issueNonceForTest(t *testing.T, handler http.Handler) string {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	request := newHTTPSRequest(http.MethodPost, "https://auth.example/auth/nonce", nil)
+	request := httptest.NewRequest(http.MethodPost, "https://auth.example/auth/nonce", nil)
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected 200 from /auth/nonce, got %d", recorder.Code)
@@ -261,7 +261,7 @@ func TestAuthLifecycle(t *testing.T) {
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
 	body := prepareLoginBody(t, router, payload, "valid-token")
-	loginRequest := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	loginRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginResponse := httptest.NewRecorder()
 	router.ServeHTTP(loginResponse, loginRequest)
@@ -290,7 +290,7 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("user not persisted after login")
 	}
 
-	meRequest := newHTTPSRequest(http.MethodGet, "/me", nil)
+	meRequest := httptest.NewRequest(http.MethodGet, "/me", nil)
 	addCookies(meRequest, cookies, config.SessionCookieName)
 	meResponse := httptest.NewRecorder()
 	router.ServeHTTP(meResponse, meRequest)
@@ -308,7 +308,7 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("unexpected avatar_url: %v", mePayload["avatar_url"])
 	}
 
-	refreshRequest := newHTTPSRequest(http.MethodPost, "/auth/refresh", nil)
+	refreshRequest := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
 	addCookies(refreshRequest, cookies, config.RefreshCookieName)
 	refreshResponse := httptest.NewRecorder()
 	router.ServeHTTP(refreshResponse, refreshRequest)
@@ -330,7 +330,7 @@ func TestAuthLifecycle(t *testing.T) {
 		contextGin.JSON(http.StatusOK, gin.H{"user_id": claims.UserID})
 	})
 
-	secureRequest := newHTTPSRequest(http.MethodGet, "/secure", nil)
+	secureRequest := httptest.NewRequest(http.MethodGet, "/secure", nil)
 	addCookies(secureRequest, cookies, config.SessionCookieName)
 	secureResponse := httptest.NewRecorder()
 	secureRouter.ServeHTTP(secureResponse, secureRequest)
@@ -338,7 +338,7 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("expected 200 from secure route, got %d", secureResponse.Code)
 	}
 
-	logoutRequest := newHTTPSRequest(http.MethodPost, "/auth/logout", nil)
+	logoutRequest := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	addCookies(logoutRequest, cookies, config.RefreshCookieName)
 	logoutResponse := httptest.NewRecorder()
 	router.ServeHTTP(logoutResponse, logoutRequest)
@@ -349,7 +349,7 @@ func TestAuthLifecycle(t *testing.T) {
 		cookies[name] = cookie
 	}
 
-	postLogoutRequest := newHTTPSRequest(http.MethodGet, "/me", nil)
+	postLogoutRequest := httptest.NewRequest(http.MethodGet, "/me", nil)
 	addCookies(postLogoutRequest, cookies, config.SessionCookieName)
 	postLogoutResponse := httptest.NewRecorder()
 	router.ServeHTTP(postLogoutResponse, postLogoutRequest)
@@ -368,7 +368,7 @@ func TestGoogleLoginReturnsNotConfiguredWhenTenantHasNoGoogleWebClient(t *testin
 	router := gin.New()
 	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
-	loginRequest := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBufferString(`{"google_id_token":"token","nonce_token":"nonce"}`))
+	loginRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBufferString(`{"google_id_token":"token","nonce_token":"nonce"}`))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginResponse := httptest.NewRecorder()
 	router.ServeHTTP(loginResponse, loginRequest)
@@ -418,7 +418,7 @@ func TestPasswordLoginLifecycle(testingHandle *testing.T) {
 	if marshalErr != nil {
 		testingHandle.Fatalf("marshal password body: %v", marshalErr)
 	}
-	loginRequest := newHTTPSRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(body))
+	loginRequest := httptest.NewRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(body))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginResponse := httptest.NewRecorder()
 	router.ServeHTTP(loginResponse, loginRequest)
@@ -438,7 +438,7 @@ func TestPasswordLoginLifecycle(testingHandle *testing.T) {
 		testingHandle.Fatalf("expected session and refresh cookies")
 	}
 
-	meRequest := newHTTPSRequest(http.MethodGet, "/me", nil)
+	meRequest := httptest.NewRequest(http.MethodGet, "/me", nil)
 	addCookies(meRequest, cookies, config.SessionCookieName)
 	meResponse := httptest.NewRecorder()
 	router.ServeHTTP(meResponse, meRequest)
@@ -457,7 +457,7 @@ func TestPasswordLoginRejectsInvalidCredentials(testingHandle *testing.T) {
 	MountAuthRoutesWithPassword(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(testingHandle), nil, nil)
 
 	body := []byte(`{"email":"missing@example.com","password":"wrong-password"}`)
-	request := newHTTPSRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -483,7 +483,7 @@ func TestPasswordLoginDisabledReturnsNotFound(testingHandle *testing.T) {
 	MountAuthRoutesWithPassword(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(testingHandle), nil, nil)
 
 	body := []byte(`{"email":"user@example.com","password":"correct horse battery staple"}`)
-	request := newHTTPSRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -519,7 +519,7 @@ func TestAccountManagementPasswordSignupVerifyAndReset(testingHandle *testing.T)
 
 	signupBody := []byte(`{"email":"New@Example.com","password":"correct horse battery staple","display_name":"New User"}`)
 	signupResponse := httptest.NewRecorder()
-	signupRequest := newHTTPSRequest(http.MethodPost, "/auth/password/signup", bytes.NewBuffer(signupBody))
+	signupRequest := httptest.NewRequest(http.MethodPost, "/auth/password/signup", bytes.NewBuffer(signupBody))
 	signupRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(signupResponse, signupRequest)
 	if signupResponse.Code != http.StatusAccepted {
@@ -538,7 +538,7 @@ func TestAccountManagementPasswordSignupVerifyAndReset(testingHandle *testing.T)
 
 	unverifiedLogin := httptest.NewRecorder()
 	loginBody := []byte(`{"email":"new@example.com","password":"correct horse battery staple"}`)
-	loginRequest := newHTTPSRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(loginBody))
+	loginRequest := httptest.NewRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer(loginBody))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(unverifiedLogin, loginRequest)
 	if unverifiedLogin.Code != http.StatusForbidden {
@@ -546,7 +546,7 @@ func TestAccountManagementPasswordSignupVerifyAndReset(testingHandle *testing.T)
 	}
 
 	verifyResponse := httptest.NewRecorder()
-	verifyRequest := newHTTPSRequest(http.MethodPost, "/auth/password/verify-email", bytes.NewBuffer([]byte(`{"token":"`+verificationToken+`"}`)))
+	verifyRequest := httptest.NewRequest(http.MethodPost, "/auth/password/verify-email", bytes.NewBuffer([]byte(`{"token":"`+verificationToken+`"}`)))
 	verifyRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(verifyResponse, verifyRequest)
 	if verifyResponse.Code != http.StatusOK {
@@ -565,7 +565,7 @@ func TestAccountManagementPasswordSignupVerifyAndReset(testingHandle *testing.T)
 	}
 
 	resetStartResponse := httptest.NewRecorder()
-	resetStartRequest := newHTTPSRequest(http.MethodPost, "/auth/password/reset/start", bytes.NewBuffer([]byte(`{"email":"new@example.com"}`)))
+	resetStartRequest := httptest.NewRequest(http.MethodPost, "/auth/password/reset/start", bytes.NewBuffer([]byte(`{"email":"new@example.com"}`)))
 	resetStartRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resetStartResponse, resetStartRequest)
 	if resetStartResponse.Code != http.StatusAccepted {
@@ -582,14 +582,14 @@ func TestAccountManagementPasswordSignupVerifyAndReset(testingHandle *testing.T)
 	}
 
 	resetCompleteResponse := httptest.NewRecorder()
-	resetCompleteRequest := newHTTPSRequest(http.MethodPost, "/auth/password/reset/complete", bytes.NewBuffer([]byte(`{"token":"`+resetToken+`","password":"new correct horse battery staple"}`)))
+	resetCompleteRequest := httptest.NewRequest(http.MethodPost, "/auth/password/reset/complete", bytes.NewBuffer([]byte(`{"token":"`+resetToken+`","password":"new correct horse battery staple"}`)))
 	resetCompleteRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resetCompleteResponse, resetCompleteRequest)
 	if resetCompleteResponse.Code != http.StatusOK {
 		testingHandle.Fatalf("expected reset complete 200, got %d: %s", resetCompleteResponse.Code, resetCompleteResponse.Body.String())
 	}
 
-	oldRefreshRequest := newHTTPSRequest(http.MethodPost, "/auth/refresh", nil)
+	oldRefreshRequest := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
 	addCookies(oldRefreshRequest, verifiedCookies, config.RefreshCookieName)
 	oldRefreshResponse := httptest.NewRecorder()
 	router.ServeHTTP(oldRefreshResponse, oldRefreshRequest)
@@ -599,7 +599,7 @@ func TestAccountManagementPasswordSignupVerifyAndReset(testingHandle *testing.T)
 
 	advancePasswordTestClock(accountStore, time.Second)
 	newLoginResponse := httptest.NewRecorder()
-	newLoginRequest := newHTTPSRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer([]byte(`{"email":"new@example.com","password":"new correct horse battery staple"}`)))
+	newLoginRequest := httptest.NewRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer([]byte(`{"email":"new@example.com","password":"new correct horse battery staple"}`)))
 	newLoginRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(newLoginResponse, newLoginRequest)
 	if newLoginResponse.Code != http.StatusOK {
@@ -627,7 +627,7 @@ func TestAccountManagementPasswordResetRejectsRemovedAllowedUser(testingHandle *
 	MountAuthRoutesWithPassword(router, registry, userStore, refreshStore, nil, accountStore, newTestPasswordResetDispatcher(testingHandle), sender, nil)
 
 	signupResponse := httptest.NewRecorder()
-	signupRequest := newHTTPSRequest(http.MethodPost, "/auth/password/signup", bytes.NewBuffer([]byte(`{"email":"New@Example.com","password":"correct horse battery staple"}`)))
+	signupRequest := httptest.NewRequest(http.MethodPost, "/auth/password/signup", bytes.NewBuffer([]byte(`{"email":"New@Example.com","password":"correct horse battery staple"}`)))
 	signupRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(signupResponse, signupRequest)
 	if signupResponse.Code != http.StatusAccepted {
@@ -643,7 +643,7 @@ func TestAccountManagementPasswordResetRejectsRemovedAllowedUser(testingHandle *
 	}
 
 	verifyResponse := httptest.NewRecorder()
-	verifyRequest := newHTTPSRequest(http.MethodPost, "/auth/password/verify-email", bytes.NewBuffer([]byte(`{"token":"`+verificationToken+`"}`)))
+	verifyRequest := httptest.NewRequest(http.MethodPost, "/auth/password/verify-email", bytes.NewBuffer([]byte(`{"token":"`+verificationToken+`"}`)))
 	verifyRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(verifyResponse, verifyRequest)
 	if verifyResponse.Code != http.StatusOK {
@@ -651,7 +651,7 @@ func TestAccountManagementPasswordResetRejectsRemovedAllowedUser(testingHandle *
 	}
 
 	resetStartResponse := httptest.NewRecorder()
-	resetStartRequest := newHTTPSRequest(http.MethodPost, "/auth/password/reset/start", bytes.NewBuffer([]byte(`{"email":"new@example.com"}`)))
+	resetStartRequest := httptest.NewRequest(http.MethodPost, "/auth/password/reset/start", bytes.NewBuffer([]byte(`{"email":"new@example.com"}`)))
 	resetStartRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resetStartResponse, resetStartRequest)
 	if resetStartResponse.Code != http.StatusAccepted {
@@ -670,7 +670,7 @@ func TestAccountManagementPasswordResetRejectsRemovedAllowedUser(testingHandle *
 	delete(allowedUsers, "new@example.com")
 
 	resetCompleteResponse := httptest.NewRecorder()
-	resetCompleteRequest := newHTTPSRequest(http.MethodPost, "/auth/password/reset/complete", bytes.NewBuffer([]byte(`{"token":"`+resetToken+`","password":"new correct horse battery staple"}`)))
+	resetCompleteRequest := httptest.NewRequest(http.MethodPost, "/auth/password/reset/complete", bytes.NewBuffer([]byte(`{"token":"`+resetToken+`","password":"new correct horse battery staple"}`)))
 	resetCompleteRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resetCompleteResponse, resetCompleteRequest)
 	if resetCompleteResponse.Code != http.StatusForbidden {
@@ -715,7 +715,7 @@ func TestAccountManagementSeededPasswordLoginUsesAccountSession(testingHandle *t
 	MountAuthRoutesWithPassword(router, registry, userStore, refreshStore, nil, accountStore, newTestPasswordResetDispatcher(testingHandle), nil, nil)
 
 	loginResponse := httptest.NewRecorder()
-	loginRequest := newHTTPSRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer([]byte(`{"email":"seeded@example.com","password":"correct horse battery staple"}`)))
+	loginRequest := httptest.NewRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer([]byte(`{"email":"seeded@example.com","password":"correct horse battery staple"}`)))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(loginResponse, loginRequest)
 	if loginResponse.Code != http.StatusOK {
@@ -733,7 +733,7 @@ func TestAccountManagementSeededPasswordLoginUsesAccountSession(testingHandle *t
 	cookies := collectCookies(loginResponse.Result().Cookies())
 
 	changeResponse := httptest.NewRecorder()
-	changeRequest := newHTTPSRequest(http.MethodPost, "/auth/account/password/change", bytes.NewBuffer([]byte(`{"current_password":"correct horse battery staple","new_password":"new correct horse battery staple"}`)))
+	changeRequest := httptest.NewRequest(http.MethodPost, "/auth/account/password/change", bytes.NewBuffer([]byte(`{"current_password":"correct horse battery staple","new_password":"new correct horse battery staple"}`)))
 	changeRequest.Header.Set("Content-Type", "application/json")
 	addCookies(changeRequest, cookies, config.SessionCookieName)
 	router.ServeHTTP(changeResponse, changeRequest)
@@ -750,7 +750,7 @@ func TestAccountManagementSeededPasswordLoginUsesAccountSession(testingHandle *t
 	changedCookies := collectCookies(changeResponse.Result().Cookies())
 
 	disableResponse := httptest.NewRecorder()
-	disableRequest := newHTTPSRequest(http.MethodPost, "/auth/account/disable", nil)
+	disableRequest := httptest.NewRequest(http.MethodPost, "/auth/account/disable", nil)
 	addCookies(disableRequest, changedCookies, config.SessionCookieName)
 	router.ServeHTTP(disableResponse, disableRequest)
 	if disableResponse.Code != http.StatusNoContent {
@@ -758,7 +758,7 @@ func TestAccountManagementSeededPasswordLoginUsesAccountSession(testingHandle *t
 	}
 
 	staleChangeResponse := httptest.NewRecorder()
-	staleChangeRequest := newHTTPSRequest(http.MethodPost, "/auth/account/password/change", bytes.NewBuffer([]byte(`{"current_password":"new correct horse battery staple","new_password":"disabled account password"}`)))
+	staleChangeRequest := httptest.NewRequest(http.MethodPost, "/auth/account/password/change", bytes.NewBuffer([]byte(`{"current_password":"new correct horse battery staple","new_password":"disabled account password"}`)))
 	staleChangeRequest.Header.Set("Content-Type", "application/json")
 	addCookies(staleChangeRequest, changedCookies, config.SessionCookieName)
 	router.ServeHTTP(staleChangeResponse, staleChangeRequest)
@@ -774,7 +774,7 @@ func TestAccountManagementSeededPasswordLoginUsesAccountSession(testingHandle *t
 	}
 
 	staleProfileResponse := httptest.NewRecorder()
-	staleProfileRequest := newHTTPSRequest(http.MethodGet, "/me", nil)
+	staleProfileRequest := httptest.NewRequest(http.MethodGet, "/me", nil)
 	addCookies(staleProfileRequest, changedCookies, config.SessionCookieName)
 	router.ServeHTTP(staleProfileResponse, staleProfileRequest)
 	if staleProfileResponse.Code != http.StatusForbidden {
@@ -789,7 +789,7 @@ func TestAccountManagementSeededPasswordLoginUsesAccountSession(testingHandle *t
 	}
 
 	sessionStatusResponse := httptest.NewRecorder()
-	sessionStatusRequest := newHTTPSRequest(http.MethodGet, "/auth/session", nil)
+	sessionStatusRequest := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	addCookies(sessionStatusRequest, changedCookies, config.SessionCookieName, config.RefreshCookieName)
 	router.ServeHTTP(sessionStatusResponse, sessionStatusRequest)
 	if sessionStatusResponse.Code != http.StatusNoContent {
@@ -801,7 +801,7 @@ func TestAccountManagementSeededPasswordLoginUsesAccountSession(testingHandle *t
 	}
 
 	disabledLoginResponse := httptest.NewRecorder()
-	disabledLoginRequest := newHTTPSRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer([]byte(`{"email":"seeded@example.com","password":"new correct horse battery staple"}`)))
+	disabledLoginRequest := httptest.NewRequest(http.MethodPost, "/auth/password/login", bytes.NewBuffer([]byte(`{"email":"seeded@example.com","password":"new correct horse battery staple"}`)))
 	disabledLoginRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(disabledLoginResponse, disabledLoginRequest)
 	if disabledLoginResponse.Code != http.StatusForbidden {
@@ -829,7 +829,7 @@ func TestAccountManagementRejectsUnmappedAccountSession(testingHandle *testing.T
 		}
 
 		response := httptest.NewRecorder()
-		request := newHTTPSRequest(http.MethodPost, "/auth/account/password/change", bytes.NewBuffer([]byte(`{"current_password":"current password","new_password":"new password value"}`)))
+		request := httptest.NewRequest(http.MethodPost, "/auth/account/password/change", bytes.NewBuffer([]byte(`{"current_password":"current password","new_password":"new password value"}`)))
 		request.Header.Set("Content-Type", "application/json")
 		request.AddCookie(&http.Cookie{Name: config.SessionCookieName, Value: sessionToken})
 		router.ServeHTTP(response, request)
@@ -864,7 +864,7 @@ func TestAccountManagementRejectsUnlinkingLastIdentity(testingHandle *testing.T)
 	MountAuthRoutesWithPassword(router, registry, userStore, refreshStore, nil, accountStore, newTestPasswordResetDispatcher(testingHandle), sender, nil)
 
 	signupResponse := httptest.NewRecorder()
-	signupRequest := newHTTPSRequest(http.MethodPost, "/auth/password/signup", bytes.NewBuffer([]byte(`{"email":"solo@example.com","password":"correct horse battery staple"}`)))
+	signupRequest := httptest.NewRequest(http.MethodPost, "/auth/password/signup", bytes.NewBuffer([]byte(`{"email":"solo@example.com","password":"correct horse battery staple"}`)))
 	signupRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(signupResponse, signupRequest)
 	var signupPayload map[string]interface{}
@@ -874,7 +874,7 @@ func TestAccountManagementRejectsUnlinkingLastIdentity(testingHandle *testing.T)
 	verificationToken := challengeTokenFromDeliveryURL(testingHandle, sender.Snapshot()[len(sender.Snapshot())-1], EmailChallengeKindVerification)
 
 	verifyResponse := httptest.NewRecorder()
-	verifyRequest := newHTTPSRequest(http.MethodPost, "/auth/password/verify-email", bytes.NewBuffer([]byte(`{"token":"`+verificationToken+`"}`)))
+	verifyRequest := httptest.NewRequest(http.MethodPost, "/auth/password/verify-email", bytes.NewBuffer([]byte(`{"token":"`+verificationToken+`"}`)))
 	verifyRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(verifyResponse, verifyRequest)
 	if verifyResponse.Code != http.StatusOK {
@@ -883,7 +883,7 @@ func TestAccountManagementRejectsUnlinkingLastIdentity(testingHandle *testing.T)
 	cookies := collectCookies(verifyResponse.Result().Cookies())
 
 	unlinkResponse := httptest.NewRecorder()
-	unlinkRequest := newHTTPSRequest(http.MethodPost, "/auth/account/unlink", bytes.NewBuffer([]byte(`{"provider":"password","provider_id":"solo@example.com"}`)))
+	unlinkRequest := httptest.NewRequest(http.MethodPost, "/auth/account/unlink", bytes.NewBuffer([]byte(`{"provider":"password","provider_id":"solo@example.com"}`)))
 	unlinkRequest.Header.Set("Content-Type", "application/json")
 	addCookies(unlinkRequest, cookies, config.SessionCookieName)
 	router.ServeHTTP(unlinkResponse, unlinkRequest)
@@ -900,7 +900,7 @@ func TestNativeGoogleConfigLifecycle(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
-	request := newHTTPSRequest(http.MethodGet, "/auth/google/native/config", nil)
+	request := httptest.NewRequest(http.MethodGet, "/auth/google/native/config", nil)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
@@ -971,7 +971,7 @@ func TestNativeGoogleLoginLifecycle(t *testing.T) {
 		t.Fatalf("marshal native login payload: %v", err)
 	}
 
-	loginRequest := newHTTPSRequest(http.MethodPost, "/auth/google/native", bytes.NewBuffer(body))
+	loginRequest := httptest.NewRequest(http.MethodPost, "/auth/google/native", bytes.NewBuffer(body))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginResponse := httptest.NewRecorder()
 	router.ServeHTTP(loginResponse, loginRequest)
@@ -1004,7 +1004,7 @@ func TestNativeGoogleConfigReturnsNotFoundWhenClientMissing(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
-	request := newHTTPSRequest(http.MethodGet, "/auth/google/native/config", nil)
+	request := httptest.NewRequest(http.MethodGet, "/auth/google/native/config", nil)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
@@ -1037,7 +1037,7 @@ func TestNativeGoogleLoginReturnsNotFoundWhenClientMissing(t *testing.T) {
 		t.Fatalf("marshal payload: %v", err)
 	}
 
-	request := newHTTPSRequest(http.MethodPost, "/auth/google/native", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google/native", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1051,78 +1051,6 @@ func TestNativeGoogleLoginReturnsNotFoundWhenClientMissing(t *testing.T) {
 	}
 	if payload["error"] != errorNativeGoogleLoginNotConfigured {
 		t.Fatalf("unexpected error payload: %v", payload["error"])
-	}
-}
-
-func TestAuthGoogleRequiresHTTPS(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	payload := &idtoken.Payload{Claims: map[string]interface{}{
-		"iss":            "https://accounts.google.com",
-		"sub":            "sub-https",
-		"email":          "https@example.com",
-		"email_verified": true,
-		"name":           "Secure",
-		"picture":        "https://example.com/avatar.png",
-		"nonce":          "",
-	}}
-	restoreValidator := withValidatorFactory(t, func(ctx context.Context) (GoogleTokenValidator, error) {
-		return &fakeGoogleValidator{
-			results: map[string]validatorResult{
-				"valid-token": {
-					payload:          payload,
-					expectedAudience: "client-id",
-				},
-			},
-		}, nil
-	})
-	defer restoreValidator()
-
-	config := newTestServerConfig()
-	registry := singleTenantRegistry(config)
-	userStore := newTestUserStore()
-	refreshStore := NewMemoryRefreshTokenStore()
-
-	router := gin.New()
-	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-
-	plainBody := prepareLoginBody(t, router, payload, "valid-token")
-	plainRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(plainBody))
-	plainRequest.Header.Set("Content-Type", "application/json")
-	plainResponse := httptest.NewRecorder()
-	router.ServeHTTP(plainResponse, plainRequest)
-	if plainResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected https_required rejection, got %d", plainResponse.Code)
-	}
-
-	forwardedBody := prepareLoginBody(t, router, payload, "valid-token")
-	forwardedRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(forwardedBody))
-	forwardedRequest.Header.Set("Content-Type", "application/json")
-	forwardedRequest.Header.Set("X-Forwarded-Proto", "https")
-	forwardedResponse := httptest.NewRecorder()
-	router.ServeHTTP(forwardedResponse, forwardedRequest)
-	if forwardedResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 with forwarded https, got %d", forwardedResponse.Code)
-	}
-
-	forwardedHeaderBody := prepareLoginBody(t, router, payload, "valid-token")
-	forwardedHeaderRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(forwardedHeaderBody))
-	forwardedHeaderRequest.Header.Set("Content-Type", "application/json")
-	forwardedHeaderRequest.Header.Set("Forwarded", "proto=https;host=example.com")
-	forwardedHeaderResponse := httptest.NewRecorder()
-	router.ServeHTTP(forwardedHeaderResponse, forwardedHeaderRequest)
-	if forwardedHeaderResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 with Forwarded https, got %d", forwardedHeaderResponse.Code)
-	}
-
-	localhostBody := prepareLoginBody(t, router, payload, "valid-token")
-	localhostRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(localhostBody))
-	localhostRequest.Header.Set("Content-Type", "application/json")
-	localhostRequest.Host = "localhost:8080"
-	localhostResponse := httptest.NewRecorder()
-	router.ServeHTTP(localhostResponse, localhostRequest)
-	if localhostResponse.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for localhost override, got %d", localhostResponse.Code)
 	}
 }
 
@@ -1160,7 +1088,7 @@ func TestAuthCookiesSecureWhenHTTPSOnly(t *testing.T) {
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
 	body := prepareLoginBody(t, router, payload, "valid-token-secure")
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.TLS = &tls.ConnectionState{}
 	response := httptest.NewRecorder()
@@ -1202,7 +1130,7 @@ func TestAuthGoogleValidatorFailures(t *testing.T) {
 
 	dummyPayload := &idtoken.Payload{Claims: map[string]interface{}{"nonce": ""}}
 	body := prepareLoginBody(t, router, dummyPayload, "valid-token")
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1230,7 +1158,7 @@ func TestAuthGoogleValidatorFailures(t *testing.T) {
 	failureRouter := gin.New()
 	MountAuthRoutes(failureRouter, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 	failureBody := prepareLoginBody(t, failureRouter, badPayload, "bad-token")
-	failureRequest := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(failureBody))
+	failureRequest := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(failureBody))
 	failureRequest.Header.Set("Content-Type", "application/json")
 	failureResponse := httptest.NewRecorder()
 	failureRouter.ServeHTTP(failureResponse, failureRequest)
@@ -1279,7 +1207,7 @@ func TestAuthGoogleSuccessMetrics(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 	body := prepareLoginBody(t, router, payload, "valid-token")
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1336,7 +1264,7 @@ func TestAuthGoogleUserStoreFailureLogsAndMetrics(t *testing.T) {
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
 	body := prepareLoginBody(t, router, payload, "valid-token")
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1408,7 +1336,7 @@ func TestAuthGoogleValidationBranches(t *testing.T) {
 	} {
 		payload := results[token].payload
 		body := prepareLoginBody(t, router, payload, token)
-		request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+		request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
@@ -1452,13 +1380,13 @@ func TestRefreshAndLogoutGuards(t *testing.T) {
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
 	noCookieResponse := httptest.NewRecorder()
-	router.ServeHTTP(noCookieResponse, newHTTPSRequest(http.MethodPost, "/auth/refresh", nil))
+	router.ServeHTTP(noCookieResponse, httptest.NewRequest(http.MethodPost, "/auth/refresh", nil))
 	if noCookieResponse.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when refresh cookie missing, got %d", noCookieResponse.Code)
 	}
 
 	body := prepareLoginBody(t, router, payload, "valid-token")
-	loginReq := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	loginReq := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	loginReq.Header.Set("Content-Type", "application/json")
 	loginResp := httptest.NewRecorder()
 	router.ServeHTTP(loginResp, loginReq)
@@ -1468,7 +1396,7 @@ func TestRefreshAndLogoutGuards(t *testing.T) {
 	cookies := collectCookies(loginResp.Result().Cookies())
 
 	logoutWithoutCookie := httptest.NewRecorder()
-	router.ServeHTTP(logoutWithoutCookie, newHTTPSRequest(http.MethodPost, "/auth/logout", nil))
+	router.ServeHTTP(logoutWithoutCookie, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))
 	if logoutWithoutCookie.Code != http.StatusNoContent {
 		t.Fatalf("logout without cookie should still return 204, got %d", logoutWithoutCookie.Code)
 	}
@@ -1479,7 +1407,7 @@ func TestRefreshAndLogoutGuards(t *testing.T) {
 		contextGin.Status(http.StatusOK)
 	})
 
-	badSessionRequest := newHTTPSRequest(http.MethodGet, "/protected", nil)
+	badSessionRequest := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	badSessionRequest.AddCookie(&http.Cookie{Name: config.SessionCookieName, Value: "tampered"})
 	badSessionResponse := httptest.NewRecorder()
 	protected.ServeHTTP(badSessionResponse, badSessionRequest)
@@ -1487,7 +1415,7 @@ func TestRefreshAndLogoutGuards(t *testing.T) {
 		t.Fatalf("expected 401 for tampered session, got %d", badSessionResponse.Code)
 	}
 
-	authenticatedRequest := newHTTPSRequest(http.MethodGet, "/protected", nil)
+	authenticatedRequest := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	addCookies(authenticatedRequest, cookies, config.SessionCookieName)
 	authenticatedResponse := httptest.NewRecorder()
 	protected.ServeHTTP(authenticatedResponse, authenticatedRequest)
@@ -1506,7 +1434,7 @@ func TestAuthGoogleBindJSONFailure(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBufferString("{"))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBufferString("{"))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1526,7 +1454,7 @@ func TestAuthGoogleMissingToken(t *testing.T) {
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
 	nonce := issueNonceForTest(t, router)
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBufferString(`{"google_id_token":"","nonce_token":"`+nonce+`"}`))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBufferString(`{"google_id_token":"","nonce_token":"`+nonce+`"}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1545,7 +1473,7 @@ func TestAuthGoogleMissingNonce(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBufferString(`{"google_id_token":"valid-token"}`))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBufferString(`{"google_id_token":"valid-token"}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1584,7 +1512,7 @@ func TestAuthGoogleNonceMismatch(t *testing.T) {
 	issuedNonce := issueNonceForTest(t, router)
 	payload.Claims["nonce"] = "expected-nonce"
 	body := []byte(`{"google_id_token":"valid-token","nonce_token":"` + issuedNonce + `"}`)
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1636,7 +1564,7 @@ func TestAuthGoogleAcceptsHashedNonceClaim(t *testing.T) {
 		t.Fatalf("marshal login payload: %v", err)
 	}
 
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(requestBody))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(requestBody))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1684,7 +1612,7 @@ func TestAuthGoogleRejectsMissingNonceClaim(t *testing.T) {
 
 	nonce := issueNonceForTest(t, router)
 	body := []byte(`{"google_id_token":"valid-token","nonce_token":"` + nonce + `"}`)
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1725,7 +1653,7 @@ func TestAuthGoogleUserStoreError(t *testing.T) {
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
 	body := prepareLoginBody(t, router, payload, "valid-token")
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1765,7 +1693,7 @@ func TestAuthGoogleRefreshIssueError(t *testing.T) {
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
 	body := prepareLoginBody(t, router, payload, "valid-token")
-	request := newHTTPSRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
+	request := httptest.NewRequest(http.MethodPost, "/auth/google", bytes.NewBuffer(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1788,7 +1716,7 @@ func TestAuthRefreshExpiredToken(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutes(router, registry, userStore, refreshStore, nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 
-	request := newHTTPSRequest(http.MethodPost, "/auth/refresh", nil)
+	request := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
 	request.AddCookie(&http.Cookie{Name: config.RefreshCookieName, Value: "expired"})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1817,7 +1745,7 @@ func TestAuthRefreshProfileFailure(t *testing.T) {
 	MountAuthRoutesWithPassword(router, registry, userStore, refreshStore, nil, accounts, newTestPasswordResetDispatcher(t), nil, nil)
 
 	accounts.err = errors.New("profile_fail")
-	request := newHTTPSRequest(http.MethodPost, "/auth/refresh", nil)
+	request := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
 	request.AddCookie(&http.Cookie{Name: config.RefreshCookieName, Value: "refresh"})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1849,7 +1777,7 @@ func TestAuthRefreshIssueFailure(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutesWithPassword(router, registry, userStore, refreshStore, nil, accounts, newTestPasswordResetDispatcher(t), nil, nil)
 
-	request := newHTTPSRequest(http.MethodPost, "/auth/refresh", nil)
+	request := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
 	request.AddCookie(&http.Cookie{Name: config.RefreshCookieName, Value: "refresh"})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1884,7 +1812,7 @@ func TestAuthRefreshRevokeFailure(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutesWithPassword(router, registry, userStore, refreshStore, nil, accounts, newTestPasswordResetDispatcher(t), nil, nil)
 
-	request := newHTTPSRequest(http.MethodPost, "/auth/refresh", nil)
+	request := httptest.NewRequest(http.MethodPost, "/auth/refresh", nil)
 	request.AddCookie(&http.Cookie{Name: config.RefreshCookieName, Value: "refresh"})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1912,7 +1840,7 @@ func TestRequireSessionIssuerMismatch(t *testing.T) {
 		contextGin.Status(http.StatusOK)
 	})
 
-	request := newHTTPSRequest(http.MethodGet, "/secure", nil)
+	request := httptest.NewRequest(http.MethodGet, "/secure", nil)
 	request.AddCookie(&http.Cookie{Name: mismatchConfig.SessionCookieName, Value: token})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)

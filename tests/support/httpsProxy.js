@@ -9,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 /**
- * Starts the HTTPS proxy that TAuth needs in front of its plain listener.
+ * Starts an HTTPS proxy in front of the plain TAuth listener, as a deployment does.
  * Browsers must accept its self-signed certificate.
  * @param {number} servicePort
  * @returns {Promise<{origin:string,close:()=>Promise<void>}>}
@@ -28,7 +28,7 @@ async function startHTTPSProxy(servicePort) {
     server = https.createServer(credentials, (request, response) => {
       const upstream = http.request({
         host: "127.0.0.1", port: servicePort, method: request.method, path: request.url,
-        headers: { ...request.headers, "x-forwarded-proto": "https" },
+        headers: request.headers,
       }, (answer) => {
         response.writeHead(answer.statusCode || 502, answer.headers);
         answer.pipe(response);

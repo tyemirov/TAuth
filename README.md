@@ -120,8 +120,7 @@ Self-hosted integrations must select their own API origin explicitly.
 - **Secrets:** Retain the server encryption key with the database across restarts and upgrades.
   Keep tenant session keys in backend secret stores.
   OAuth ES256 keys and tenant HS256 session keys have separate purposes.
-- **Transport:** Production credential routes require HTTPS or verified HTTPS forwarding from a configured reverse proxy.
-  Local HTTP mode changes cookie attributes.
+- **Transport:** TAuth assumes HTTPS and always sets `Secure` on cookies. Terminate HTTPS in a reverse proxy and keep the TAuth port private.
   Browser cookie rules still apply across origins and sites.
 - **Browser:** The helper requires Web Locks in a secure context.
   TAuth session credentials use HttpOnly cookies.
@@ -141,7 +140,7 @@ make deploy
 
 This target calls the installed `fwd deploy --app-root` coordinator with the selected `.mprlab/deploy/resources.yml` manifest.
 FWD completes missing preparation, publication, deployment, and verification for one selected version.
-The guide also covers standalone startup, proxy trust, and database retention.
+The guide also covers standalone startup, HTTPS, and database retention.
 
 ## Documentation
 

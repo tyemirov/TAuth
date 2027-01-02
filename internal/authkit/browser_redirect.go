@@ -184,7 +184,7 @@ func (provider redirectProvider) callbackTrusted(config ServerConfig, request *h
 		return false
 	}
 	_, callback, enabled := provider.settings(config)
-	return enabled && config.TransportPolicy.IsHTTPS(request) && loginURLOrigin(callback) == "https://"+request.Host &&
+	return enabled && loginURLOrigin(callback) == "https://"+request.Host &&
 		loginTenantMatches(request, config.TenantID)
 }
 

@@ -1014,7 +1014,6 @@ Starts a Sign in with Apple redirect for a tenant that enables `apple_oauth`.
   - `400` with `error: "invalid_redirect_uri"` when the tenant does not register the Android address
   - `400` with `error: "invalid_return_to"` when the destination fails validation or the signed state exceeds the limit
   - `400` with `error: "invalid_callback_origin"` when the start request with `return_to` or `redirect_uri` uses a different host or an insecure connection
-  - `400` with `error: "https_required"` when the start request is not HTTPS
 
 ### 6.2d `GET` or `POST /auth/apple/callback`
 

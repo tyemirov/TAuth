@@ -15,7 +15,7 @@ func mountPasswordInvitationPreviews(router gin.IRouter, registry TenantRegistry
 	router.POST(passwordInvitationPreviewsPath, func(ctx *gin.Context) {
 		ctx.Header("Cache-Control", "no-store")
 		ctx.Next()
-	}, RequireCredentialTransport(registry), boundedAuthBody, func(ctx *gin.Context) {
+	}, boundedAuthBody, func(ctx *gin.Context) {
 		tenantID, resolved := resolveTenantIDRequired(ctx, registry)
 		if !resolved {
 			logAuthError("auth.tenant.missing", errMissingTenantContext)

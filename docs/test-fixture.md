@@ -53,10 +53,10 @@ Its signing key is synthetic test data.
 
 ```json
 {
-  "schema": "tauth.test-fixture.v2",
+  "schema": "tauth.test-fixture.v1",
   "test_only": true,
   "app_id": "prompt-bubbles-smoke",
-  "server": { "listen_addr": ":8081", "trusted_proxy_cidrs": ["172.30.0.0/24"] },
+  "server": { "listen_addr": ":8081" },
   "tenant": {
     "id": "prompt-bubbles-smoke",
     "display_name": "Prompt Bubbles Smoke",
@@ -156,14 +156,13 @@ The receipt maps each alias to its public user ID, profile, roles, and state.
 Aliases must be distinct across both mappings. Email addresses must be unique after lowercase normalization.
 Unknown fields, duplicate JSON property names, null values, multiple JSON documents, empty profile values, and outer profile whitespace cause an error before output creation.
 The application and tenant IDs must differ from `tauth-console`.
-The origin must use HTTPS with `localhost` or a literal loopback IP address.
+The origin must use HTTP or HTTPS with `localhost` or a literal loopback IP address.
 Paths, credentials, query strings, and fragments are prohibited in the origin.
 The listener requires an explicit port and supports the container's declared network interface.
 The tool validates provider settings, cookie names, and positive lifetimes through the current tenant contract.
 
-The fixture uses an empty cookie domain and issues `Secure` cookies.
-TAuth accepts credentials over HTTPS only. Put an HTTPS proxy with a local certificate before the service.
-`server.trusted_proxy_cidrs` must contain the address of that proxy. The proxy must set `X-Forwarded-Proto: https`.
+The fixture uses an empty cookie domain. Cookies always use `Secure`, so put an HTTPS proxy in front of the service for browser tests.
+Password recovery and password invitations require an HTTPS origin.
 The service enables CORS and tenant header selection.
 The tool does not accept a database URL, an overwrite option, or production import arguments.
 

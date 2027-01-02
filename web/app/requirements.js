@@ -127,7 +127,7 @@ export function configurationNeed(values, stored, facts, github) {
     if (!values.api_base_url.startsWith("https://"))
       return {
         field: "api-base",
-        message: "Use an HTTPS origin. TAuth accepts credentials over HTTPS only.",
+        message: "Use an HTTPS origin. TAuth cookies use HTTPS only.",
       };
   } else if (stored.api_base_url && facts.appleNeedsOrigin)
     return {

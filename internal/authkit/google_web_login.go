@@ -70,7 +70,7 @@ func (login *GoogleWebLogin) start(response http.ResponseWriter, request *http.R
 		loginError(response, http.StatusNotFound, "google_login_not_configured")
 		return
 	}
-	if !config.TransportPolicy.IsHTTPS(request) || loginURLOrigin(callback) != "https://"+request.Host {
+	if loginURLOrigin(callback) != "https://"+request.Host {
 		loginError(response, http.StatusBadRequest, "invalid_callback_origin")
 		return
 	}
@@ -138,10 +138,6 @@ func (login *GoogleWebLogin) callback(response http.ResponseWriter, request *htt
 	loginPrivateHeaders(response)
 	registry := login.sessions.registry
 	now := login.sessions.clock.Now().UTC()
-	if !registry.DefaultConfig().TransportPolicy.IsHTTPS(request) {
-		loginError(response, http.StatusBadRequest, "https_required")
-		return
-	}
 	if !loginOriginMatches(request, loginURLOrigin(login.authorizationEndpoint)) {
 		loginError(response, http.StatusBadRequest, "invalid_origin")
 		return
@@ -184,7 +180,7 @@ func (login *GoogleWebLogin) callback(response http.ResponseWriter, request *htt
 	config, exists := registry.ConfigByID(transaction.TenantID)
 	client, callback, enabled := googleRedirect.settings(config)
 	if !exists || !enabled || transaction.Operation != googleWebSession || transaction.ClientID != client || transaction.RedirectURI != callback ||
-		!config.TransportPolicy.IsHTTPS(request) || loginURLOrigin(callback) != "https://"+request.Host || !loginTenantMatches(request, transaction.TenantID) ||
+		loginURLOrigin(callback) != "https://"+request.Host || !loginTenantMatches(request, transaction.TenantID) ||
 		!loginReturnToAllowed(transaction.ReturnTo, config.TenantOrigins) {
 		diagnose(transaction.TenantID, "tenant_recheck", redirectInvalid, nil)
 		loginError(response, http.StatusBadRequest, redirectInvalid)

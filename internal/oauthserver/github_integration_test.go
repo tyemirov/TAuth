@@ -111,7 +111,7 @@ func newGitHubOAuthHostFixture(t *testing.T, host, storage string, disclose bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(config.OAuthServer(), config.TransportPolicy(), oauthRegistry, store, signer, publishedMetadataResolver(config), sessions)
+	server, err := NewServer(config.OAuthServer(), oauthRegistry, store, signer, publishedMetadataResolver(config), sessions)
 	if err != nil {
 		t.Fatal(err)
 	}

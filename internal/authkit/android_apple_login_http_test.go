@@ -172,7 +172,7 @@ func (fixture *androidAppleFixture) post(t *testing.T, target string, body any) 
 		t.Fatal(err)
 	}
 	recorder := httptest.NewRecorder()
-	request := newHTTPSRequest(http.MethodPost, target, strings.NewReader(string(payload)))
+	request := httptest.NewRequest(http.MethodPost, target, strings.NewReader(string(payload)))
 	request.Header.Set("Content-Type", "application/json")
 	fixture.router.ServeHTTP(recorder, request)
 	response := recorder.Result()
@@ -208,7 +208,7 @@ func TestAndroidAppleLoginCreatesTheSameAccountSession(t *testing.T) {
 	}
 	fixture.expectExchange(t, androidExchange(code), http.StatusUnauthorized, "invalid_authorization_code")
 
-	session := newHTTPSRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
+	session := httptest.NewRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
 	addCookies(session, cookies, "app_session")
 	recorder := httptest.NewRecorder()
 	fixture.router.ServeHTTP(recorder, session)
@@ -229,7 +229,7 @@ func TestAndroidAppleLoginCreatesTheSameAccountSession(t *testing.T) {
 	if web.Header.Get("Location") != redirectDestination || webSession == nil {
 		t.Fatalf("web login = %d %q", web.StatusCode, web.Header.Get("Location"))
 	}
-	request := newHTTPSRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
+	request := httptest.NewRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
 	request.AddCookie(webSession)
 	claims, err := validateSessionRequest(request, fixture.registry.DefaultConfig())
 	if err != nil || claims.GetUserID() != android["user_id"] {
@@ -315,7 +315,6 @@ func TestAndroidAppleStartValidation(t *testing.T) {
 		{"repeated state", redirectAPI, func(query url.Values) { query.Add("state", androidClientState) }, 400, "invalid_request"},
 		{"web return", redirectAPI, func(query url.Values) { query.Set("return_to", redirectDestination) }, 400, "invalid_request"},
 		{"other host", "https://other.example.com", func(url.Values) {}, 400, "invalid_callback_origin"},
-		{"insecure host", "http://api.example.com", func(url.Values) {}, 400, "https_required"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			query := androidStartQuery()

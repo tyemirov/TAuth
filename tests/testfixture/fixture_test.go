@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +44,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("public fixture build: %v\n%s", err, output)
 	}
-	request := map[string]any{"schema": "tauth.test-fixture.v2", "test_only": true, "app_id": "fixture-app", "server": map[string]any{"listen_addr": ":8081", "trusted_proxy_cidrs": []string{"172.16.0.0/12"}}, "tenant": map[string]any{"id": "fixture-application", "display_name": "Fixture application", "origin": "https://localhost:32123", "google_web_client_id": "fixture-web.apps.googleusercontent.com", "google_native_client_id": "fixture-native.apps.googleusercontent.com", "jwt_signing_key": "synthetic-fixture-signing-key", "session_cookie_name": "fixture_session", "refresh_cookie_name": "fixture_refresh", "session_ttl": "30m", "refresh_ttl": "720h", "nonce_ttl": "10m"}}
+	request := map[string]any{"schema": "tauth.test-fixture.v1", "test_only": true, "app_id": "fixture-app", "server": map[string]any{"listen_addr": ":8081"}, "tenant": map[string]any{"id": "fixture-application", "display_name": "Fixture application", "origin": "https://localhost:32123", "google_web_client_id": "fixture-web.apps.googleusercontent.com", "google_native_client_id": "fixture-native.apps.googleusercontent.com", "jwt_signing_key": "synthetic-fixture-signing-key", "session_cookie_name": "fixture_session", "refresh_cookie_name": "fixture_refresh", "session_ttl": "30m", "refresh_ttl": "720h", "nonce_ttl": "10m"}}
 	request["accounts"] = map[string]any{"writer": map[string]any{"subject": "fixture-writer", "email": "writer@example.com", "display_name": "Writer Block Test", "avatar_url": "https://example.com/avatar.png", "state": "active"}, "disabled": map[string]any{"subject": "fixture-disabled", "email": "disabled@example.com", "display_name": "Disabled writer", "avatar_url": "https://example.com/avatar.png", "state": "disabled"}}
 
 	request["password_users"] = map[string]any{"owner": map[string]any{"email": "owner@test-fixture.invalid", "display_name": "Fixture owner", "password": "fixture-owner-password-only"}}
@@ -79,9 +78,6 @@ func TestPublicFixtureCLI(t *testing.T) {
 	var serviceConfig map[string]any
 	if err := yaml.Unmarshal(service, &serviceConfig); err != nil {
 		t.Fatal(err)
-	}
-	if proxies := serviceConfig["server"].(map[string]any)["trusted_proxy_cidrs"]; !reflect.DeepEqual(proxies, []any{"172.16.0.0/12"}) {
-		t.Fatalf("trusted proxies: %v", proxies)
 	}
 	if _, exists := serviceConfig["tenants"]; exists {
 		t.Fatal("fixture emitted runtime tenant YAML")
@@ -161,7 +157,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 	if err := json.Unmarshal(receipt, &receiptFields); err != nil {
 		t.Fatal(err)
 	}
-	if receiptFields["schema"] != "tauth.test-fixture.v2" || receiptFields["app_id"] != "fixture-app" || receiptFields["tenant_id"] != row.ID || receiptFields["mount_path"] != "/tauth-fixture" || receiptFields["build_identity"] == "" || receiptFields["input_sha256"] == "" {
+	if receiptFields["schema"] != "tauth.test-fixture.v1" || receiptFields["app_id"] != "fixture-app" || receiptFields["tenant_id"] != row.ID || receiptFields["mount_path"] != "/tauth-fixture" || receiptFields["build_identity"] == "" || receiptFields["input_sha256"] == "" {
 		t.Fatalf("receipt identity is incomplete: %v", receiptFields)
 	}
 	accounts := receiptFields["accounts"].(map[string]any)
@@ -635,7 +631,7 @@ func TestPublicFixtureCLI(t *testing.T) {
 			}
 		})
 	}
-	for _, scenario := range []string{"unknown", "schema", "test-only", "remote-origin", "plain-origin", "missing-proxy", "invalid-proxy", "reserved-tenant", "reserved-app", "reserved-app-spaces", "missing-provider", "invalid-lifetime", "account-unknown", "account-empty", "account-subject", "account-duplicate", "account-email", "account-avatar", "account-state", "account-alias", "trailing"} {
+	for _, scenario := range []string{"unknown", "schema", "test-only", "remote-origin", "reserved-tenant", "reserved-app", "reserved-app-spaces", "missing-provider", "invalid-lifetime", "account-unknown", "account-empty", "account-subject", "account-duplicate", "account-email", "account-avatar", "account-state", "account-alias", "trailing"} {
 		t.Run(scenario, func(t *testing.T) {
 			var invalid map[string]any
 			json.Unmarshal(encoded, &invalid)
@@ -671,12 +667,6 @@ func TestPublicFixtureCLI(t *testing.T) {
 				invalid["test_only"] = false
 			case "remote-origin":
 				tenant["origin"] = "https://production.example.com"
-			case "plain-origin":
-				tenant["origin"] = "http://localhost:32123"
-			case "missing-proxy":
-				delete(invalid["server"].(map[string]any), "trusted_proxy_cidrs")
-			case "invalid-proxy":
-				invalid["server"].(map[string]any)["trusted_proxy_cidrs"] = []string{"proxy"}
 			case "reserved-tenant":
 				tenant["id"] = "tauth-console"
 			case "reserved-app":

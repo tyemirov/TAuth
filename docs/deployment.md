@@ -1,6 +1,6 @@
 # Deployment
 
-This guide owns service startup, local orchestration, proxy trust, database retention, and the database schema.
+This guide owns service startup, local orchestration, HTTPS, database retention, and the database schema.
 The [configuration reference](service-configuration.md) owns service and tenant fields.
 The [console runbook](tenant-console-operations.md) owns bootstrap, enrollment, tenant administration, and key replacement.
 
@@ -67,11 +67,21 @@ The manifest was checked against FWD v9.3.43, lifecycle contract 4.
 `FWD_EXECUTABLE` can select an explicit installed command.
 A release, publication, deployment, and live-provider qualification each require their own evidence.
 
-## HTTPS and proxy trust
+## HTTPS
 
-The deployment manifest supplies reverse proxy trust through the stable `caddy` Docker DNS name.
-The managed service receives `TAUTH_TRUSTED_PROXY_HOSTS=caddy` and `TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT=1s` from the manifest.
-Private proxy inputs and container IP addresses are not necessary.
+TAuth serves plain HTTP and always assumes that the client connection uses HTTPS.
+It does not inspect TLS, `X-Forwarded-Proto`, or the peer address, and it always sets `Secure` on cookies.
+The deployment owns the protocol:
+
+- Terminate HTTPS in a reverse proxy in front of TAuth.
+- Keep the TAuth HTTP port private. Only the proxy and services on the same private network can reach it. Do not publish it to another network, because credentials on that port have no transport protection.
+- Redirect or refuse public HTTP requests at the proxy.
+
+The managed deployment reaches TAuth through the gateway Caddy. Local stacks also terminate HTTPS in front of TAuth.
+A registered native OAuth client can receive its callback on `http://localhost` or a loopback address ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)). That callback goes to the application, not to TAuth.
+
+Service configuration rejects the removed `trusted_proxy_cidrs`, `trusted_proxy_hosts`, and `trusted_proxy_lookup_timeout` fields and the removed `oauth.allow_insecure_http` field.
+Remove them from the private service configuration in the same deployment that installs this release.
 
 ## Pingwin email delivery
 
@@ -79,43 +89,6 @@ The managed service configuration reads the Pingwin endpoint from `TAUTH_PINGWIN
 The manifest supplies the address from the `pingwin.grpc` capability and the page as a literal URL.
 The service does not start without a Pingwin address.
 Every tenant sends through this endpoint with its own Pingwin API key. Tenants cannot name another Pingwin address.
-
-TAuth compares the connection peer with the DNS response for each forwarded HTTPS request.
-A TAuth restart is not necessary after proxy replacement.
-DNS failures reject forwarded HTTPS requests and produce diagnostics.
-
-FWD and Docker administrators control the proxy alias and DNS configuration.
-TAuth does not trust an adjacent container without that alias.
-
-For a standalone proxy that terminates TLS at fixed addresses, set `TAUTH_TRUSTED_PROXY_CIDRS` to its actual peer ranges, separated by commas.
-For a standalone proxy with a stable DNS name, configure `server.trusted_proxy_hosts` and a positive `server.trusted_proxy_lookup_timeout` duration.
-
-The managed deployment supplies hostname trust through the manifest and does not use the CIDR input.
-An unset or empty value trusts no forwarding peer. Invalid nonempty CIDRs stop configuration loading.
-
-TAuth accepts direct TLS, or one exact `X-Forwarded-Proto: https` value from a configured connection peer.
-Duplicate or comma-separated scheme values fail transport classification. `Forwarded` and `Host` supply no transport evidence.
-
-The proxy must overwrite `X-Forwarded-Proto` from its actual client connection scheme.
-For Nginx, use its [proxy header directive](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header):
-
-```nginx
-proxy_set_header X-Forwarded-Proto $scheme;
-```
-
-Credential routes require this transport contract before they read credentials or change state.
-No setting disables this contract. Local stacks also terminate HTTPS in front of TAuth.
-A registered native OAuth client can still receive its callback on `http://localhost` or a loopback address ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)). That callback goes to the application, not to TAuth.
-
-For a standalone service with fixed proxy addresses, use this configuration fragment:
-
-```yaml
-server:
-  trusted_proxy_cidrs: ["${TAUTH_TRUSTED_PROXY_CIDRS}"]
-```
-
-For a standalone proxy with a stable DNS name, use `trusted_proxy_hosts` and a positive lookup timeout.
-The [service example](service-configuration.md#service-settings) shows those fields.
 
 ## Database and encryption key
 

@@ -60,10 +60,6 @@ func (management *Management) mountApplicationInvitations(router *gin.Engine, co
 				respondError(ctx, failure(http.StatusMethodNotAllowed, "method_not_allowed"))
 				return
 			}
-			if !config.TransportPolicy.IsHTTPS(ctx.Request) {
-				respondError(ctx, failure(http.StatusForbidden, "https_required"))
-				return
-			}
 			req, err := management.store.bindApplicationInvitation(ctx)
 			if err != nil {
 				respondError(ctx, err)

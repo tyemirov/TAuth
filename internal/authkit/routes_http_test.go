@@ -3410,74 +3410,6 @@ func TestHTTPAuthLoginUserStoreError(t *testing.T) {
 	}
 }
 
-func TestHTTPAuthLoginRejectsUntrustedForwardedProto(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	validator := &fakeGoogleValidator{results: map[string]validatorResult{
-		"forwarded-token": {
-			payload: &idtoken.Payload{
-				Claims: map[string]interface{}{
-					"iss":            "https://accounts.google.com",
-					"sub":            "sub-forwarded",
-					"email":          "user@example.com",
-					"email_verified": true,
-					"name":           "Forwarded Proto",
-					"picture":        "https://example.com/avatar.png",
-					"nonce":          "",
-				},
-			},
-			expectedAudience: "client-id",
-		},
-	}}
-
-	ProvideGoogleTokenValidator(validator)
-	defer ProvideGoogleTokenValidator(nil)
-	ProvideClock(NewSystemClock())
-	defer ProvideClock(nil)
-	ProvideMetrics(NewCounterMetrics())
-	defer ProvideMetrics(nil)
-	ProvideLogger(zaptest.NewLogger(t))
-	defer ProvideLogger(nil)
-
-	config := newTestServerConfig()
-	registry := NewSingleTenantRegistry(config)
-	router := gin.New()
-	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-
-	server := newInProcessServer(router, false)
-	defer server.Close()
-	client := server.Client()
-
-	nonce := issueNonceViaClient(t, client, strings.Replace(server.URL, "http://", "https://", 1))
-	result := validator.results["forwarded-token"]
-	result.payload.Claims["nonce"] = nonce
-	validator.results["forwarded-token"] = result
-
-	body := map[string]string{
-		"google_id_token": "forwarded-token",
-		"nonce_token":     nonce,
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
-	request, err := http.NewRequest(http.MethodPost, server.URL+"/auth/google", bytes.NewReader(payload))
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Forwarded-Proto", "https")
-
-	response, err := client.Do(request)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for untrusted forwarded proto, got %d", response.StatusCode)
-	}
-}
-
 func TestHTTPAuthLoginUsesDefaultValidatorFactory(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -3771,82 +3703,6 @@ func TestHTTPAuthLoginRejectsInvalidJSON(t *testing.T) {
 	}
 	if payload["error"] != "invalid_json" {
 		t.Fatalf("expected invalid_json error, got %v", payload["error"])
-	}
-}
-
-func TestHTTPAuthLoginRequiresHTTPS(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	validator := &fakeGoogleValidator{results: map[string]validatorResult{
-		"secure-token": {
-			payload: &idtoken.Payload{
-				Claims: map[string]interface{}{
-					"iss":            "https://accounts.google.com",
-					"sub":            "sub-secure",
-					"email":          "user@example.com",
-					"email_verified": true,
-					"name":           "Secure User",
-					"picture":        "https://example.com/avatar.png",
-					"nonce":          "",
-				},
-			},
-			expectedAudience: "client-id",
-		},
-	}}
-
-	ProvideGoogleTokenValidator(validator)
-	defer ProvideGoogleTokenValidator(nil)
-	ProvideClock(NewSystemClock())
-	defer ProvideClock(nil)
-	ProvideMetrics(NewCounterMetrics())
-	defer ProvideMetrics(nil)
-	ProvideLogger(zaptest.NewLogger(t))
-	defer ProvideLogger(nil)
-
-	config := newTestServerConfig()
-	registry := NewSingleTenantRegistry(config)
-	router := gin.New()
-	MountAuthRoutes(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-
-	server := newInProcessServer(router, false)
-	defer server.Close()
-	client := server.Client()
-
-	nonce := issueNonceViaClient(t, client, strings.Replace(server.URL, "http://", "https://", 1))
-	result := validator.results["secure-token"]
-	result.payload.Claims["nonce"] = nonce
-	validator.results["secure-token"] = result
-
-	body := map[string]string{
-		"google_id_token": "secure-token",
-		"nonce_token":     nonce,
-	}
-	buffer, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
-
-	request, err := http.NewRequest(http.MethodPost, server.URL+"/auth/google", bytes.NewReader(buffer))
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Host = "beta.localhost"
-
-	response, err := client.Do(request)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for insecure HTTP, got %d", response.StatusCode)
-	}
-	var payload map[string]string
-	if decodeErr := json.NewDecoder(response.Body).Decode(&payload); decodeErr != nil {
-		t.Fatalf("decode payload: %v", decodeErr)
-	}
-	if payload["error"] != "https_required" {
-		t.Fatalf("expected https_required error, got %v", payload["error"])
 	}
 }
 
@@ -4879,7 +4735,7 @@ func TestHTTPNativeAppleLoginRejectsInvalidClaims(testingHandle *testing.T) {
 	}
 }
 
-func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testing.T) {
+func TestHTTPNativeAppleLoginEnforcesUserPolicy(testingHandle *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	rsaKey, keyErr := rsa.GenerateKey(rand.Reader, 2048)
@@ -4900,20 +4756,12 @@ func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testi
 
 	testCases := []struct {
 		name           string
-		secure         bool
 		allowedUsers   map[string]struct{}
 		expectedStatus int
 		expectedError  string
 	}{
 		{
-			name:           "insecure HTTP",
-			secure:         false,
-			expectedStatus: http.StatusBadRequest,
-			expectedError:  "https_required",
-		},
-		{
 			name:           "disallowed user",
-			secure:         true,
 			allowedUsers:   map[string]struct{}{"allowed@example.com": {}},
 			expectedStatus: http.StatusForbidden,
 			expectedError:  errorUserNotAllowed,
@@ -4933,10 +4781,10 @@ func TestHTTPNativeAppleLoginEnforcesTransportAndUserPolicy(testingHandle *testi
 			}
 			router := gin.New()
 			MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(testingHandle))
-			server := newInProcessServer(router, testCase.secure)
+			server := newInProcessServer(router, true)
 			defer server.Close()
 
-			nonce := issueNonceViaClient(subTest, server.Client(), strings.Replace(server.URL, "http://", "https://", 1))
+			nonce := issueNonceViaClient(subTest, server.Client(), server.URL)
 			idToken := mintMockAppleIDToken(subTest, rsaKey, appleKeyID, "com.example.ios", "policy-subject", "denied@example.com", nonce)
 			payload, marshalErr := json.Marshal(map[string]string{
 				"apple_id_token":     idToken,
@@ -5188,7 +5036,7 @@ func TestHTTPPasswordChallengesQueueEmailWithoutReturningTokens(testingHandle *t
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, accountStore, newTestPasswordResetDispatcher(testingHandle), emailSender, nil)
 
 	signupResponse := httptest.NewRecorder()
-	signupRequest := newHTTPSRequest(http.MethodPost, "/auth/password/signup", strings.NewReader(`{"email":"new@example.com","password":"correct horse battery staple"}`))
+	signupRequest := httptest.NewRequest(http.MethodPost, "/auth/password/signup", strings.NewReader(`{"email":"new@example.com","password":"correct horse battery staple"}`))
 	signupRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(signupResponse, signupRequest)
 	if signupResponse.Code != http.StatusAccepted || len(emailSender.Snapshot()) != 1 {
@@ -5197,7 +5045,7 @@ func TestHTTPPasswordChallengesQueueEmailWithoutReturningTokens(testingHandle *t
 	verificationToken := challengeTokenFromDeliveryURL(testingHandle, emailSender.Snapshot()[0], EmailChallengeKindVerification)
 
 	verifyResponse := httptest.NewRecorder()
-	verifyRequest := newHTTPSRequest(http.MethodPost, "/auth/password/verify-email", strings.NewReader(`{"token":"`+verificationToken+`"}`))
+	verifyRequest := httptest.NewRequest(http.MethodPost, "/auth/password/verify-email", strings.NewReader(`{"token":"`+verificationToken+`"}`))
 	verifyRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(verifyResponse, verifyRequest)
 	if verifyResponse.Code != http.StatusOK {
@@ -5205,7 +5053,7 @@ func TestHTTPPasswordChallengesQueueEmailWithoutReturningTokens(testingHandle *t
 	}
 
 	resetResponse := httptest.NewRecorder()
-	resetRequest := newHTTPSRequest(http.MethodPost, "/auth/password/reset/start", strings.NewReader(`{"email":"new@example.com"}`))
+	resetRequest := httptest.NewRequest(http.MethodPost, "/auth/password/reset/start", strings.NewReader(`{"email":"new@example.com"}`))
 	resetRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resetResponse, resetRequest)
 	emailSender.WaitRequests(testingHandle, 2)
@@ -5216,7 +5064,7 @@ func TestHTTPPasswordChallengesQueueEmailWithoutReturningTokens(testingHandle *t
 	challengeTokenFromDeliveryURL(testingHandle, emailSender.Snapshot()[1], EmailChallengeKindPasswordReset)
 
 	linkResponse := httptest.NewRecorder()
-	linkRequest := newHTTPSRequest(http.MethodPost, "/auth/account/password/link/start", strings.NewReader(`{"email":"linked@example.com","password":"another correct horse battery staple"}`))
+	linkRequest := httptest.NewRequest(http.MethodPost, "/auth/account/password/link/start", strings.NewReader(`{"email":"linked@example.com","password":"another correct horse battery staple"}`))
 	linkRequest.Header.Set("Content-Type", "application/json")
 	for _, responseCookie := range verifyResponse.Result().Cookies() {
 		linkRequest.AddCookie(responseCookie)
@@ -5247,13 +5095,13 @@ func TestHTTPPasswordChallengeDeliveryFailuresCancelTokens(testingHandle *testin
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, accountStore, dispatcher, emailSender, nil)
 
 	signupResponse := httptest.NewRecorder()
-	signupRequest := newHTTPSRequest(http.MethodPost, "/auth/password/signup", strings.NewReader(`{"email":"new@example.com","password":"correct horse battery staple"}`))
+	signupRequest := httptest.NewRequest(http.MethodPost, "/auth/password/signup", strings.NewReader(`{"email":"new@example.com","password":"correct horse battery staple"}`))
 	signupRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(signupResponse, signupRequest)
 	verificationToken := challengeTokenFromDeliveryURL(testingHandle, emailSender.Snapshot()[0], EmailChallengeKindVerification)
 
 	verifyResponse := httptest.NewRecorder()
-	verifyRequest := newHTTPSRequest(http.MethodPost, "/auth/password/verify-email", strings.NewReader(`{"token":"`+verificationToken+`"}`))
+	verifyRequest := httptest.NewRequest(http.MethodPost, "/auth/password/verify-email", strings.NewReader(`{"token":"`+verificationToken+`"}`))
 	verifyRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(verifyResponse, verifyRequest)
 	if verifyResponse.Code != http.StatusOK {
@@ -5262,7 +5110,7 @@ func TestHTTPPasswordChallengeDeliveryFailuresCancelTokens(testingHandle *testin
 
 	emailSender.SetError(errors.New("notification unavailable"))
 	resetResponse := httptest.NewRecorder()
-	resetRequest := newHTTPSRequest(http.MethodPost, "/auth/password/reset/start", strings.NewReader(`{"email":"new@example.com"}`))
+	resetRequest := httptest.NewRequest(http.MethodPost, "/auth/password/reset/start", strings.NewReader(`{"email":"new@example.com"}`))
 	resetRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resetResponse, resetRequest)
 	emailSender.WaitRequests(testingHandle, 2)
@@ -5272,13 +5120,13 @@ func TestHTTPPasswordChallengeDeliveryFailuresCancelTokens(testingHandle *testin
 	}
 	resetToken := challengeTokenFromDeliveryURL(testingHandle, emailSender.Snapshot()[1], EmailChallengeKindPasswordReset)
 	resetCompleteResponse := httptest.NewRecorder()
-	resetCompleteRequest := newHTTPSRequest(http.MethodPost, "/auth/password/reset/complete", strings.NewReader(`{"token":"`+resetToken+`","password":"replacement correct horse battery staple"}`))
+	resetCompleteRequest := httptest.NewRequest(http.MethodPost, "/auth/password/reset/complete", strings.NewReader(`{"token":"`+resetToken+`","password":"replacement correct horse battery staple"}`))
 	resetCompleteRequest.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resetCompleteResponse, resetCompleteRequest)
 	assertJSONErrorResponse(testingHandle, resetCompleteResponse.Result(), http.StatusUnauthorized, errorAccountChallengeInvalid)
 
 	linkResponse := httptest.NewRecorder()
-	linkRequest := newHTTPSRequest(http.MethodPost, "/auth/account/password/link/start", strings.NewReader(`{"email":"linked@example.com","password":"another correct horse battery staple"}`))
+	linkRequest := httptest.NewRequest(http.MethodPost, "/auth/account/password/link/start", strings.NewReader(`{"email":"linked@example.com","password":"another correct horse battery staple"}`))
 	linkRequest.Header.Set("Content-Type", "application/json")
 	for _, responseCookie := range verifyResponse.Result().Cookies() {
 		linkRequest.AddCookie(responseCookie)
@@ -5287,7 +5135,7 @@ func TestHTTPPasswordChallengeDeliveryFailuresCancelTokens(testingHandle *testin
 	assertJSONErrorResponse(testingHandle, linkResponse.Result(), http.StatusBadGateway, errorEmailChallengeDeliveryFailed)
 	linkToken := challengeTokenFromDeliveryURL(testingHandle, emailSender.Snapshot()[2], EmailChallengeKindPasswordLink)
 	linkVerifyResponse := httptest.NewRecorder()
-	linkVerifyRequest := newHTTPSRequest(http.MethodPost, "/auth/account/password/link/verify", strings.NewReader(`{"token":"`+linkToken+`"}`))
+	linkVerifyRequest := httptest.NewRequest(http.MethodPost, "/auth/account/password/link/verify", strings.NewReader(`{"token":"`+linkToken+`"}`))
 	linkVerifyRequest.Header.Set("Content-Type", "application/json")
 	for _, responseCookie := range verifyResponse.Result().Cookies() {
 		linkVerifyRequest.AddCookie(responseCookie)

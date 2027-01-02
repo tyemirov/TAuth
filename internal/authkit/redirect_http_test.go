@@ -28,7 +28,7 @@ func redirectHTTP(t *testing.T, router http.Handler, target, origin, form string
 	if form != "" {
 		method = http.MethodPost
 	}
-	req := newHTTPSRequest(method, target, strings.NewReader(form))
+	req := httptest.NewRequest(method, target, strings.NewReader(form))
 	if form != "" {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
@@ -119,11 +119,9 @@ func TestAppleRedirectBoundaries(t *testing.T) {
 	}
 	query, cookie := redirectStart(t, router, "apple")
 	form := url.Values{"state": {query.Get("state")}, "error": {"access_denied"}}.Encode()
-	for _, target := range []string{"https://other.example" + AppleCallbackPath, "http://api.example.com" + AppleCallbackPath} {
-		response := redirectHTTP(t, router, target, "https://appleid.apple.com", form, cookie)
-		if response.StatusCode < 400 || response.Header.Get("Location") != "" {
-			t.Fatal("different Apple callback host or insecure request redirected")
-		}
+	response = redirectHTTP(t, router, "https://other.example"+AppleCallbackPath, "https://appleid.apple.com", form, cookie)
+	if response.StatusCode < 400 || response.Header.Get("Location") != "" {
+		t.Fatal("a different Apple callback host redirected")
 	}
 	changed := config
 	changed.AppleOAuth.ClientID = "other-service"
@@ -143,14 +141,10 @@ func TestAppleRedirectStartHost(t *testing.T) {
 	router, registry := newAppleRedirectFixture(t)
 	config := registry.DefaultConfig()
 	registry.configs[config.TenantID] = config
-	for _, origin := range []string{"https://other.example.com", "http://api.example.com"} {
-		t.Run(origin, func(t *testing.T) {
-			start := origin + "/auth/apple/start?tenant_id=tenant-test&return_to=" + url.QueryEscape(redirectDestination)
-			response := redirectHTTP(t, router, start, redirectOrigin, "")
-			if response.StatusCode != http.StatusBadRequest || response.Header.Get("Location") != "" || len(response.Cookies()) != 0 {
-				t.Fatal("Apple started a redirect outside its configured HTTPS callback host")
-			}
-		})
+	start := "https://other.example.com/auth/apple/start?tenant_id=tenant-test&return_to=" + url.QueryEscape(redirectDestination)
+	response := redirectHTTP(t, router, start, redirectOrigin, "")
+	if response.StatusCode != http.StatusBadRequest || response.Header.Get("Location") != "" || len(response.Cookies()) != 0 {
+		t.Fatal("Apple started a redirect outside its configured callback host")
 	}
 }
 

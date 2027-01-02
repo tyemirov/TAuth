@@ -18,7 +18,6 @@ import (
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/tenants"
-	"github.com/tyemirov/tauth/internal/transportsecurity"
 	"github.com/tyemirov/tauth/pkg/oauthvalidator"
 )
 
@@ -51,7 +50,6 @@ type BrowserSessions interface {
 // Server implements one OAuth 2.1 authorization issuer across tenant resources.
 type Server struct {
 	config           appconfig.OAuthServerConfig
-	transportPolicy  transportsecurity.Policy
 	registry         Registry
 	store            Store
 	signer           *Signer
@@ -63,7 +61,6 @@ type Server struct {
 // NewServer constructs the authorization server from validated dependencies.
 func NewServer(
 	config appconfig.OAuthServerConfig,
-	transportPolicy transportsecurity.Policy,
 	registry Registry,
 	store Store,
 	signer *Signer,
@@ -74,7 +71,7 @@ func NewServer(
 		return nil, fmt.Errorf("oauth.server.invalid_dependencies")
 	}
 	return &Server{
-		config: config, transportPolicy: transportPolicy, registry: registry, store: store, signer: signer,
+		config: config, registry: registry, store: store, signer: signer,
 		metadataResolver: metadataResolver, browserSessions: browserSessions,
 		now: func() time.Time { return time.Now().UTC() },
 	}, nil
@@ -102,17 +99,7 @@ func (server *Server) Mount(router gin.IRouter) error {
 		if route.address == "" {
 			return fmt.Errorf("oauth.server.invalid_endpoint_path")
 		}
-		handler := route.handler
-		if route.address != authorizationServerMetadataPath && route.address != endpointPath(server.config.JWKSURI()) {
-			handler = func(response http.ResponseWriter, request *http.Request) {
-				if !server.transportPolicy.IsHTTPS(request) {
-					writeOAuthError(response, http.StatusBadRequest, "https_required")
-					return
-				}
-				route.handler(response, request)
-			}
-		}
-		router.Handle(route.method, route.address, gin.WrapF(handler))
+		router.Handle(route.method, route.address, gin.WrapF(route.handler))
 	}
 	return nil
 }

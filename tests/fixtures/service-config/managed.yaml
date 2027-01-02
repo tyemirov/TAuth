@@ -1,9 +1,6 @@
 server:
     tenant_encryption_key: ${TAUTH_TENANT_ENCRYPTION_KEY}
     listen_addr: :8080
-    trusted_proxy_hosts:
-        - ${TAUTH_TRUSTED_PROXY_HOSTS}
-    trusted_proxy_lookup_timeout: ${TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT}
     database_url: sqlite:///data/tauth.db
     enable_cors: true
     cors_allowed_origins:

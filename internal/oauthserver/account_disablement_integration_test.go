@@ -136,7 +136,7 @@ func newAccountOAuthFixture(t *testing.T, storage string) accountOAuthFixture {
 	}
 	nonces := authkit.NewMemoryNonceStore(time.Minute)
 	sessions := authkit.NewOAuthBrowserSessions(registry, users, refresh, nonces, accounts)
-	server, err := NewServer(config.OAuthServer(), config.TransportPolicy(), oauthRegistry, store, signer, publishedMetadataResolver(config), sessions)
+	server, err := NewServer(config.OAuthServer(), oauthRegistry, store, signer, publishedMetadataResolver(config), sessions)
 	if err != nil {
 		t.Fatal(err)
 	}

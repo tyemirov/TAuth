@@ -14,8 +14,6 @@ server:
   listen_addr: ":8080"
   database_url: "${TAUTH_DATABASE_URL}"
   tenant_encryption_key: "${TAUTH_TENANT_ENCRYPTION_KEY}"
-  trusted_proxy_hosts: ["caddy"]
-  trusted_proxy_lookup_timeout: "1s"
   enable_cors: true
   cors_allowed_origins: ["https://console.example.com"]
   enable_tenant_header_override: true
@@ -58,7 +56,7 @@ The service operator owns the Pingwin endpoint. Tenants supply only their Pingwi
 
 ### Cookie and provider settings
 
-Use HTTPS at the service or its reverse proxy for production credential routes.
+Terminate HTTPS in the reverse proxy and keep the service port private. See [HTTPS](deployment.md#https).
 Each tenant defines its cookie domain.
 A shared domain such as `.example.com` permits cookies across matching subdomains.
 
@@ -94,8 +92,7 @@ See the [application subject contract](application-subjects.md).
 
 ### Cookie modes
 
-TAuth accepts credentials over HTTPS only, and every cookie uses `Secure`.
-No setting changes this rule for a loopback host.
+TAuth assumes HTTPS, and every cookie uses `Secure`, also for a loopback host.
 
 A service with CORS selects `SameSite=None`.
 A service without CORS selects `SameSite=Strict`.

@@ -101,7 +101,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	store := NewMemoryStore()
 	nonces := authkit.NewMemoryNonceStore(5 * time.Minute)
 	oauthHandler, handlerErr := NewServer(
-		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, publishedMetadataResolver(appConfig),
+		appConfig.OAuthServer(), registry, store, signer, publishedMetadataResolver(appConfig),
 		authkit.NewOAuthBrowserSessions(tenantRegistry, users, refreshSessions, nonces, passwords),
 	)
 	if handlerErr != nil {
@@ -688,7 +688,7 @@ func TestSecurityOAuthPasswordSharesJSONBudget(t *testing.T) {
 	store := NewMemoryStore()
 	nonces := authkit.NewMemoryNonceStore(5 * time.Minute)
 	oauthHandler, handlerErr := NewServer(
-		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, publishedMetadataResolver(appConfig),
+		appConfig.OAuthServer(), registry, store, signer, publishedMetadataResolver(appConfig),
 		authkit.NewOAuthBrowserSessions(tenantRegistry, users, refreshSessions, nonces, passwords),
 	)
 	if handlerErr != nil {

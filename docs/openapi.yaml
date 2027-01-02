@@ -2282,7 +2282,7 @@ components:
             properties:
               error:
                 type: string
-                enum: [invalid_request, google_login_not_configured, invalid_callback_origin, invalid_return_to, invalid_origin, https_required, invalid_state, store_failure]
+                enum: [invalid_request, google_login_not_configured, invalid_callback_origin, invalid_return_to, invalid_origin, invalid_state, store_failure]
     GitHubFailure:
       description: A stable GitHub login error without provider credentials or response bodies.
       content:
@@ -2882,7 +2882,6 @@ components:
             - invalid_request
             - missing_tenant
             - github_login_not_configured
-            - https_required
             - invalid_origin
             - invalid_return_to
             - invalid_state

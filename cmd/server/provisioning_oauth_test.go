@@ -28,8 +28,6 @@ type llmProxyProvisioning struct {
 // withLLMProxyProvisioning runs the service with the published client metadata responses.
 func withLLMProxyProvisioning(t *testing.T, scenario func(*llmProxyProvisioning)) {
 	t.Helper()
-	t.Setenv("TAUTH_TRUSTED_PROXY_HOSTS", "")
-	t.Setenv("TAUTH_TRUSTED_PROXY_LOOKUP_TIMEOUT", "")
 	t.Setenv("TAUTH_PINGWIN_ADDRESS", testconfig.EmailDelivery.ServerAddress)
 	t.Setenv("TAUTH_PINGWIN_KEY_SETUP_URL", managementKeySetupURL)
 	previous := buildClientMetadataResolver

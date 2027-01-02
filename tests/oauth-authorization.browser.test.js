@@ -58,7 +58,7 @@ if (!puppeteer) {
     const proxy = await startHTTPSProxy(port);
     testingHandle.after(() => proxy.close());
     const issuer = proxy.origin;
-    // Requests outside the browser reach the service as the trusted HTTPS proxy does.
+    // Requests outside the browser skip the proxy, because TAuth does not inspect the protocol.
     const service = `http://127.0.0.1:${port}`;
     const resource = "https://llm-proxy-api.mprlab.com/mcp";
     let callbackOrigin = issuer;
@@ -296,7 +296,7 @@ if (!puppeteer) {
 
     const tokenResponse = await fetch(`${service}/oauth/token`, {
       method: "POST",
-      headers: { "X-Forwarded-Proto": "https", "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code,
@@ -337,7 +337,7 @@ if (!puppeteer) {
     assert.match(await page.$eval('[role="alert"]', (node) => node.textContent), /Authentication was not accepted/);
     const delayedLoginResponse = await fetch(`${service}/oauth/login`, {
       method: "POST",
-      headers: { "X-Forwarded-Proto": "https", "Content-Type": "application/x-www-form-urlencoded", Origin: issuer },
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: issuer },
       body: new URLSearchParams({
         request: new URL(page.url()).searchParams.get("request") || "",
         provider: "password",
@@ -372,7 +372,7 @@ if (!puppeteer) {
     }
     const freshTokenResponse = await fetch(`${service}/oauth/token`, {
       method: "POST",
-      headers: { "X-Forwarded-Proto": "https", "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code: freshCallback.searchParams.get("code"),
@@ -385,7 +385,7 @@ if (!puppeteer) {
 
     const revokeResponse = await fetch(`${service}/oauth/revoke`, {
       method: "POST",
-      headers: { "X-Forwarded-Proto": "https", "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: tokens.refresh_token, client_id: "browser-test-client" }),
     });
     assert.equal(revokeResponse.status, 200);
@@ -403,7 +403,6 @@ if (!puppeteer) {
 function oauthConfig({ issuer, port, resource, redirectUri, keyBase64 }) {
   return `server:
   listen_addr: "127.0.0.1:${port}"
-  trusted_proxy_cidrs: ["127.0.0.1/32"]
   database_url: ""
 oauth:
   enabled: true

@@ -2,9 +2,6 @@ admin:
   emails: [temirov@gmail.com, vtyemirov@gmail.com]
 server:
   listen_addr: ":8080"
-  # The edge terminates HTTPS and is the only published container.
-  trusted_proxy_hosts: ["edge"]
-  trusted_proxy_lookup_timeout: "1s"
   database_url: "sqlite:///data/tauth.db"
   tenant_encryption_key: "${TAUTH_TENANT_ENCRYPTION_KEY}"
   enable_cors: true

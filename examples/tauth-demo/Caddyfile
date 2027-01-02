@@ -1,5 +1,4 @@
 # HTTPS edge of the tauth-demo example. Caddy issues the certificates from its own local authority.
-# Set TAUTH_TRUSTED_PROXY_CIDRS to the Compose network of this stack.
 {
 	auto_https disable_redirects
 	skip_install_trust

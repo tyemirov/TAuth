@@ -86,18 +86,3 @@ func RequireActiveAccountSession(registry TenantRegistry, accountStore AccountMa
 		contextGin.Next()
 	}
 }
-
-// RequireCredentialTransport rejects insecure requests before credential parsing and effects.
-func RequireCredentialTransport(registry TenantRegistry) gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		if strings.HasSuffix(ctx.FullPath(), "/native/config") {
-			ctx.Next()
-			return
-		}
-		if registry.DefaultConfig().TransportPolicy.IsHTTPS(ctx.Request) {
-			ctx.Next()
-			return
-		}
-		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "https_required"})
-	}
-}

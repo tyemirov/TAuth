@@ -324,7 +324,7 @@ func MountAuthRoutesWithPassword(router gin.IRouter, registry TenantRegistry, us
 
 func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStore, refreshTokens RefreshTokenStore, nonces NonceStore, accountStore AccountManagementStore, passwordCredentials PasswordCredentialStore, resetDispatcher *PasswordResetDispatcher, emailChallengeSender EmailChallengeSender, oauthGrants OAuthGrantRevoker, providers ...AccountProviderRevoker) {
 	mountPasswordInvitationPreviews(router, registry, accountStore)
-	router = router.Group("", RequireCredentialTransport(registry), boundedAuthBody)
+	router = router.Group("", boundedAuthBody)
 	clock := configuredClock
 	if clock == nil {
 		clock = NewSystemClock()
@@ -601,7 +601,7 @@ func mountAuthRoutes(router gin.IRouter, registry TenantRegistry, users UserStor
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": errorAndroidRedirectURIInvalid})
 			return
 		}
-		if (returnTo != "" || android.requested()) && (!config.TransportPolicy.IsHTTPS(contextGin.Request) || loginURLOrigin(config.AppleOAuth.RedirectURI) != "https://"+contextGin.Request.Host) {
+		if (returnTo != "" || android.requested()) && loginURLOrigin(config.AppleOAuth.RedirectURI) != "https://"+contextGin.Request.Host {
 			recordMetric(metricAuthLoginFailure)
 			contextGin.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_callback_origin"})
 			return

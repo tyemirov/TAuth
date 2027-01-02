@@ -203,7 +203,7 @@ func validateConfiguration(input configurationInput) error {
 			return err
 		}
 	}
-	// The customer API forwards credentials to TAuth, which accepts them over HTTPS only.
+	// Browsers return the Secure TAuth cookies to an HTTPS customer API only.
 	if input.APIBaseURL != "" && !strings.HasPrefix(input.APIBaseURL, "https://") {
 		return failure(422, "api_base_url_https_required")
 	}
