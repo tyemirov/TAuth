@@ -103,6 +103,9 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	next := projection.Tenant
 	next.PasswordAuth.Policy = currentFile.PasswordAuth.Policy
 	next.SignInPolicy = currentFile.SignInPolicy
+	if !projection.AllowedUsersDeclared {
+		next.AllowedUsers = currentFile.AllowedUsers
+	}
 	if tenant.ActiveRevision != nil {
 		active, _, err := store.configuration(ctx.Request.Context(), tenant.ID, *tenant.ActiveRevision)
 		if err != nil {

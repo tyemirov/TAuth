@@ -55,6 +55,7 @@ type tenantSettings struct {
 	ID                  string                     `json:"id"`
 	DisplayName         string                     `json:"display_name"`
 	Origins             []string                   `json:"origins"`
+	AllowedUsers        allowedUsersResource       `json:"allowed_users,omitzero"`
 	GoogleWebClientID   *resourceReference         `json:"google_web_client_id"`
 	GoogleNativeClients []nativeClientResource     `json:"google_native_clients,omitempty"`
 	GitHubOAuth         *githubOAuthResource       `json:"github_oauth,omitempty"`
@@ -64,6 +65,18 @@ type tenantSettings struct {
 	JWTSigningKey       resourceReference          `json:"jwt_signing_key"`
 	Cookie              cookieSettings             `json:"cookie"`
 	OAuth               *tenantOAuth               `json:"oauth,omitempty"`
+}
+
+// allowedUsersResource separates an omitted list, which keeps the stored restriction, from a declared value.
+// A declared null permits all emails, and a declared empty list denies all logins.
+type allowedUsersResource struct {
+	declared bool
+	emails   *[]string
+}
+
+func (resource *allowedUsersResource) UnmarshalJSON(data []byte) error {
+	resource.declared = true
+	return json.Unmarshal(data, &resource.emails)
 }
 
 type resourceReference struct {
@@ -209,9 +222,12 @@ type tenantOAuthGrant struct {
 }
 
 type nativeTenant struct {
+	allowedUsersDeclared bool
+
 	ID                  string                   `yaml:"id"`
 	DisplayName         string                   `yaml:"display_name"`
 	TenantOrigins       []string                 `yaml:"tenant_origins"`
+	AllowedUsers        *[]string                `yaml:"allowed_users,omitempty"`
 	GoogleWebClientID   string                   `yaml:"google_web_client_id"`
 	GoogleNativeClients []nativeGoogleClient     `yaml:"google_native_clients,omitempty"`
 	GitHubOAuth         *nativeGitHubOAuth       `yaml:"github_oauth,omitempty"`
@@ -316,9 +332,12 @@ func buildTenant(item contribution) (nativeTenant, error) {
 		})
 	}
 	tenant := nativeTenant{
+		allowedUsersDeclared: resource.Tenant.AllowedUsers.declared,
+
 		ID:                  resource.Tenant.ID,
 		DisplayName:         resource.Tenant.DisplayName,
 		TenantOrigins:       resource.Tenant.Origins,
+		AllowedUsers:        resource.Tenant.AllowedUsers.emails,
 		GoogleWebClientID:   googleWebClientID,
 		GoogleNativeClients: nativeClients,
 		JWTSigningKey:       jwtSigningKey,
@@ -437,6 +456,9 @@ type ProvisioningConfiguration struct {
 	Owner          string
 	ContributionID string
 	Tenant         tenants.FileTenant
+	// AllowedUsersDeclared reports whether the contribution sets Tenant.AllowedUsers.
+	// Otherwise the stored sign-in restriction stays in effect.
+	AllowedUsersDeclared bool
 }
 
 // ResolveContribution projects literal resolved outputs without environment expansion.
@@ -463,5 +485,5 @@ func ResolveContribution(payload json.RawMessage) (ProvisioningConfiguration, er
 	if _, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{file}}); err != nil {
 		return ProvisioningConfiguration{}, err
 	}
-	return ProvisioningConfiguration{Owner: item.Owner, ContributionID: item.ID, Tenant: file}, nil
+	return ProvisioningConfiguration{Owner: item.Owner, ContributionID: item.ID, Tenant: file, AllowedUsersDeclared: native.allowedUsersDeclared}, nil
 }

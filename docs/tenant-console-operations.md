@@ -443,6 +443,7 @@ In a contribution, `account_management.return_challenge_tokens` can be omitted o
 The API rejects `true`, `null`, and other value types.
 The field has no native configuration or runtime representation. Challenge tokens remain available only through email delivery.
 Activation uses the shared management activation service without a DNS ownership prerequisite.
+Provisioning writes keep the stored `allowed_users` list unless the contribution [sets the field](service-configuration.md#provisioning-contributions).
 An identical generation and contribution retain the configuration revision.
 A changed contribution at the same generation fails. A console edit causes a revision conflict.
 A provisioning client cannot overwrite that edit or reactivate a suspended tenant.
