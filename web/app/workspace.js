@@ -4,6 +4,7 @@ import "./invitations-view.js";
 import { describe, showNeed, undescribe } from "./need.js";
 import { providerState, saveProviderEdits } from "./provider-settings.js";
 import {
+  allowedUsersSummary,
   cleanOrigin,
   configurationNeed,
   durationSeconds,
@@ -122,6 +123,8 @@ const configurationMessages = Object.freeze({
     "Allow at least one sign-in method. Use Pause authentication to stop all sign-ins.",
   "management.oauth_sign_in_provider_required":
     "Allow Google web, email and password, or GitHub sign-in for the OAuth authorization page.",
+  "management.allowed_users_invalid":
+    "Enter one complete email address per line under Allowed users.",
   "management.configuration_draft_conflict":
     "Activate the pending provider configuration before changing these settings.",
   "management.configuration_provisioning_pending":
@@ -268,6 +271,7 @@ function showError(error) {
         "password-minimum-length",
         "configuration",
       ],
+      "management.allowed_users_invalid": ["allowed-users", "configuration"],
       "management.origin_invalid": ["frontend-origins", "configuration"],
       "management.name_invalid": ["new-name", ""],
     };
@@ -358,6 +362,10 @@ function paintSwitches() {
       .filter(Boolean)
       .join(" ");
   }
+  el("allowed-users-status").textContent = allowedUsersSummary(
+    values.allowed_users,
+  );
+  el("allowed-users-list").hidden = !values.allowed_users;
   // The owner can be using the checkbox, so it locks after the focus leaves.
   const checkbox = input("local-development");
   const localNeed =
@@ -1056,6 +1064,25 @@ const readOrigins = (id) => [
 function showOrigins(id, origins) {
   if (!same(readOrigins(id), origins)) input(id).value = origins.join("\n");
 }
+/** Reads each allowed email as TAuth stores it, or null when all emails can sign in. */
+function readAllowedUsers() {
+  if (!input("restrict-users").checked) return null;
+  const emails = input("allowed-users")
+    .value.split("\n")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  return [...new Set(emails)];
+}
+/**
+ * Shows the allowed emails. The text stays when the restriction turns off, so
+ * the owner can turn it on again with the same list.
+ * @param {string[]|null} emails
+ */
+function showAllowedUsers(emails) {
+  input("restrict-users").checked = emails !== null;
+  if (emails && !same(readAllowedUsers(), emails))
+    input("allowed-users").value = emails.join("\n");
+}
 /** @param {import('./client.js').ConfigurationInput} value */
 function writeConfiguration(value) {
   input("google-client").value = value.google_web_client_id;
@@ -1074,6 +1101,7 @@ function writeConfiguration(value) {
     value.password_policy.require_character_mix;
   for (const method of SIGN_IN_METHODS)
     input(`${method}-sign-in`).checked = value[`${method}_sign_in`];
+  showAllowedUsers(value.allowed_users);
   configurationSnapshot = readConfiguration();
 }
 function readConfiguration() {
@@ -1092,6 +1120,7 @@ function readConfiguration() {
       minimum_length: minimum.validity.badInput ? NaN : Number(minimum.value),
       require_character_mix: input("password-character-mix").checked,
     },
+    allowed_users: readAllowedUsers(),
   };
 }
 /** @param {unknown} a @param {unknown} b */
