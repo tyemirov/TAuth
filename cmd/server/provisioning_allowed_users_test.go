@@ -32,44 +32,77 @@ type oauthBrowser struct {
 	session []*http.Cookie
 }
 
-// TestConsoleProvisioningAllowedUsers changes the sign-in restriction of one tenant through contributions
-// and signs in two users on the OAuth login page after each activation.
-func TestConsoleProvisioningAllowedUsers(t *testing.T) {
+// allowUsers saves the allowed users in the owner configuration.
+func (tenant *llmProxyProvisioning) allowUsers(emails any) {
+	tenant.t.Helper()
+	saved, headers := tenant.owner.request("GET", tenant.path+"/configuration", nil, 200)
+	body := passwordPolicyConfigurationInput(saved)
+	body["allowed_users"] = emails
+	tenant.owner.request("PUT", tenant.path+"/configuration", body, 200, "If-Match", headers.Get("ETag"))
+}
+
+// TestConsoleProvisioningKeepsAllowedUsers saves each list as the owner and signs in two users on the
+// OAuth login page before and after the next contribution.
+func TestConsoleProvisioningKeepsAllowedUsers(t *testing.T) {
 	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
-		settings := tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)
 		ownerEmail := allowedOwnerSubject + "@example.com"
+		tenant.activate(tenant.save(1, testsupport.LLMProxyMCPResource))
 		for index, step := range []struct {
 			name         string
-			change       func()
+			emails       any
 			stored       []string
 			ownerAllowed bool
 			otherAllowed bool
 		}{
-			{"absent on a new tenant", func() {}, nil, true, true},
-			{"listed", func() { settings["allowed_users"] = []string{"Mailbox-Owner@Example.com"} }, []string{"Mailbox-Owner@Example.com"}, true, false},
-			{"absent keeps the list", func() { delete(settings, "allowed_users") }, []string{"Mailbox-Owner@Example.com"}, true, false},
-			{"empty", func() { settings["allowed_users"] = []string{} }, []string{}, false, false},
-			{"listed again", func() { settings["allowed_users"] = []string{ownerEmail} }, []string{ownerEmail}, true, false},
-			{"null removes the list", func() { settings["allowed_users"] = nil }, nil, true, true},
+			{"listed", []string{ownerEmail}, []string{ownerEmail}, true, false},
+			{"empty", []string{}, []string{}, false, false},
+			{"no list", nil, nil, true, true},
 		} {
-			step.change()
-			tenant.activate(tenant.save(index+1, testsupport.LLMProxyMCPResource))
-			if stored := providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant).AllowedUsers; !reflect.DeepEqual(stored, step.stored) {
-				t.Fatalf("%s: stored allowed users = %#v, want %#v", step.name, stored, step.stored)
+			check := func(stage string) {
+				t.Helper()
+				if stored := providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant).AllowedUsers; !reflect.DeepEqual(stored, step.stored) {
+					t.Fatalf("%s, %s: stored allowed users = %#v, want %#v", step.name, stage, stored, step.stored)
+				}
+				if accepted := tenant.oauthGoogleLogin(allowedOwnerSubject); accepted != step.ownerAllowed {
+					t.Fatalf("%s, %s: owner sign-in accepted = %t, want %t", step.name, stage, accepted, step.ownerAllowed)
+				}
+				if accepted := tenant.oauthGoogleLogin(otherUserSubject); accepted != step.otherAllowed {
+					t.Fatalf("%s, %s: other user sign-in accepted = %t, want %t", step.name, stage, accepted, step.otherAllowed)
+				}
 			}
-			if accepted := tenant.oauthGoogleLogin(allowedOwnerSubject); accepted != step.ownerAllowed {
-				t.Fatalf("%s: owner sign-in accepted = %t, want %t", step.name, accepted, step.ownerAllowed)
-			}
-			if accepted := tenant.oauthGoogleLogin(otherUserSubject); accepted != step.otherAllowed {
-				t.Fatalf("%s: other user sign-in accepted = %t, want %t", step.name, accepted, step.otherAllowed)
-			}
+			tenant.allowUsers(step.emails)
+			check("owner edit")
+			tenant.activate(tenant.save(index+2, testsupport.LLMProxyMCPResource))
+			check("next contribution")
 		}
 	})
 }
 
-// TestConsoleProvisioningEndsExistingAccess activates a list after two users signed in and authorized a client.
+// TestConsoleProvisioningRejectsAllowedUsers verifies that only the owner configuration can set the list.
+func TestConsoleProvisioningRejectsAllowedUsers(t *testing.T) {
+	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
+		tenant.activate(tenant.save(1, testsupport.LLMProxyMCPResource))
+		tenant.allowUsers([]string{allowedOwnerSubject + "@example.com"})
+		settings := tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)
+		for _, emails := range []any{[]string{otherUserSubject + "@example.com"}, []string{}, nil} {
+			settings["allowed_users"] = emails
+			_, current := tenant.request("GET", tenant.path+"/configuration", nil, 200, tenant.auth...)
+			failure, _ := tenant.request("PUT", tenant.path+"/configuration", map[string]any{
+				"provisioning": map[string]any{"generation": 2, "contribution": tenant.contribution},
+			}, http.StatusUnprocessableEntity, append(tenant.auth, "If-Match", current.Get("ETag"))...)
+			if failure["code"] != "management.contribution_invalid" {
+				t.Fatalf("allowed users %v: code = %v", emails, failure["code"])
+			}
+		}
+		if !tenant.oauthGoogleLogin(allowedOwnerSubject) || tenant.oauthGoogleLogin(otherUserSubject) {
+			t.Fatal("a refused contribution changed the allowed users")
+		}
+	})
+}
+
+// TestConsoleAllowedUsersEndExistingAccess saves a list after two users signed in and authorized a client.
 // The listed user keeps all access. The other user loses it although no credential has expired.
-func TestConsoleProvisioningEndsExistingAccess(t *testing.T) {
+func TestConsoleAllowedUsersEndExistingAccess(t *testing.T) {
 	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
 		tenant.activate(tenant.save(1, testsupport.LLMProxyMCPResource))
 		type access struct {
@@ -97,9 +130,7 @@ func TestConsoleProvisioningEndsExistingAccess(t *testing.T) {
 			}
 			existing[subject] = user
 		}
-		settings := tenant.contribution["desired"].(map[string]any)["tenant"].(map[string]any)
-		settings["allowed_users"] = []string{allowedOwnerSubject + "@example.com"}
-		tenant.activate(tenant.save(2, testsupport.LLMProxyMCPResource))
+		tenant.allowUsers([]string{allowedOwnerSubject + "@example.com"})
 
 		for subject, allowed := range map[string]bool{allowedOwnerSubject: true, otherUserSubject: false} {
 			user := existing[subject]

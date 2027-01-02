@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/tyemirov/tauth/internal/controlplane"
-	"github.com/tyemirov/tauth/internal/testsupport"
 )
 
 // TestConsoleAllowedUsersHTTP changes the sign-in restriction through the owner configuration.
@@ -55,27 +54,5 @@ func TestConsoleAllowedUsersHTTP(t *testing.T) {
 				t.Fatalf("%s: active allowed users = %#v, want %#v", step.name, active, step.stored)
 			}
 		}
-	})
-}
-
-// TestConsoleAllowedUsersKeepProvisioning verifies that an owner edit restricts sign-in and that the
-// next contribution without the field keeps it.
-func TestConsoleAllowedUsersKeepProvisioning(t *testing.T) {
-	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
-		tenant.activate(tenant.save(1, testsupport.LLMProxyMCPResource))
-		owner := tenant.owner
-		saved, headers := owner.request("GET", tenant.path+"/configuration", nil, 200)
-		body := passwordPolicyConfigurationInput(saved)
-		body["allowed_users"] = []string{allowedOwnerSubject + "@example.com"}
-		owner.request("PUT", tenant.path+"/configuration", body, 200, "If-Match", headers.Get("ETag"))
-		check := func(stage string) {
-			t.Helper()
-			if !tenant.oauthGoogleLogin(allowedOwnerSubject) || tenant.oauthGoogleLogin(otherUserSubject) {
-				t.Fatalf("%s: only the listed user must sign in", stage)
-			}
-		}
-		check("owner edit")
-		tenant.activate(tenant.save(2, testsupport.LLMProxyMCPResource))
-		check("next contribution")
 	})
 }
