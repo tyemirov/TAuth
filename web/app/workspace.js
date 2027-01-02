@@ -362,8 +362,9 @@ function paintSwitches() {
       .filter(Boolean)
       .join(" ");
   }
+  // An unsaved list restricts nobody, so the title shows the stored list.
   el("allowed-users-status").textContent = allowedUsersSummary(
-    values.allowed_users,
+    selected.config.allowed_users,
   );
   el("allowed-users-list").hidden = !values.allowed_users;
   // The owner can be using the checkbox, so it locks after the focus leaves.
@@ -417,9 +418,26 @@ function saveSoon() {
   form.setAttribute("aria-busy", "true");
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(
-    () => void persistConfiguration(),
+    () => void saveAutomatically(),
     AUTO_SAVE_DELAY,
   );
+}
+/**
+ * Saves the Configuration edits, except while the owner types the allowed
+ * users. TAuth applies a saved list to signed-in users immediately, so a partial
+ * list would end the access of the users who are not listed yet.
+ */
+async function saveAutomatically() {
+  const typingList =
+    configurationFields.has("allowed_users") &&
+    document.activeElement === input("allowed-users");
+  if (!typingList) {
+    await persistConfiguration();
+    return;
+  }
+  if (!selected || !editBase || busy || saveBlock) return;
+  const need = neededBy(readConfiguration());
+  if (need) holdConfiguration(need);
 }
 /** Opens the field that keeps the Configuration edits from saving. */
 function showHeldField() {
@@ -1241,7 +1259,7 @@ async function persistConfiguration() {
         pending(false);
         if (editBase && !saveBlock)
           saveTimer = window.setTimeout(
-            () => void persistConfiguration(),
+            () => void saveAutomatically(),
             edits !== editVersion ? AUTO_SAVE_DELAY : RETRY_DELAY,
           );
       }
@@ -1275,6 +1293,9 @@ for (const id of ["frontend-origins", "api-base"])
   input(id).addEventListener("blur", () => {
     input(id).value = readOrigins(id).join("\n");
   });
+input("allowed-users").addEventListener("blur", () => {
+  if (editBase && !saveBlock) saveSoon();
+});
 input("local-development").addEventListener("blur", () => {
   // The browser moves the focus after this event.
   setTimeout(paintSwitches);
@@ -1478,7 +1499,7 @@ async function synchronize() {
     if (editBase) {
       if (saveBlock === "activation")
         await refreshSelected(selected.tenant.id, controller.signal, true);
-      else await persistConfiguration();
+      else await saveAutomatically();
       return;
     }
     const items = await client.collection(

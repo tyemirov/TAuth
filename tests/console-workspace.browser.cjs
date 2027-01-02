@@ -4270,8 +4270,21 @@ test(
     await held("at least one email");
     await page.type("#allowed-users", "Owner@Example.com\nreader");
     await held("Correct reader");
+    assert.equal(
+      await text("#allowed-users-status"),
+      "All emails can sign in.",
+    );
     assert.deepEqual(writes, []);
+    // A pause while the owner types must not end the access of users who are not listed yet.
     await page.type("#allowed-users", "@example.com");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.deepEqual(writes, []);
+    assert.equal(
+      await text("#allowed-users-status"),
+      "All emails can sign in.",
+    );
+    await page.keyboard.press("Tab");
     assert.deepEqual(await saved(1), [
       "owner@example.com",
       "reader@example.com",

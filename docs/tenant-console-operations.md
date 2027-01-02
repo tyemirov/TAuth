@@ -262,7 +262,7 @@ The policy applies to password signup, invitation acceptance, recovery, changes,
 
 ### Allowed users
 
-To limit sign-in to specified emails, open **Configuration**, expand **Allowed users**, and turn on **Allow only listed emails to sign in**. Enter one email per line. The console saves valid edits automatically and shows who can sign in.
+To limit sign-in to specified emails, open **Configuration**, expand **Allowed users**, and turn on **Allow only listed emails to sign in**. Enter one email per line. The console saves a valid list when you leave the field, so a partial list does not end the access of other users. The section title shows who can sign in under the saved list.
 The console does not save an empty or incomplete list. To stop all sign-ins, use **Pause authentication**.
 When you turn the switch off, all emails can sign in.
 
