@@ -2714,10 +2714,54 @@ components:
             enabled: {type: boolean}
             account_management_enabled: {type: boolean}
             recovery_enabled: {type: boolean, description: Allow password reset independently of full account management. Requires a Pingwin key and a reset URL on a tenant frontend origin.}
+        oauth: {$ref: "#/components/schemas/OAuthProviderPatch"}
+    OAuthProviderPatch:
+      type: object
+      additionalProperties: false
+      description: >-
+        Authorize OAuth clients, such as MCP clients, for the tenant's protected resources. Omitted
+        fields keep their values. The first change needs enabled true, all lifetimes, one resource, and
+        allow_client_metadata_documents true. A request cannot change registered clients or GitHub credential keys.
+      properties:
+        enabled:
+          type: boolean
+          description: >-
+            False removes the lifetimes, resources, and client metadata setting, and accepts no other field
+            with a value. It returns 422 while a registered client remains.
+        access_token_ttl: {type: string, description: Go duration from 30s through 15m.}
+        refresh_token_ttl: {type: string, description: Go duration from 1m through 2160h.}
+        consent_ttl: {type: string, description: Go duration from 1m through 8760h.}
+        allow_client_metadata_documents: {type: boolean, description: Permit clients that identify themselves with an HTTPS metadata document.}
+        resources:
+          type: array
+          description: >-
+            The complete resource list. A resource that remains keeps its GitHub credential key. Removal of a
+            resource deletes that key and returns 422 while a registered client has a grant for the resource.
+          items: {$ref: "#/components/schemas/OAuthProviderResource"}
+    OAuthProviderResource:
+      type: object
+      additionalProperties: false
+      required: [identifier, display_name, scopes]
+      properties:
+        identifier:
+          type: string
+          format: uri
+          description: Exact resource URL, such as an MCP endpoint. Use HTTPS or a loopback host. One active tenant can own each URL.
+        display_name: {type: string, minLength: 1}
+        scopes: {type: array, minItems: 1, items: {$ref: "#/components/schemas/OAuthProviderScope"}}
+    OAuthProviderScope:
+      type: object
+      additionalProperties: false
+      required: [identifier, display_name, description]
+      properties:
+        identifier: {type: string, minLength: 1}
+        display_name: {type: string, minLength: 1}
+        description: {type: string, minLength: 1, description: Text that the consent page shows.}
+        identity_providers: {type: array, maxItems: 1, items: {type: string, enum: [github]}}
     TenantProviders:
       type: object
       additionalProperties: false
-      required: [revision, google_web, google_native_clients, apple, email_delivery, password]
+      required: [revision, google_web, google_native_clients, apple, email_delivery, password, oauth]
       properties:
         revision: {type: integer, minimum: 1}
         google_web:
@@ -2775,6 +2819,28 @@ components:
             password_reset_url: {type: string}
             password_link_url: {type: string}
             password_invitation_url: {type: string}
+        oauth:
+          type: object
+          additionalProperties: false
+          required: [enabled, access_token_ttl, refresh_token_ttl, consent_ttl, allow_client_metadata_documents, resources, client_ids]
+          properties:
+            enabled: {type: boolean}
+            access_token_ttl: {type: string}
+            refresh_token_ttl: {type: string}
+            consent_ttl: {type: string}
+            allow_client_metadata_documents: {type: boolean}
+            resources:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [identifier, display_name, scopes, github_credentials_key_configured]
+                properties:
+                  identifier: {type: string, format: uri}
+                  display_name: {type: string}
+                  scopes: {type: array, items: {$ref: "#/components/schemas/OAuthProviderScope"}}
+                  github_credentials_key_configured: {type: boolean}
+            client_ids: {type: array, items: {type: string}, description: Registered clients. This resource does not change them.}
     InvitationDeliveryStatus:
       type: string
       enum: [registered, sending, queued, sent, failed, uncertain]

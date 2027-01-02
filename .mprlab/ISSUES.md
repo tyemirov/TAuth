@@ -5,6 +5,11 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [ ] [B175] (P1) Keep the Android Credential Manager flow in provisioning contributions
+  `nativeClientResource` in `internal/deploymentconfig/contribution.go` has no `acquisition_flow`. A contribution for a tenant with `google_credential_manager` changes that client to `authorization_code` without an error, so the Android app can no longer use Credential Manager. The new provisioning binding also prevents a correction through the provider resource.
+  Requirements: Let a contribution set the flow. Do not change the flow of an existing client without an explicit value.
+  Evidence: On v2.2.54, `ResolveContribution` accepted an Android client without redirects and returned an empty flow.
+
 - [x] [B174] (P1) Keep the sign-in restriction in provisioning contributions
   A new contribution for a tenant with a stored `allowed_users` list removed that list, so all emails could sign in.
   Requirements: Keep the stored list for each contribution. Let only the owner configuration change the list.
@@ -624,6 +629,14 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Provide a CLI command that reads `config.yaml` and prints a focused, actionable report (and stable error codes) for common “can’t authenticate” issues: origin not configured/unknown, ambiguous origins requiring tenant override, CORS allowlist missing the frontend origin, cookie scope collisions, cookie_domain/localhost pitfalls, missing/incorrect `enable_tenant_header_override` for shared-origin clients, and JWT validation parameters to sync with downstream services (issuer, session cookie name, tenant signing key fingerprints). Include a dedicated check/hint for issuer mismatch with common downstream validators (e.g. expecting `mprlab-auth` vs TAuth issuer `tauth`).
 
 ## Features
+
+- [x] [F034] (P1) Add an MCP endpoint to a tenant without a complete contribution
+  Only a provisioning contribution could set a tenant's OAuth resource. A contribution replaces all sign-in settings, needs every private value, and cannot contain the Credential Manager flow (B175). The NameSignal MCP endpoint was live, but TAuth rejected each connection with `invalid_target`.
+  Requirements: Change the OAuth lifetimes, client metadata setting, and resources through the provider resource. Keep all other tenant settings. Keep registered clients and GitHub credential keys, and do not disclose the keys. Create a draft that needs activation.
+  Resolution: `PATCH /api/management/tenants/{tenant_id}/configuration/providers` accepts `oauth`, and `GET` returns the public OAuth settings. `enabled: false` removes the settings. A tenant with a provisioning binding still returns `409`.
+  Validation: HTTP tests use a tenant with Google web, iOS, Android Credential Manager, Apple, password, email, and allowlist settings. They compare the complete stored tenant before and after activation, and send Claude Code and Codex authorization requests. They also cover rejected settings, unchanged requests, removal, registered clients, and GitHub keys.
+  Remaining: The release, the deployment, and the NameSignal activation are production operations.
+  Changed files: `internal/controlplane/providers_oauth.go`, `internal/controlplane/providers.go`, `cmd/server/providers_oauth_test.go`, `cmd/server/provisioning_oauth_test.go`, `docs/openapi.yaml`, `docs/oauth-operations.md`, `docs/tenant-console-operations.md`, `ARCHITECTURE.md`, and `CHANGELOG.md`.
 
 - [x] [F033] (P2) {B174} Edit the `allowed_users` list in the tenant console
   An owner could not see or change the list in the console.

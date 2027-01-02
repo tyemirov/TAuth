@@ -1,5 +1,48 @@
 # OAuth operational verification
 
+## Add an MCP endpoint to a tenant
+
+Use this procedure for a tenant without a provisioning binding. It changes only the tenant's OAuth settings.
+A tenant with a binding returns `409 management.configuration_provisioning_bound`. Use [MCP resource activation](#mcp-resource-activation) for that tenant.
+
+1. Use an owner session or a provisioning credential with `read`, `configure`, and `activate` access.
+   Read `GET /api/management/tenants/{tenant_id}/configuration/providers`. Keep the `ETag` and the current `oauth` object.
+2. Send `PATCH` to the same address with `If-Match`. The first change needs all of these fields:
+
+   ```json
+   {
+     "oauth": {
+       "enabled": true,
+       "access_token_ttl": "5m",
+       "refresh_token_ttl": "720h",
+       "consent_ttl": "720h",
+       "allow_client_metadata_documents": true,
+       "resources": [
+         {
+           "identifier": "https://api.example.com/mcp",
+           "display_name": "Example",
+           "scopes": [
+             {
+               "identifier": "example:use",
+               "display_name": "Use Example",
+               "description": "Read and change your Example records."
+             }
+           ]
+         }
+       ]
+     }
+   }
+   ```
+
+   `resources` replaces the complete list, so include each resource that must remain. Omit the read-only `github_credentials_key_configured` field. A resource that remains keeps its GitHub credential key.
+   `client_ids` lists the registered clients. This request cannot change them.
+3. Compare the other provider settings in the response with the first response. They must be the same.
+4. Send the returned `revision` to `POST /api/management/tenants/{tenant_id}/activations` with the new ETag in `If-Match` and a new `Idempotency-Key`. Verify HTTP `201` and state `succeeded`.
+   Activation returns `422` if another active tenant owns the same resource.
+5. Run `make test-live-mcp-oauth` with `MCP_ENDPOINTS` set to the endpoint. Then sign in from a live client.
+
+To remove MCP access, send `{"oauth": {"enabled": false}}` and activate the revision. TAuth returns `422` while the tenant has a registered client.
+
 ## MCP resource activation
 
 Status as of 2027-01-01: active. Production revision 2 of the `llm-proxy` tenant registers
