@@ -63,8 +63,8 @@ test("GitHub cross-site login reaches OAuth consent with Strict session cookies"
   await Promise.all([page.waitForNavigation(), page.click('a[href*="/auth/github/start"]')]);
   assert.equal(new URL(page.url()).origin, config.provider);
   assert.notEqual(new URL(page.url()).hostname, new URL(config.issuer).hostname);
-  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click("#github-approve")]);
-  assert.equal(new URL(page.url()).pathname, "/oauth/consent", "GitHub login returned to the login page instead of consent");
+  // The callback page continues by script, so a slow runner can be idle on it. A login failure stays on /oauth/login.
+  await Promise.all([page.waitForFunction(() => location.pathname === "/oauth/consent", { timeout: 15000 }), page.click("#github-approve")]);
   assert.match(await page.content(), /verified GitHub user ID/);
   assert.ok(consentPolicy.includes(`form-action 'self' ${new URL(config.redirectURI).origin};`));
   assert.equal(consentPolicy.includes("*"), false);
