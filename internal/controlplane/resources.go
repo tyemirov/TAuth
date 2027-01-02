@@ -367,10 +367,16 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		if err := validateConfiguration(input); err != nil {
 			return result, nil, "", err
 		}
+		_, allowedUsersDeclared := fields["allowed_users"]
+		allowedUsers, err := tenants.NormalizeAllowedUsers(input.AllowedUsers)
+		if err != nil {
+			return result, nil, "", failure(422, "allowed_users_invalid")
+		}
 		if err := store.requireNoExplicitDraft(ctx.Request.Context(), row, record.Revision); err != nil {
 			return result, nil, "", err
 		}
-		policyOnly := isOwnerPolicyOnlyChange(file, record, input)
+		ownerPolicyDeclared := input.PasswordPolicy != nil || input.SignInPolicy != nil || allowedUsersDeclared
+		policyOnly := ownerPolicyDeclared && keepsNonPolicySettings(file, record, input)
 		advanceBinding := false
 		if policyOnly {
 			advanceBinding, err = store.ownerPolicyBindingMayAdvance(ctx.Request.Context(), row.ID, record.Revision)
@@ -418,6 +424,9 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 		}
 		if input.SignInPolicy != nil {
 			file.SignInPolicy = *input.SignInPolicy
+		}
+		if allowedUsersDeclared {
+			file.AllowedUsers = allowedUsers
 		}
 		if row.State == "suspended" {
 			if _, err := tenants.LoadResolvedConfig(tenants.FileDocument{Tenants: []tenants.FileTenant{file}}); err != nil {

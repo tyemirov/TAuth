@@ -165,10 +165,8 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	return resourceResult{Status: 200, Body: view, ETag: configETag(revision)}, err
 }
 
-func isOwnerPolicyOnlyChange(file tenants.FileTenant, record configurationRecord, input configurationInput) bool {
-	if input.PasswordPolicy == nil && input.SignInPolicy == nil {
-		return false
-	}
+// keepsNonPolicySettings reports whether the input changes no setting outside the owner policies.
+func keepsNonPolicySettings(file tenants.FileTenant, record configurationRecord, input configurationInput) bool {
 	currentSessionTTL, _ := time.ParseDuration(file.SessionTTL)
 	nextSessionTTL, _ := time.ParseDuration(input.SessionTTL)
 	currentRefreshTTL, _ := time.ParseDuration(file.RefreshTTL)

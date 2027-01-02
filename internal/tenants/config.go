@@ -1310,6 +1310,12 @@ func parseTenantOrigins(origins []string, tenantID TenantID) ([]string, error) {
 	return normalizedOrigins, nil
 }
 
+// NormalizeAllowedUsers returns the stored form of an allowed users list.
+// A nil list permits all emails, and an empty list permits none.
+func NormalizeAllowedUsers(rawAllowedUsers []string) ([]string, error) {
+	return parseAllowedUsers(rawAllowedUsers, "")
+}
+
 func parseAllowedUsers(rawAllowedUsers []string, tenantID TenantID) ([]string, error) {
 	if rawAllowedUsers == nil {
 		return nil, nil
