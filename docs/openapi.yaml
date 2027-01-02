@@ -2420,16 +2420,7 @@ components:
         owner: {type: string, minLength: 1, maxLength: 128}
         id: {type: string, minLength: 1, maxLength: 128}
         kind: {type: string, enum: [tauth_tenant, tauth_github_tenant]}
-        desired:
-          type: object
-          properties:
-            tenant:
-              type: object
-              properties:
-                allowed_users:
-                  type: [array, "null"]
-                  items: {type: string, format: email}
-                  description: Emails that can sign in. An omitted field keeps the stored list. An empty list denies all logins. Null removes the list and permits all emails.
+        desired: {type: object}
         outputs:
           type: object
           additionalProperties:

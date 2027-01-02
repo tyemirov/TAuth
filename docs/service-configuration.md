@@ -209,17 +209,9 @@ TAuth owns the mapping from the normalized resource to its native configuration.
 The `tauth_github_tenant` kind requires enabled GitHub login and does not require Google configuration.
 It uses the same tenant validation, private outputs, and OAuth disclosure policy as `tauth_tenant`.
 
-The optional `desired.tenant.allowed_users` field limits sign-in to specified emails:
-
-| `allowed_users` value | Result after activation |
-| --- | --- |
-| Field omitted | The tenant keeps its stored list. A new tenant permits all emails. |
-| List of emails | Only the listed emails can sign in. |
-| `[]` | No user can sign in. |
-| `null` | The stored list is removed. All emails can sign in. |
-
-Set this field in the first contribution of a tenant that serves specified users only.
-The active list also applies to users who signed in before the change. See [existing access](#existing-access-and-allowed_users).
+A contribution cannot contain `allowed_users`. TAuth rejects the field as unknown and returns `422`.
+The owner sets the list in [Allowed users](tenant-console-operations.md#allowed-users), and TAuth keeps it in the database. Each contribution keeps the stored list.
+A new tenant permits all emails until the owner sets a list. If the tenant serves specified users only, set the list before you start the application.
 
 Treat the contribution as a private value, because its outputs contain keys.
 

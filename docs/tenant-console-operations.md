@@ -268,7 +268,7 @@ When you turn the switch off, all emails can sign in.
 
 Configuration PUT accepts an optional `allowed_users` field. Omit it to keep the current list, send `null` to remove the list, or send `[]` to permit no one. TAuth stores emails in lowercase. It returns `422` with `management.allowed_users_invalid` for an invalid or duplicate email.
 An active list also applies to users who signed in before the change. See [existing access](service-configuration.md#existing-access-and-allowed_users).
-A later contribution keeps the list unless it sets `allowed_users`. A contribution that sets the field replaces the console list.
+Deployments do not change the list. A [provisioning contribution](service-configuration.md#provisioning-contributions) cannot contain `allowed_users`.
 
 ### Sign-in availability
 
@@ -453,7 +453,7 @@ In a contribution, `account_management.return_challenge_tokens` can be omitted o
 The API rejects `true`, `null`, and other value types.
 The field has no native configuration or runtime representation. Challenge tokens remain available only through email delivery.
 Activation uses the shared management activation service without a DNS ownership prerequisite.
-Provisioning writes keep the stored `allowed_users` list unless the contribution [sets the field](service-configuration.md#provisioning-contributions).
+Provisioning writes keep the stored `allowed_users` list. A contribution that contains the field returns `422`.
 An identical generation and contribution retain the configuration revision.
 A changed contribution at the same generation fails. A console edit causes a revision conflict.
 A provisioning client cannot overwrite that edit or reactivate a suspended tenant.
