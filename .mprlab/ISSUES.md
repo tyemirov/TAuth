@@ -5,6 +5,14 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B174] (P1) Keep and set the sign-in restriction in provisioning contributions
+  A provisioning contribution could not contain `allowed_users`. A new contribution for a tenant with a stored list also removed that list, so all emails could sign in. A tenant that serves one person, such as MailGoblin, could not limit sign-in through a supported path.
+  Requirements: Accept an optional `allowed_users` list. Keep the stored list when a contribution omits the field. Deny all logins for an empty list. Remove the list only for an explicit `null`. Reject invalid and duplicate emails.
+  Resolution: The contribution resolver reports whether a contribution sets the field. A provisioning write keeps the stored list when it does not. The native tenant validation checks the emails.
+  Validation: `TestContributionAllowedUsers` and `TestContributionRejectsInvalidAllowedUsers` cover the contribution. `TestConsoleProvisioningAllowedUsers` saves and activates each value through the management API and signs in two users on the OAuth login page. Without the change to the provisioning write, this test failed because the stored list was empty. `make test-console`, `make test-oauth-login-go`, and `make lint` passed.
+  Remaining: I249 covers sessions that exist when the list changes.
+  Changed files: `internal/deploymentconfig/contribution.go`, `internal/deploymentconfig/allowed_users_test.go`, `internal/controlplane/provisioning.go`, `cmd/server/provisioning_allowed_users_test.go`, `docs/service-configuration.md`, `docs/tenant-console-operations.md`, `docs/openapi.yaml`, and `CHANGELOG.md`.
+
 - [x] [B173] (P1) {B172} Keep the shared JWKS request after the first request is cancelled
   `pkg/oauthvalidator` used the context of the first request for the JWKS request that concurrent validations share. When that client disconnected, the validator cancelled the JWKS request and stored the error. All waiting requests, and new requests that needed the refresh in the next five seconds, failed although the key source was healthy.
   Requirements: Make the shared JWKS request independent of the cancellation of any single request. Limit its time, also for a caller-supplied HTTP client without a timeout. Return the cancelled request promptly. Keep one shared request and the five-second refresh limit.
@@ -190,6 +198,11 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files: `internal/authkit` stores, `structured_subquery.go`, and their tests; the `internal/controlplane` models, `store.go`, `schema_order_test.go`, and deleted `schema.go`, `email_transport_bridge.go`, and `retention_audit.go`; `cmd/server/main.go`, `console.go`, and `management_test.go`; deleted `cmd/retentionaudit`; `deployment/migrations`; `Makefile`; `.mprlab/deploy/resources.yml`; `.mprlab/TENANT-CONSOLE.md`; `.mprlab/TERMINOLOGY.md`; `ARCHITECTURE.md`; and `docs/deployment.md`, `docs/application-subjects.md`, `docs/account-lifecycle.md`, and `docs/tenant-console-operations.md`.
 
 ## Improvements
+
+- [ ] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
+  TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. The owner must suspend and activate the tenant to end this access.
+  Requirements: Decide whether activation of a shorter list revokes the sessions and OAuth grants of users outside the list, or whether each refresh checks the list. Apply one rule to application sessions and OAuth grants.
+  Validation: Sign in a user, activate a list without this user, and verify that the session refresh and the OAuth refresh are refused. Verify that listed users keep their access.
 
 - [x] [I247] (P1) {B171} Test MCP authorization with the production LLM Proxy contract
   The OAuth tests used an invented tenant, resource, and client, and no check compared the deployed MCP endpoint with the deployed tenant.

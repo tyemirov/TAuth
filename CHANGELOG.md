@@ -21,6 +21,7 @@
 - Added tenant-enabled email/password login via `POST /auth/password/login`, with bcrypt-hashed configured users, persistent credential storage, and the `exchangePasswordCredential` browser helper.
 
 ### Bug Fixes
+- A provisioning contribution no longer removes the stored `allowed_users` list of a tenant without notice. Contributions can now set the list, or remove it with `null`.
 - `pkg/oauthvalidator` now returns `ErrKeySourceUnavailable` when it cannot get the OAuth signing keys. It returned `ErrInvalidToken`, so a protected resource rejected valid tokens with HTTP 401 during a key outage. Protected resources must handle the new error with HTTP 503 and a log entry.
 - `pkg/oauthvalidator` no longer stops the shared signing-key request when the client that started it disconnects. Before, all waiting requests failed, and new requests that needed the keys failed for five seconds. The key request now also has a five-second limit when `Config.HTTPClient` has no timeout.
 - Replaced the removed Gateway `app-deploy` CLI call with the `deploy` coordinator.

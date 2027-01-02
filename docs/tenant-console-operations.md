@@ -447,6 +447,7 @@ An identical generation and contribution retain the configuration revision.
 A changed contribution at the same generation fails. A console edit causes a revision conflict.
 A provisioning client cannot overwrite that edit or reactivate a suspended tenant.
 Existing validator keys and cookie settings must match the active tenant contract.
+Provisioning writes keep the stored `allowed_users` list unless the contribution [sets the field](service-configuration.md#provisioning-contributions).
 Provisioning writes keep `allow_insecure_http` and `require_tenant_header` from the active tenant configuration.
 This rule applies to the first write after import and to later generations.
 For a tenant without an active revision, loopback origins set both policies to `true`.
