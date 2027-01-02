@@ -230,7 +230,7 @@ Planning and recurring entries stay in this tracker with unresolved work.
   - A test saves a grant after the removal and verifies that the next addition revokes it.
   - Tests verify that a retained resource keeps its grants, that other tenants keep theirs, and that a failed activation revokes nothing.
 
-- [ ] [I251] Require the tenant ID in the OAuth validator configuration
+- [x] [I251] Require the tenant ID in the OAuth validator configuration
   Goal:
   A protected resource accepts access tokens from its own tenant only.
 
@@ -251,32 +251,41 @@ Planning and recurring entries stay in this tracker with unresolved work.
   - The integration tests in `internal/oauthserver` validate issued tokens with the configured tenant ID.
   - `make test-oauth-validator` and `make lint` pass.
 
-- [ ] [I250] Require proof of hostname control before an MCP endpoint is activated
+  Resolution: I250 replaces this issue. With one issuer per tenant, the exact issuer match in `pkg/oauthvalidator` rejects the tokens of other tenants. The validator did not change, so the defect remains until I250 is completed.
+
+- [ ] [I250] Give each tenant its own OAuth issuer
   Goal:
-  Only an owner who controls the hostname of an MCP endpoint can activate that endpoint in a tenant.
+  Each tenant has its own OAuth issuer, so a tenant that registers the MCP endpoint URL of another operator gets no usable authority over that endpoint.
 
   Evidence:
-  - TAuth checks a resource identifier for its format and for uniqueness among active tenants. The first tenant that activates a URL owns it, and the activation of the real operator then fails with `422`.
-  - Authorization requests for a claimed URL go to the login of the wrong tenant. The access tokens have the audience of the real endpoint, and all tenants share one issuer.
-  - Provisioning contributions already permitted this. F034 adds a second way through the provider resource.
+  - All tenants share one issuer. TAuth checks a resource identifier only for its format and for uniqueness among active tenants. The first tenant that activates a URL owns it, and the activation of the real operator then fails with `422`.
+  - Authorization requests for a claimed URL go to the login of the wrong tenant. The access tokens have the issuer and audience that the real endpoint accepts.
   - This defect was found by source review. No test reproduces it yet.
-  - Commit `0c24dc8` removed the proof requirement for application origins on 2026-09-28. The origin-proof API remains, but it does not control activation. A proof expires after 15 minutes, belongs to one revision, and accepts only the hostnames of application origins and the customer API origin.
+  - `pkg/oauthvalidator` already requires an exact issuer match. `internal/appconfig/oauth.go` rejects an issuer with a path.
+  - WorkOS AuthKit and Amazon Cognito give each customer environment or user pool its own issuer. RFC 8414 permits an issuer with a path for multi-tenant hosting, and the MCP specification defines its discovery.
+
+  Decision:
+  - Use one issuer per tenant instead of a DNS proof of hostname control. Owners then publish no DNS record, and TAuth checks none.
+  - This issue replaces I251. An exact issuer match rejects the tokens of other tenants without a change to the Go API.
 
   Requirements:
-  - Require a verified DNS TXT record at `_tauth-challenge.<hostname>` for each OAuth resource hostname. Bind its value to the tenant.
-  - Return `422` with a distinct error code when a resource hostname has no verified proof for the tenant.
-  - Apply the check in `activate` and `publishConfiguration`, so that provisioning cannot bypass it.
-  - Accept resource hostnames in the proof API. Keep a verified proof for the tenant and hostname across revisions, so that a routine deployment needs no new DNS step.
-  - Record the active endpoints as verified through a one-off migration. Give the operator a list of these endpoints to review for wrong claims.
-  - Do not add a proof requirement for application origins.
-  - Do not use the protected-resource metadata of the endpoint as proof. Its standard fields identify the shared issuer, not the tenant, and TAuth would have to request URLs that users supply.
-  - Open decision: whether loopback resource hostnames are exempt for local development. The proof API rejects them now.
-  - Open decision: whether and when TAuth checks a verified DNS record again.
+  - First, test a prototype issuer with a path, such as `https://<auth-host>/<tenant-id>`, with Claude Code and Codex. If one of them cannot complete discovery and authorization, stop and request a decision.
+  - Publish RFC 8414 metadata for each tenant issuer at `/.well-known/oauth-authorization-server/<issuer-path>`. Include only the scopes of that tenant.
+  - Bind authorization, token, and revocation requests to the tenant of the issuer. Find a resource only in that tenant.
+  - Use the tenant issuer in the `iss` claim of access tokens and in the `iss` parameter of authorization responses.
+  - Permit different tenants to register the same resource identifier. Keep the identifier unique in one tenant.
+  - Remove the shared issuer. Do not keep a fallback or a compatibility route for it.
+  - Document the changes that each protected resource must make: the issuer that it advertises and the issuer that it validates. State that users must connect their clients again.
+
+  Open decisions:
+  - Select the tenant identifier in the issuer path. It must not change while the tenant exists.
+  - Decide whether the login and consent pages and the JWKS stay shared. Provider callback addresses depend on the login page origin.
 
   Validation:
-  - HTTP tests verify that activation and provisioning fail without a proof, with a pending proof, and with the proof of another tenant. They verify that both succeed with a verified proof, and that a later revision needs no new proof.
-  - A migration test verifies that active endpoints keep working.
-  - Application origin tests verify that origins still need no proof.
+  - HTTP tests register the same resource in two tenants. They verify that each issuer starts the login of its own tenant, and that a validator for one issuer rejects the tokens of the other.
+  - HTTP tests verify that an authorization code or a refresh token of one tenant fails at the token endpoint of another tenant.
+  - HTTP tests verify the metadata of each tenant issuer, and that the shared issuer metadata is not available.
+  - Discovery and authorization tests cover the published Claude Code and Codex client documents.
 
 - [x] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
   TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. `/oauth/authorize` and the consent page accept the session cookie of this user without a check of the list, so the user can also authorize a new OAuth client. The owner must suspend and activate the tenant to end this access.
