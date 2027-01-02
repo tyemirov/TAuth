@@ -33,6 +33,7 @@ var (
 const (
 	minimumJWKSRefreshInterval = 5 * time.Second
 	maximumJWKSBytes           = 64 * 1024
+	defaultJWKSRequestTimeout  = 5 * time.Second
 )
 
 // JWK is one public ES256 verification key.
@@ -68,8 +69,10 @@ type Config struct {
 	RequiredScopes []string
 	JWKSURL        string
 	JWKSet         JWKSet
-	HTTPClient     *http.Client
-	Clock          func() time.Time
+	// HTTPClient sends the JWKS request. Its Timeout limits the request. A client without a Timeout gets a limit
+	// of five seconds.
+	HTTPClient *http.Client
+	Clock      func() time.Time
 }
 
 // Validator verifies bearer access tokens against one issuer, audience, and scope set.
@@ -79,6 +82,7 @@ type Validator struct {
 	requiredScopes []string
 	jwksURL        string
 	httpClient     *http.Client
+	requestTimeout time.Duration
 	clock          func() time.Time
 	mu             sync.RWMutex
 	keys           map[string]*ecdsa.PublicKey
@@ -105,11 +109,15 @@ func New(config Config) (*Validator, error) {
 	}
 	httpClient := config.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 5 * time.Second}
+		httpClient = &http.Client{Timeout: defaultJWKSRequestTimeout}
+	}
+	requestTimeout := httpClient.Timeout
+	if requestTimeout <= 0 {
+		requestTimeout = defaultJWKSRequestTimeout
 	}
 	validator := &Validator{
 		issuer: issuer, audience: audience, requiredScopes: requiredScopes,
-		jwksURL: strings.TrimSpace(config.JWKSURL), httpClient: httpClient, clock: clock,
+		jwksURL: strings.TrimSpace(config.JWKSURL), httpClient: httpClient, requestTimeout: requestTimeout, clock: clock,
 	}
 	if len(config.JWKSet.Keys) != 0 {
 		keys, keyErr := parseJWKSet(config.JWKSet)
@@ -182,27 +190,7 @@ func (validator *Validator) verificationKey(ctx context.Context, keyID string) (
 		validator.mu.Unlock()
 		return nil, ErrInvalidToken
 	}
-	if validator.refreshDone != nil {
-		refreshDone := validator.refreshDone
-		validator.mu.Unlock()
-		select {
-		case <-refreshDone:
-		case <-ctx.Done():
-			return nil, keySourceUnavailable("wait for JWKS", ctx.Err())
-		}
-		validator.mu.RLock()
-		key = validator.keys[keyID]
-		refreshErr := validator.refreshErr
-		validator.mu.RUnlock()
-		if refreshErr != nil {
-			return nil, refreshErr
-		}
-		if key == nil {
-			return nil, ErrInvalidToken
-		}
-		return key, nil
-	}
-	if validator.nextRefreshAt.After(now) {
+	if validator.refreshDone == nil && validator.nextRefreshAt.After(now) {
 		refreshErr := validator.refreshErr
 		validator.mu.Unlock()
 		if refreshErr != nil {
@@ -213,21 +201,36 @@ func (validator *Validator) verificationKey(ctx context.Context, keyID string) (
 		}
 		return nil, ErrInvalidToken
 	}
-	refreshDone := make(chan struct{})
-	validator.refreshDone = refreshDone
-	validator.mu.Unlock()
-	if refreshErr := validator.refreshKeys(ctx, now); refreshErr != nil {
-		validator.finishRefresh(refreshDone, refreshErr)
-		return nil, refreshErr
+	if validator.refreshDone == nil {
+		validator.refreshDone = make(chan struct{})
+		go validator.runRefresh(context.WithoutCancel(ctx), validator.refreshDone, now)
 	}
-	validator.finishRefresh(refreshDone, nil)
+	refreshDone := validator.refreshDone
+	validator.mu.Unlock()
+	select {
+	case <-refreshDone:
+	case <-ctx.Done():
+		return nil, keySourceUnavailable("wait for JWKS", ctx.Err())
+	}
 	validator.mu.RLock()
 	key = validator.keys[keyID]
+	refreshErr := validator.refreshErr
 	validator.mu.RUnlock()
+	if refreshErr != nil {
+		return nil, refreshErr
+	}
 	if key == nil {
 		return nil, ErrInvalidToken
 	}
 	return key, nil
+}
+
+// runRefresh gets the keys for all requests that wait for refreshDone. No single request can cancel it,
+// so requestTimeout is its only limit.
+func (validator *Validator) runRefresh(ctx context.Context, refreshDone chan struct{}, now time.Time) {
+	refreshContext, cancel := context.WithTimeout(ctx, validator.requestTimeout)
+	defer cancel()
+	validator.finishRefresh(refreshDone, validator.refreshKeys(refreshContext, now))
 }
 
 func (validator *Validator) finishRefresh(refreshDone chan struct{}, refreshErr error) {
@@ -276,7 +279,7 @@ func (validator *Validator) refreshKeys(ctx context.Context, now time.Time) erro
 }
 
 // keySourceUnavailable keeps the cause as text. One refresh result goes to many requests,
-// so a cancellation of the request that sent it must not match context.Canceled in the others.
+// so the time limit of the refresh must not match context.DeadlineExceeded in those requests.
 func keySourceUnavailable(operation string, cause error) error {
 	return fmt.Errorf("%w: %s: %v", ErrKeySourceUnavailable, operation, cause)
 }
