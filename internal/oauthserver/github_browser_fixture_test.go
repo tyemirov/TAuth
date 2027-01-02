@@ -56,8 +56,8 @@ func TestGitHubOAuthBrowserFixture(t *testing.T) {
 	}
 	providerURL.Host = "localhost:" + providerURL.Port()
 	config := map[string]string{
-		"issuer": fixture.issuer, "provider": providerURL.String(), "clientID": testOAuthClient, "resource": resourceID, "redirectURI": testOAuthRedirect,
-		"authorize": authorizationURL(fixture.issuer, base64.RawURLEncoding.EncodeToString(digest[:]), "cross-site-state", testOAuthRedirect, resourceID, testOAuthScope, testOAuthClient),
+		"origin": fixture.issuer, "token": tenantIssuer(fixture.issuer) + "/oauth/token", "provider": providerURL.String(), "clientID": testOAuthClient, "resource": resourceID, "redirectURI": testOAuthRedirect,
+		"authorize": authorizationURL(tenantIssuer(fixture.issuer), base64.RawURLEncoding.EncodeToString(digest[:]), "cross-site-state", testOAuthRedirect, resourceID, testOAuthScope, testOAuthClient),
 	}
 	encoded, err := json.Marshal(config)
 	if err != nil {

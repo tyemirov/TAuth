@@ -119,13 +119,13 @@ type FileClientMetadataPolicy struct {
 	MaximumCacheTTL string `yaml:"maximum_cache_ttl"`
 }
 
-// OAuthServerConfig is the validated issuer-level OAuth configuration.
+// OAuthServerConfig is the validated OAuth configuration that all tenant issuers share.
 type OAuthServerConfig struct {
 	enabled                 bool
-	issuer                  string
-	authorizationEndpoint   string
-	tokenEndpoint           string
-	revocationEndpoint      string
+	issuerOrigin            string
+	authorizationPath       string
+	tokenPath               string
+	revocationPath          string
 	jwksURI                 string
 	loginEndpoint           string
 	consentEndpoint         string
@@ -134,6 +134,30 @@ type OAuthServerConfig struct {
 	activeSigningKeyID      string
 	signingKeys             []OAuthSigningKey
 	clientMetadata          ClientMetadataPolicy
+}
+
+// OAuthTenantIssuer identifies the OAuth issuer of one tenant and its tenant-bound endpoints.
+type OAuthTenantIssuer struct {
+	issuer string
+	config OAuthServerConfig
+}
+
+// Issuer returns the exact issuer identifier of the tenant.
+func (tenant OAuthTenantIssuer) Issuer() string { return tenant.issuer }
+
+// AuthorizationEndpoint returns the public authorization endpoint of the tenant.
+func (tenant OAuthTenantIssuer) AuthorizationEndpoint() string {
+	return tenant.issuer + tenant.config.authorizationPath
+}
+
+// TokenEndpoint returns the public token endpoint of the tenant.
+func (tenant OAuthTenantIssuer) TokenEndpoint() string {
+	return tenant.issuer + tenant.config.tokenPath
+}
+
+// RevocationEndpoint returns the public revocation endpoint of the tenant.
+func (tenant OAuthTenantIssuer) RevocationEndpoint() string {
+	return tenant.issuer + tenant.config.revocationPath
 }
 
 // OAuthSigningKey is one validated P-256 key in the rotation set.
@@ -154,17 +178,22 @@ type ClientMetadataPolicy struct {
 // Enabled reports whether the OAuth authorization server is configured.
 func (config OAuthServerConfig) Enabled() bool { return config.enabled }
 
-// Issuer returns the canonical OAuth issuer.
-func (config OAuthServerConfig) Issuer() string { return config.issuer }
+// IssuerOrigin returns the origin of all tenant issuers and of the shared login and consent pages.
+func (config OAuthServerConfig) IssuerOrigin() string { return config.issuerOrigin }
 
-// AuthorizationEndpoint returns the public authorization endpoint.
-func (config OAuthServerConfig) AuthorizationEndpoint() string { return config.authorizationEndpoint }
+// TenantIssuer returns the issuer of one tenant. The tenant ID is the issuer path.
+func (config OAuthServerConfig) TenantIssuer(tenantID string) OAuthTenantIssuer {
+	return OAuthTenantIssuer{issuer: config.issuerOrigin + "/" + tenantID, config: config}
+}
 
-// TokenEndpoint returns the public token endpoint.
-func (config OAuthServerConfig) TokenEndpoint() string { return config.tokenEndpoint }
+// AuthorizationPath returns the authorization path below each tenant issuer.
+func (config OAuthServerConfig) AuthorizationPath() string { return config.authorizationPath }
 
-// RevocationEndpoint returns the public revocation endpoint.
-func (config OAuthServerConfig) RevocationEndpoint() string { return config.revocationEndpoint }
+// TokenPath returns the token path below each tenant issuer.
+func (config OAuthServerConfig) TokenPath() string { return config.tokenPath }
+
+// RevocationPath returns the revocation path below each tenant issuer.
+func (config OAuthServerConfig) RevocationPath() string { return config.revocationPath }
 
 // JWKSURI returns the public JSON Web Key Set endpoint.
 func (config OAuthServerConfig) JWKSURI() string { return config.jwksURI }
@@ -234,7 +263,7 @@ func parseOAuthServerConfig(raw FileOAuthSettings) (OAuthServerConfig, error) {
 		}
 		return OAuthServerConfig{}, nil
 	}
-	issuer, issuerURL, issuerErr := parseOAuthIssuer(raw.Issuer)
+	issuerOrigin, issuerURL, issuerErr := parseOAuthIssuer(raw.Issuer)
 	if issuerErr != nil {
 		return OAuthServerConfig{}, issuerErr
 	}
@@ -250,6 +279,7 @@ func parseOAuthServerConfig(raw FileOAuthSettings) (OAuthServerConfig, error) {
 		{name: "consent", value: raw.ConsentEndpoint},
 	}
 	endpoints := make(map[string]string, len(endpointInputs))
+	endpointPaths := make(map[string]string, len(endpointInputs))
 	seenEndpointPaths := make(map[string]string, len(endpointInputs))
 	for _, input := range endpointInputs {
 		endpoint, endpointErr := parseOAuthEndpoint(input.name, input.value, issuerURL)
@@ -266,6 +296,7 @@ func parseOAuthServerConfig(raw FileOAuthSettings) (OAuthServerConfig, error) {
 		}
 		seenEndpointPaths[endpointPath] = input.name
 		endpoints[input.name] = endpoint
+		endpointPaths[input.name] = endpointPath
 	}
 	requestTTL, requestTTLErr := parseBoundedDuration(raw.AuthorizationRequestTTL, maximumOAuthAuthorizationRequestTTL)
 	if requestTTLErr != nil {
@@ -299,10 +330,10 @@ func parseOAuthServerConfig(raw FileOAuthSettings) (OAuthServerConfig, error) {
 	}
 	return OAuthServerConfig{
 		enabled:                 true,
-		issuer:                  issuer,
-		authorizationEndpoint:   endpoints["authorization"],
-		tokenEndpoint:           endpoints["token"],
-		revocationEndpoint:      endpoints["revocation"],
+		issuerOrigin:            issuerOrigin,
+		authorizationPath:       endpointPaths["authorization"],
+		tokenPath:               endpointPaths["token"],
+		revocationPath:          endpointPaths["revocation"],
 		jwksURI:                 endpoints["jwks"],
 		loginEndpoint:           endpoints["login"],
 		consentEndpoint:         endpoints["consent"],

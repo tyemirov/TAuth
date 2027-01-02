@@ -245,7 +245,7 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 		}
 		oauthBrowserPaths := map[string]struct{}{}
 		if appConfig.OAuthServer().Enabled() {
-			oauthBrowserPaths = oauthBrowserEndpointPaths(appConfig.OAuthServer())
+			oauthBrowserPaths = oauthBrowserEndpointPaths(appConfig.OAuthServer(), tenantConfig)
 		}
 		oauthBrowserPaths[tenants.GitHubStartPath] = struct{}{}
 		oauthBrowserPaths[tenants.GitHubCallbackPath] = struct{}{}

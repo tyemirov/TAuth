@@ -13,6 +13,7 @@ import (
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/controlplane"
 	"github.com/tyemirov/tauth/internal/oauthserver"
+	"github.com/tyemirov/tauth/internal/tenants"
 	"github.com/tyemirov/tauth/internal/testconfig"
 	"github.com/tyemirov/tauth/internal/testsupport"
 )
@@ -102,16 +103,16 @@ func TestConsoleProvisioningMCPResourceActivation(t *testing.T) {
 	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
 		tenant.activate(tenant.save(1, origin))
 		previous := providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant)
-		tenant.checkOAuthTarget(origin, http.StatusSeeOther)
-		tenant.checkOAuthTarget(origin+"/", http.StatusBadRequest)
+		tenant.checkOAuthTarget(testsupport.LLMProxyTenant, origin, http.StatusSeeOther)
+		tenant.checkOAuthTarget(testsupport.LLMProxyTenant, origin+"/", http.StatusBadRequest)
 		draft, headers := tenant.save(2, endpoint)
-		tenant.checkOAuthTarget(origin, http.StatusSeeOther)
-		tenant.checkOAuthTarget(endpoint, http.StatusBadRequest)
+		tenant.checkOAuthTarget(testsupport.LLMProxyTenant, origin, http.StatusSeeOther)
+		tenant.checkOAuthTarget(testsupport.LLMProxyTenant, endpoint, http.StatusBadRequest)
 
 		tenant.activate(draft, headers)
-		tenant.checkOAuthTarget(endpoint, http.StatusSeeOther)
+		tenant.checkOAuthTarget(testsupport.LLMProxyTenant, endpoint, http.StatusSeeOther)
 		for _, other := range []string{origin, origin + "/", endpoint + "/"} {
-			tenant.checkOAuthTarget(other, http.StatusBadRequest)
+			tenant.checkOAuthTarget(testsupport.LLMProxyTenant, other, http.StatusBadRequest)
 		}
 		previous.OAuth.Resources[0].Identifier = endpoint
 		if !reflect.DeepEqual(providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant), previous) {
@@ -132,14 +133,14 @@ func TestConsoleProvisioningRegisteredClientActivation(t *testing.T) {
 		}}
 		tenant.activate(tenant.save(1, origin))
 		previous := providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant)
-		tenant.checkClientTarget(clientID, redirect, origin, http.StatusSeeOther)
+		tenant.checkClientTarget(testsupport.LLMProxyTenant, clientID, redirect, origin, http.StatusSeeOther)
 		draft, headers := tenant.save(2, endpoint)
-		tenant.checkClientTarget(clientID, redirect, origin, http.StatusSeeOther)
-		tenant.checkClientTarget(clientID, redirect, endpoint, http.StatusBadRequest)
+		tenant.checkClientTarget(testsupport.LLMProxyTenant, clientID, redirect, origin, http.StatusSeeOther)
+		tenant.checkClientTarget(testsupport.LLMProxyTenant, clientID, redirect, endpoint, http.StatusBadRequest)
 
 		tenant.activate(draft, headers)
-		tenant.checkClientTarget(clientID, redirect, endpoint, http.StatusSeeOther)
-		tenant.checkClientTarget(clientID, redirect, origin, http.StatusBadRequest)
+		tenant.checkClientTarget(testsupport.LLMProxyTenant, clientID, redirect, endpoint, http.StatusSeeOther)
+		tenant.checkClientTarget(testsupport.LLMProxyTenant, clientID, redirect, origin, http.StatusBadRequest)
 		previous.OAuth.Resources[0].Identifier = endpoint
 		previous.OAuth.Clients[0].Grants[0].Resource = endpoint
 		if !reflect.DeepEqual(providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant), previous) {
@@ -148,19 +149,52 @@ func TestConsoleProvisioningRegisteredClientActivation(t *testing.T) {
 	})
 }
 
-// checkOAuthTarget sends the authorization requests of Claude Code and Codex for one resource.
-func (machine consoleHTTP) checkOAuthTarget(resource string, status int) {
+// TestConsoleProvisioningPublishesTenantIssuer checks the public issuer of an activated tenant.
+func TestConsoleProvisioningPublishesTenantIssuer(t *testing.T) {
+	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
+		const metadataPath = "/.well-known/oauth-authorization-server"
+		service := tenant.configuration.OAuthServer()
+		issuer := service.TenantIssuer(testsupport.LLMProxyTenant)
+		tenant.request("GET", metadataPath+"/"+testsupport.LLMProxyTenant, nil, http.StatusNotFound)
+		tenant.activate(tenant.save(1, testsupport.LLMProxyMCPResource))
+		response, err := tenant.client.Get(tenant.base + metadataPath + "/" + testsupport.LLMProxyTenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var metadata map[string]any
+		if err := json.NewDecoder(response.Body).Decode(&metadata); err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != http.StatusOK || metadata["issuer"] != issuer.Issuer() || !reflect.DeepEqual(metadata["scopes_supported"], []any{testsupport.LLMProxyScope}) {
+			t.Fatalf("unexpected tenant metadata: %v", metadata)
+		}
+		tenant.request("GET", metadataPath, nil, http.StatusNotFound)
+
+		tenantConfig, err := tenants.LoadConfigFromDocument(tenants.FileDocument{Tenants: []tenants.FileTenant{providerFile(tenant.consoleHTTP, testsupport.LLMProxyTenant)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]struct{}{"/" + testsupport.LLMProxyTenant + "/oauth/authorize": {}, "/oauth/login": {}, "/oauth/consent": {}}
+		if paths := oauthBrowserEndpointPaths(service, tenantConfig); !reflect.DeepEqual(paths, want) {
+			t.Fatalf("paths without CORS = %v, want %v", paths, want)
+		}
+	})
+}
+
+// checkOAuthTarget sends the authorization requests of Claude Code and Codex for one resource to one tenant issuer.
+func (machine consoleHTTP) checkOAuthTarget(tenantID, resource string, status int) {
 	machine.t.Helper()
 	for client, redirect := range map[string]string{
 		testsupport.ClaudeCodeClient: "http://localhost:53682/callback",
 		testsupport.CodexClient:      "http://127.0.0.1:51196/callback",
 	} {
-		machine.checkClientTarget(client, redirect, resource, status)
+		machine.checkClientTarget(tenantID, client, redirect, resource, status)
 	}
 }
 
-// checkClientTarget expects the login redirect or an invalid_target error for one client.
-func (machine consoleHTTP) checkClientTarget(client, redirect, resource string, status int) {
+// checkClientTarget expects the login redirect, an invalid_target error, or an absent issuer for one client.
+func (machine consoleHTTP) checkClientTarget(tenantID, client, redirect, resource string, status int) {
 	t := machine.t
 	t.Helper()
 	query := url.Values{
@@ -168,7 +202,7 @@ func (machine consoleHTTP) checkClientTarget(client, redirect, resource string, 
 		"resource": {resource}, "scope": {testsupport.LLMProxyScope}, "state": {"test-state"},
 		"code_challenge": {strings.Repeat("a", 43)}, "code_challenge_method": {"S256"},
 	}
-	response, err := machine.client.Get(machine.base + "/oauth/authorize?" + query.Encode())
+	response, err := machine.client.Get(machine.base + "/" + tenantID + "/oauth/authorize?" + query.Encode())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +218,7 @@ func (machine consoleHTTP) checkClientTarget(client, redirect, resource string, 
 		if !strings.HasPrefix(response.Header.Get("Location"), machine.configuration.OAuthServer().LoginEndpoint()+"?request=") {
 			t.Fatalf("authorize %s for %s did not reach login", resource, client)
 		}
-	} else if failure.Error != "invalid_target" {
+	} else if status == http.StatusBadRequest && failure.Error != "invalid_target" {
 		t.Fatalf("authorize %s for %s: error %q", resource, client, failure.Error)
 	}
 }

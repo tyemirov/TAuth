@@ -16,6 +16,7 @@ email_delivery:
 
 oauth:
   enabled: true
+  # Each tenant issuer is this origin with the tenant ID as the path.
   issuer: "${TAUTH_LOCAL_API_ORIGIN}"
   authorization_endpoint: "${TAUTH_LOCAL_API_ORIGIN}/oauth/authorize"
   token_endpoint: "${TAUTH_LOCAL_API_ORIGIN}/oauth/token"

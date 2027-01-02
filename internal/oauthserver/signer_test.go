@@ -67,7 +67,7 @@ tenants: []
 	claims := AccessTokenClaims{
 		ClientID: "client-one", Scope: "resource:use", TenantID: "tenant-one", GrantID: "grant-one",
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer: issuer, Subject: "user-one", Audience: jwt.ClaimStrings{"https://resource.example"},
+			Issuer: issuer + "/tenant-one", Subject: "user-one", Audience: jwt.ClaimStrings{"https://resource.example"},
 			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(time.Minute)),
 		},
 	}
@@ -81,6 +81,23 @@ tenants: []
 	parsedClaims, parseErr := signer.ParseAccessToken(signedToken, now)
 	if parseErr != nil || parsedClaims.GrantID != "grant-one" || parsedClaims.ClientID != "client-one" {
 		t.Fatalf("parse retained-key token: claims=%#v err=%v", parsedClaims, parseErr)
+	}
+	for name, change := range map[string]func(*AccessTokenClaims){
+		"issuer of another tenant": func(claims *AccessTokenClaims) { claims.Issuer = issuer + "/tenant-two" },
+		"shared issuer":            func(claims *AccessTokenClaims) { claims.Issuer = issuer },
+		"missing tenant":           func(claims *AccessTokenClaims) { claims.TenantID, claims.Issuer = "", issuer+"/" },
+	} {
+		changed := claims
+		change(&changed)
+		token := jwt.NewWithClaims(jwt.SigningMethodES256, changed)
+		token.Header["kid"], token.Header["typ"] = "retired", accessTokenType
+		signed, err := token.SignedString(retiredKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := signer.ParseAccessToken(signed, now); err == nil {
+			t.Errorf("%s: the signer accepted the token", name)
+		}
 	}
 }
 

@@ -128,16 +128,16 @@ func TestManagementProvidersAddMCPEndpointHTTP(t *testing.T) {
 		}) {
 			t.Fatalf("initial MCP settings = %v", initial["oauth"])
 		}
-		tenant.checkOAuthTarget(namesEndpoint, http.StatusBadRequest)
+		tenant.checkOAuthTarget(tenant.id, namesEndpoint, http.StatusNotFound)
 
 		draft, headers := tenant.patch(namesOAuth(namesResource(namesEndpoint)), 200)
-		tenant.checkOAuthTarget(namesEndpoint, http.StatusBadRequest)
+		tenant.checkOAuthTarget(tenant.id, namesEndpoint, http.StatusNotFound)
 		if !reflect.DeepEqual(providerFile(tenant.consoleHTTP, tenant.id), before) {
 			t.Fatal("a draft changed the active configuration")
 		}
 		tenant.activate(draft, headers)
-		tenant.checkOAuthTarget(namesEndpoint, http.StatusSeeOther)
-		tenant.checkOAuthTarget(namesEndpoint+"/", http.StatusBadRequest)
+		tenant.checkOAuthTarget(tenant.id, namesEndpoint, http.StatusSeeOther)
+		tenant.checkOAuthTarget(tenant.id, namesEndpoint+"/", http.StatusBadRequest)
 
 		after := providerFile(tenant.consoleHTTP, tenant.id)
 		if len(after.OAuth.Resources) != 1 || after.OAuth.Resources[0].Identifier != namesEndpoint {
@@ -162,7 +162,7 @@ func TestManagementProvidersAddMCPEndpointHTTP(t *testing.T) {
 
 		removed, headers := tenant.patch(map[string]any{"enabled": false}, 200)
 		tenant.activate(removed, headers)
-		tenant.checkOAuthTarget(namesEndpoint, http.StatusBadRequest)
+		tenant.checkOAuthTarget(tenant.id, namesEndpoint, http.StatusNotFound)
 		if !reflect.DeepEqual(providerFile(tenant.consoleHTTP, tenant.id), before) {
 			t.Fatal("removal of the MCP settings did not restore the tenant")
 		}
@@ -238,7 +238,7 @@ func TestManagementProvidersKeepMCPClientsAndCredentialsHTTP(t *testing.T) {
 
 		draft, headers := tenant.patch(map[string]any{"resources": []any{stored, namesResource(namesEndpoint)}}, 200)
 		tenant.activate(draft, headers)
-		tenant.checkOAuthTarget(namesEndpoint, http.StatusSeeOther)
+		tenant.checkOAuthTarget(tenant.id, namesEndpoint, http.StatusSeeOther)
 		after := providerFile(tenant.consoleHTTP, tenant.id)
 		after.OAuth.Resources = after.OAuth.Resources[:1]
 		if !reflect.DeepEqual(after, before) {

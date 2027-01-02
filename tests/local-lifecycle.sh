@@ -16,8 +16,8 @@ if [[ "${frontend_platform}" != "${native_platform}" ]]; then
 fi
 printf 'Native frontend platform verified: %s\n' "${frontend_platform}"
 authority="${TAUTH_LOCAL_RUNTIME}/tls/local-ca.pem"
-curl --fail --silent --cacert "${authority}" "https://localhost:${TAUTH_LOCAL_API_PORT}/.well-known/oauth-authorization-server" |
-  python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["issuer"]=="https://localhost:18082"'
+curl --fail --silent --cacert "${authority}" "https://localhost:${TAUTH_LOCAL_API_PORT}/oauth/jwks" |
+  python3 -c 'import json,sys; v=json.load(sys.stdin); assert [key["kid"] for key in v["keys"]]==["local-oauth"]'
 node tests/local-console.browser.cjs
 # A credential route answers through the HTTPS edge.
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' --cacert "${authority}" --request POST \

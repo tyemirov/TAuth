@@ -168,7 +168,7 @@ func (fixture accountOAuthFixture) browser(t *testing.T) *http.Client {
 }
 
 func (fixture accountOAuthFixture) authorizeURL() string {
-	return authorizationURL(fixture.issuer, pkceChallenge(strings.Repeat("a", 43)), "disable-state", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+	return authorizationURL(tenantIssuer(fixture.issuer), pkceChallenge(strings.Repeat("a", 43)), "disable-state", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 }
 
 func (fixture accountOAuthFixture) code(t *testing.T, client *http.Client) string {
@@ -202,7 +202,7 @@ func TestDisabledAccountOAuthHTTP(t *testing.T) {
 				pendingToken := queryValue(t, pending.Header.Get("Location"), "request")
 				readBody(t, pending)
 				code := fixture.code(t, first)
-				tokens := decodeTokenResponse(t, doRequest(t, first, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, strings.Repeat("a", 43)).Encode())))
+				tokens := decodeTokenResponse(t, doRequest(t, first, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, strings.Repeat("a", 43)).Encode())))
 				outstandingCode := fixture.code(t, second)
 				profile, err := fixture.accounts.EnsurePasswordAccount(context.Background(), testOAuthTenant, "user@example.com")
 				if err != nil {
@@ -232,10 +232,10 @@ func TestDisabledAccountOAuthHTTP(t *testing.T) {
 					}
 					readBody(t, response)
 				case "code", "direct_code":
-					assertOAuthError(t, doRequest(t, second, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(outstandingCode, strings.Repeat("a", 43)).Encode())), "invalid_grant")
+					assertOAuthError(t, doRequest(t, second, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(outstandingCode, strings.Repeat("a", 43)).Encode())), "invalid_grant")
 				case "refresh", "direct_refresh":
 					form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-					assertOAuthError(t, doRequest(t, second, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
+					assertOAuthError(t, doRequest(t, second, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 				case "reactivate":
 					if _, err := fixture.accounts.ReactivateAccount(context.Background(), testOAuthTenant, profile.AccountID); err != nil {
 						t.Fatal(err)
@@ -244,9 +244,9 @@ func TestDisabledAccountOAuthHTTP(t *testing.T) {
 					if _, exists, err := fixture.store.FindConsent(context.Background(), key, time.Now().Unix()); err != nil || exists {
 						t.Fatalf("disabled account retained consent: exists=%v error=%v", exists, err)
 					}
-					assertOAuthError(t, doRequest(t, second, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(outstandingCode, strings.Repeat("a", 43)).Encode())), "invalid_grant")
+					assertOAuthError(t, doRequest(t, second, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(outstandingCode, strings.Repeat("a", 43)).Encode())), "invalid_grant")
 					form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-					assertOAuthError(t, doRequest(t, second, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
+					assertOAuthError(t, doRequest(t, second, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 				}
 			})
 		}
@@ -264,7 +264,7 @@ func TestAccountOAuthStoreFailuresHTTP(t *testing.T) {
 			code := fixture.code(t, client)
 			var tokens tokenResponsePayload
 			if operation == "refresh" || operation == "disable" {
-				tokens = decodeTokenResponse(t, doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, strings.Repeat("a", 43)).Encode())))
+				tokens = decodeTokenResponse(t, doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, strings.Repeat("a", 43)).Encode())))
 			}
 			fixture.accounts.lookupErr = errors.New("fixture.account_store_unavailable")
 			if operation == "authorize" || operation == "login" || operation == "consent" {
@@ -289,14 +289,14 @@ func TestAccountOAuthStoreFailuresHTTP(t *testing.T) {
 				readBody(t, response)
 				fixture.store.revokeErr = nil
 				form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-				assertOAuthError(t, doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
+				assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 				return
 			}
 			form := codeTokenForm(code, strings.Repeat("a", 43))
 			if operation == "refresh" {
 				form = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
 			}
-			response := doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+			response := doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 			assertStatus(t, response, http.StatusInternalServerError)
 			if body := strings.TrimSpace(readBody(t, response)); body != `{"error":"server_error"}` {
 				t.Fatal("unsafe OAuth store failure response")
@@ -313,21 +313,21 @@ func TestOAuthExchangeRetryAfterAccountLookupFailure(t *testing.T) {
 				client := fixture.browser(t)
 				form := codeTokenForm(fixture.code(t, client), strings.Repeat("a", 43))
 				if operation == "refresh" {
-					tokens := decodeTokenResponse(t, doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())))
+					tokens := decodeTokenResponse(t, doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())))
 					form = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
 				}
 				fixture.accounts.lookupErr = errors.New("fixture.account_store_unavailable")
-				response := doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+				response := doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 				assertStatus(t, response, http.StatusInternalServerError)
 				readBody(t, response)
 				fixture.accounts.lookupErr = nil
-				response = doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+				response = doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 				if response.StatusCode != http.StatusOK {
 					t.Fatalf("credential retry after recovery returned %d", response.StatusCode)
 				}
 				tokens := decodeTokenResponse(t, response)
 				form = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-				response = doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+				response = doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 				assertStatus(t, response, http.StatusOK)
 				readBody(t, response)
 			})
@@ -348,7 +348,7 @@ func TestAccountDisablementRecoveryHTTP(t *testing.T) {
 						t.Fatal(err)
 					}
 					code := fixture.code(t, client)
-					tokens := decodeTokenResponse(t, doRequest(t, client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, strings.Repeat("a", 43)).Encode())))
+					tokens := decodeTokenResponse(t, doRequest(t, client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, strings.Repeat("a", 43)).Encode())))
 					applicationURL, err := url.Parse(fixture.issuer + "/auth/refresh")
 					if err != nil {
 						t.Fatal(err)
@@ -409,7 +409,7 @@ func TestAccountDisablementRecoveryHTTP(t *testing.T) {
 						t.Fatal(err)
 					}
 					form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-					assertOAuthError(t, doRequest(t, second, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
+					assertOAuthError(t, doRequest(t, second, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 					if _, _, _, err := fixture.refresh.Validate(context.Background(), testOAuthTenant, applicationRefresh); err == nil {
 						t.Fatal("application refresh survived disable retry")
 					}

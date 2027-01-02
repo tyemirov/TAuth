@@ -352,7 +352,7 @@ func (store *DatabaseStore) RedeemAuthorizationCode(ctx context.Context, code st
 			}
 			return queryErr
 		}
-		if record.ConsumedAtUnix != 0 || record.ExpiresAtUnix <= exchange.NowUnix || record.ClientID != exchange.ClientID || record.Resource != exchange.Resource || !pkceVerifierMatches(record.CodeChallenge, exchange.CodeVerifier) {
+		if record.ConsumedAtUnix != 0 || record.ExpiresAtUnix <= exchange.NowUnix || record.TenantID != exchange.TenantID || record.ClientID != exchange.ClientID || record.Resource != exchange.Resource || !pkceVerifierMatches(record.CodeChallenge, exchange.CodeVerifier) {
 			return ErrAuthorizationCodeInvalid
 		}
 		if err := authkit.RequireActiveAccountWrite(ctx, transaction, record.TenantID, record.UserID); err != nil {
@@ -426,7 +426,7 @@ func (store *DatabaseStore) issueRefreshToken(ctx context.Context, grant Refresh
 	return token, nil
 }
 
-func (store *DatabaseStore) RotateRefreshToken(ctx context.Context, refreshToken string, clientID string, resource string, scope string, nowUnix int64, authorize AccountAuthorization) (RefreshGrant, string, error) {
+func (store *DatabaseStore) RotateRefreshToken(ctx context.Context, tenantID string, refreshToken string, clientID string, resource string, scope string, nowUnix int64, authorize AccountAuthorization) (RefreshGrant, string, error) {
 	if err := store.CleanupExpired(ctx, nowUnix); err != nil {
 		return RefreshGrant{}, "", err
 	}
@@ -448,7 +448,7 @@ func (store *DatabaseStore) RotateRefreshToken(ctx context.Context, refreshToken
 		if queryErr != nil {
 			return queryErr
 		}
-		if record.ClientID != clientID || record.Resource != resource || record.ExpiresAtUnix <= nowUnix {
+		if record.TenantID != tenantID || record.ClientID != clientID || record.Resource != resource || record.ExpiresAtUnix <= nowUnix {
 			invalid = true
 			return nil
 		}
@@ -524,7 +524,7 @@ func (store *DatabaseStore) RotateRefreshToken(ctx context.Context, refreshToken
 	return grant, newToken, nil
 }
 
-func (store *DatabaseStore) RevokeRefreshToken(ctx context.Context, refreshToken string, clientID string, nowUnix int64) error {
+func (store *DatabaseStore) RevokeRefreshToken(ctx context.Context, tenantID string, refreshToken string, clientID string, nowUnix int64) error {
 	if err := store.CleanupExpired(ctx, nowUnix); err != nil {
 		return err
 	}
@@ -534,7 +534,7 @@ func (store *DatabaseStore) RevokeRefreshToken(ctx context.Context, refreshToken
 		}
 		var record databaseOAuthRefreshToken
 		queryErr := transaction.Where(clause.Eq{Column: "token_hash", Value: digestToken(refreshToken)}).Take(&record).Error
-		if errors.Is(queryErr, gorm.ErrRecordNotFound) || (queryErr == nil && record.ClientID != clientID) {
+		if errors.Is(queryErr, gorm.ErrRecordNotFound) || (queryErr == nil && (record.TenantID != tenantID || record.ClientID != clientID)) {
 			return nil
 		}
 		if queryErr != nil {

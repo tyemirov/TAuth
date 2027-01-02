@@ -96,23 +96,28 @@ func assertOAuthStoreContract(t *testing.T, store Store) {
 		t.Fatalf("issue code: %v", codeErr)
 	}
 	if _, _, wrongErr := store.RedeemAuthorizationCode(ctx, code, CodeExchange{
-		ClientID: "client-b", Resource: grant.Resource, CodeVerifier: verifier, NowUnix: 200, RefreshExpiresAtUnix: 900,
+		TenantID: grant.TenantID, ClientID: "client-b", Resource: grant.Resource, CodeVerifier: verifier, NowUnix: 200, RefreshExpiresAtUnix: 900,
 	}, allowAccount); !errors.Is(wrongErr, ErrAuthorizationCodeInvalid) {
 		t.Fatalf("expected cross-client rejection, got %v", wrongErr)
 	}
 	if _, _, wrongResourceErr := store.RedeemAuthorizationCode(ctx, code, CodeExchange{
-		ClientID: grant.ClientID, Resource: "https://other.example", CodeVerifier: verifier, NowUnix: 200, RefreshExpiresAtUnix: 900,
+		TenantID: grant.TenantID, ClientID: grant.ClientID, Resource: "https://other.example", CodeVerifier: verifier, NowUnix: 200, RefreshExpiresAtUnix: 900,
 	}, allowAccount); !errors.Is(wrongResourceErr, ErrAuthorizationCodeInvalid) {
 		t.Fatalf("expected cross-resource rejection, got %v", wrongResourceErr)
 	}
+	if _, _, wrongTenantErr := store.RedeemAuthorizationCode(ctx, code, CodeExchange{
+		TenantID: "tenant-b", ClientID: grant.ClientID, Resource: grant.Resource, CodeVerifier: verifier, NowUnix: 200, RefreshExpiresAtUnix: 900,
+	}, allowAccount); !errors.Is(wrongTenantErr, ErrAuthorizationCodeInvalid) {
+		t.Fatalf("expected cross-tenant rejection, got %v", wrongTenantErr)
+	}
 	exchanged, _, exchangeErr := store.RedeemAuthorizationCode(ctx, code, CodeExchange{
-		ClientID: grant.ClientID, Resource: grant.Resource, CodeVerifier: verifier, NowUnix: 200, RefreshExpiresAtUnix: 900,
+		TenantID: grant.TenantID, ClientID: grant.ClientID, Resource: grant.Resource, CodeVerifier: verifier, NowUnix: 200, RefreshExpiresAtUnix: 900,
 	}, allowAccount)
 	if exchangeErr != nil || exchanged.TenantID != grant.TenantID || exchanged.UserID != grant.UserID {
 		t.Fatalf("redeem code: %v", exchangeErr)
 	}
 	if _, _, replayErr := store.RedeemAuthorizationCode(ctx, code, CodeExchange{
-		ClientID: grant.ClientID, Resource: grant.Resource, CodeVerifier: verifier, NowUnix: 201, RefreshExpiresAtUnix: 1000,
+		TenantID: grant.TenantID, ClientID: grant.ClientID, Resource: grant.Resource, CodeVerifier: verifier, NowUnix: 201, RefreshExpiresAtUnix: 1000,
 	}, allowAccount); !errors.Is(replayErr, ErrAuthorizationCodeInvalid) {
 		t.Fatalf("expected code replay rejection, got %v", replayErr)
 	}
@@ -121,7 +126,7 @@ func assertOAuthStoreContract(t *testing.T, store Store) {
 		t.Fatalf("issue expiring code: %v", expiringCodeErr)
 	}
 	if _, _, expiryErr := store.RedeemAuthorizationCode(ctx, expiringCode, CodeExchange{
-		ClientID: grant.ClientID, Resource: grant.Resource, CodeVerifier: verifier, NowUnix: grant.ExpiresAtUnix, RefreshExpiresAtUnix: 1000,
+		TenantID: grant.TenantID, ClientID: grant.ClientID, Resource: grant.Resource, CodeVerifier: verifier, NowUnix: grant.ExpiresAtUnix, RefreshExpiresAtUnix: 1000,
 	}, allowAccount); !errors.Is(expiryErr, ErrAuthorizationCodeInvalid) {
 		t.Fatalf("expected code expiry, got %v", expiryErr)
 	}
@@ -134,23 +139,35 @@ func assertOAuthStoreContract(t *testing.T, store Store) {
 	if refreshErr != nil {
 		t.Fatalf("issue refresh: %v", refreshErr)
 	}
-	if _, _, crossClientErr := store.RotateRefreshToken(ctx, refreshToken, "client-b", grant.Resource, "", 300, allowAccount); !errors.Is(crossClientErr, ErrRefreshTokenInvalid) {
+	if _, _, crossClientErr := store.RotateRefreshToken(ctx, grant.TenantID, refreshToken, "client-b", grant.Resource, "", 300, allowAccount); !errors.Is(crossClientErr, ErrRefreshTokenInvalid) {
 		t.Fatalf("expected refresh cross-client rejection, got %v", crossClientErr)
 	}
-	if _, _, crossResourceErr := store.RotateRefreshToken(ctx, refreshToken, grant.ClientID, "https://other.example", "", 300, allowAccount); !errors.Is(crossResourceErr, ErrRefreshTokenInvalid) {
+	if _, _, crossResourceErr := store.RotateRefreshToken(ctx, grant.TenantID, refreshToken, grant.ClientID, "https://other.example", "", 300, allowAccount); !errors.Is(crossResourceErr, ErrRefreshTokenInvalid) {
 		t.Fatalf("expected refresh cross-resource rejection, got %v", crossResourceErr)
 	}
-	if _, _, scopeErr := store.RotateRefreshToken(ctx, refreshToken, grant.ClientID, grant.Resource, "other:scope", 300, allowAccount); !errors.Is(scopeErr, ErrRefreshTokenScope) {
+	if _, _, scopeErr := store.RotateRefreshToken(ctx, grant.TenantID, refreshToken, grant.ClientID, grant.Resource, "other:scope", 300, allowAccount); !errors.Is(scopeErr, ErrRefreshTokenScope) {
 		t.Fatalf("expected refresh scope rejection, got %v", scopeErr)
 	}
-	rotatedGrant, rotatedToken, rotateErr := store.RotateRefreshToken(ctx, refreshToken, grant.ClientID, grant.Resource, grant.Scope, 300, allowAccount)
+	if _, _, crossTenantErr := store.RotateRefreshToken(ctx, "tenant-b", refreshToken, grant.ClientID, grant.Resource, "", 300, allowAccount); !errors.Is(crossTenantErr, ErrRefreshTokenInvalid) {
+		t.Fatalf("expected refresh cross-tenant rejection, got %v", crossTenantErr)
+	}
+	if revokeErr := store.RevokeRefreshToken(ctx, "tenant-b", refreshToken, grant.ClientID, 300); revokeErr != nil {
+		t.Fatalf("revoke at another tenant: %v", revokeErr)
+	}
+	rotatedGrant, rotatedToken, rotateErr := store.RotateRefreshToken(ctx, grant.TenantID, refreshToken, grant.ClientID, grant.Resource, grant.Scope, 300, allowAccount)
 	if rotateErr != nil || rotatedGrant.TenantID != grant.TenantID || rotatedGrant.UserID != grant.UserID || rotatedToken == refreshToken {
 		t.Fatalf("rotate refresh: %v", rotateErr)
 	}
-	if _, _, reuseErr := store.RotateRefreshToken(ctx, refreshToken, grant.ClientID, grant.Resource, "", 301, allowAccount); !errors.Is(reuseErr, ErrRefreshTokenReuse) {
+	if _, _, foreignReuseErr := store.RotateRefreshToken(ctx, "tenant-b", refreshToken, grant.ClientID, grant.Resource, "", 301, allowAccount); !errors.Is(foreignReuseErr, ErrRefreshTokenInvalid) {
+		t.Fatalf("expected used refresh cross-tenant rejection, got %v", foreignReuseErr)
+	}
+	if _, exists, findErr := store.FindConsent(ctx, consent.ConsentKey, 301); findErr != nil || !exists {
+		t.Fatalf("another tenant ended the consent: exists=%v err=%v", exists, findErr)
+	}
+	if _, _, reuseErr := store.RotateRefreshToken(ctx, grant.TenantID, refreshToken, grant.ClientID, grant.Resource, "", 301, allowAccount); !errors.Is(reuseErr, ErrRefreshTokenReuse) {
 		t.Fatalf("expected refresh reuse, got %v", reuseErr)
 	}
-	if _, _, familyErr := store.RotateRefreshToken(ctx, rotatedToken, grant.ClientID, grant.Resource, "", 302, allowAccount); !errors.Is(familyErr, ErrRefreshTokenInvalid) {
+	if _, _, familyErr := store.RotateRefreshToken(ctx, grant.TenantID, rotatedToken, grant.ClientID, grant.Resource, "", 302, allowAccount); !errors.Is(familyErr, ErrRefreshTokenInvalid) {
 		t.Fatalf("expected family revocation, got %v", familyErr)
 	}
 	if activeConsent, exists, findErr := store.FindConsent(ctx, consent.ConsentKey, 302); findErr != nil || exists || activeConsent.ID != "" {
@@ -163,7 +180,7 @@ func assertOAuthStoreContract(t *testing.T, store Store) {
 	if expiringRefreshErr != nil {
 		t.Fatalf("issue expiring refresh token: %v", expiringRefreshErr)
 	}
-	if _, _, expiryErr := store.RotateRefreshToken(ctx, expiringRefresh, grant.ClientID, grant.Resource, "", 400, allowAccount); !errors.Is(expiryErr, ErrRefreshTokenInvalid) {
+	if _, _, expiryErr := store.RotateRefreshToken(ctx, grant.TenantID, expiringRefresh, grant.ClientID, grant.Resource, "", 400, allowAccount); !errors.Is(expiryErr, ErrRefreshTokenInvalid) {
 		t.Fatalf("expected refresh expiry, got %v", expiryErr)
 	}
 }
@@ -204,7 +221,7 @@ func assertOAuthUserRevocation(t *testing.T, store Store) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, rotated, err := store.RotateRefreshToken(ctx, refresh, key.ClientID, key.Resource, key.Scope, 150, allowAccount)
+			_, rotated, err := store.RotateRefreshToken(ctx, key.TenantID, refresh, key.ClientID, key.Resource, key.Scope, 150, allowAccount)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -223,13 +240,13 @@ func assertOAuthUserRevocation(t *testing.T, store Store) {
 			t.Fatalf("consent revocation isolation: revoked=%v exists=%v error=%v", revoked, exists, err)
 		}
 		_, _, err := store.RedeemAuthorizationCode(ctx, grant.code, CodeExchange{
-			ClientID: grant.key.ClientID, Resource: grant.key.Resource, CodeVerifier: verifier, NowUnix: 201, RefreshExpiresAtUnix: 1000,
+			TenantID: grant.key.TenantID, ClientID: grant.key.ClientID, Resource: grant.key.Resource, CodeVerifier: verifier, NowUnix: 201, RefreshExpiresAtUnix: 1000,
 		}, allowAccount)
 		if revoked && !errors.Is(err, ErrAuthorizationCodeInvalid) || !revoked && err != nil {
 			t.Fatalf("code revocation isolation: %v", err)
 		}
 		for _, refresh := range grant.refreshTokens {
-			_, _, err := store.RotateRefreshToken(ctx, refresh, grant.key.ClientID, grant.key.Resource, grant.key.Scope, 201, allowAccount)
+			_, _, err := store.RotateRefreshToken(ctx, grant.key.TenantID, refresh, grant.key.ClientID, grant.key.Resource, grant.key.Scope, 201, allowAccount)
 			if revoked && !errors.Is(err, ErrRefreshTokenInvalid) || !revoked && err != nil {
 				t.Fatalf("refresh revocation isolation: %v", err)
 			}

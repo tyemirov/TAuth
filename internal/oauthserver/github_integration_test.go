@@ -145,12 +145,12 @@ func testGitHubOAuthFlow(t *testing.T, storage string, disclose bool) {
 	fixture := newGitHubOAuthFixture(t, storage, disclose)
 	issuer, client, provider := fixture.issuer, fixture.client, fixture.provider
 	sessions, accounts, signer := fixture.sessions, fixture.accounts, fixture.signer
-	response := doRequest(t, client, http.MethodGet, issuer+"/.well-known/oauth-authorization-server", nil)
+	response := doRequest(t, client, http.MethodGet, issuer+authorizationServerMetadataPath+"/"+testOAuthTenant, nil)
 	assertStatus(t, response, 200)
 	response.Body.Close()
 	verifier := strings.Repeat("c", 43)
 	digest := sha256.Sum256([]byte(verifier))
-	authorize := authorizationURL(issuer, base64.RawURLEncoding.EncodeToString(digest[:]), "client-state", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+	authorize := authorizationURL(tenantIssuer(issuer), base64.RawURLEncoding.EncodeToString(digest[:]), "client-state", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 	response = doRequest(t, client, http.MethodGet, authorize, nil)
 	assertStatus(t, response, 303)
 	loginURL := response.Header.Get("Location")
@@ -204,7 +204,7 @@ func testGitHubOAuthFlow(t *testing.T, storage string, disclose bool) {
 	assertStatus(t, response, 303)
 	code := queryValue(t, response.Header.Get("Location"), "code")
 	response.Body.Close()
-	response = doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+	response = doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 	assertStatus(t, response, 200)
 	var tokens tokenResponsePayload
 	if err := json.NewDecoder(response.Body).Decode(&tokens); err != nil {
@@ -229,7 +229,7 @@ func testGitHubOAuthFlow(t *testing.T, storage string, disclose bool) {
 		t.Fatal("identity disclosed without a scope")
 	}
 	validationTime := time.Now()
-	validator := newResourceValidator(t, issuer, signer.JWKS(), func() time.Time { return validationTime })
+	validator := newResourceValidator(t, tenantIssuer(issuer), signer.JWKS(), func() time.Time { return validationTime })
 	resource := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		claims, err := validator.ValidateRequest(request)
 		if err != nil {
@@ -251,7 +251,7 @@ func testGitHubOAuthFlow(t *testing.T, storage string, disclose bool) {
 	assertStatus(t, response, 200)
 	response.Body.Close()
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-	response = doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(refreshForm.Encode()))
+	response = doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(refreshForm.Encode()))
 	assertStatus(t, response, 200)
 	rotated := decodeTokenResponse(t, response)
 	if _, err := accounts.LinkProviderIdentity(context.Background(), testOAuthTenant, claims.Subject, authkit.AccountProviderIdentity{Provider: "google", Subject: "other-provider", UserEmail: "private@example.com"}); err != nil {
@@ -261,7 +261,7 @@ func testGitHubOAuthFlow(t *testing.T, storage string, disclose bool) {
 		t.Fatal(err)
 	}
 	refreshForm.Set("refresh_token", rotated.RefreshToken)
-	response = doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(refreshForm.Encode()))
+	response = doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(refreshForm.Encode()))
 	if disclose {
 		assertOAuthError(t, response, "invalid_grant")
 	} else {
@@ -287,7 +287,7 @@ func (fixture *githubOAuthFixture) begin(t *testing.T, state, verifier, clientID
 	t.Helper()
 	digest := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
-	response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer, challenge, state, redirectURI, testOAuthResource, testOAuthScope, clientID), nil)
+	response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(tenantIssuer(fixture.issuer), challenge, state, redirectURI, testOAuthResource, testOAuthScope, clientID), nil)
 	assertStatus(t, response, 303)
 	loginURL := response.Header.Get("Location")
 	response.Body.Close()
@@ -349,7 +349,7 @@ func (fixture *githubOAuthFixture) approve(t *testing.T, consent string) string 
 
 func TestGitHubOAuthPendingRequestBoundaries(t *testing.T) {
 	for _, storage := range []string{"memory", "sqlite"} {
-		for _, scenario := range []string{"expired", "consumed", "tenant changed", "client redirect changed"} {
+		for _, scenario := range []string{"expired", "consumed", "tenant removed", "client redirect changed"} {
 			t.Run(storage+"/"+scenario, func(t *testing.T) {
 				fixture := newGitHubOAuthFixture(t, storage, true)
 				callback, requestToken := fixture.begin(t, "pending", strings.Repeat("p", 43), testOAuthClient, testOAuthRedirect)
@@ -360,10 +360,8 @@ func TestGitHubOAuthPendingRequestBoundaries(t *testing.T) {
 					if _, err := fixture.server.store.ConsumeAuthorizationRequest(context.Background(), requestToken, time.Now().Unix()); err != nil {
 						t.Fatal(err)
 					}
-				case "tenant changed":
-					policy := fixture.server.registry.resources[testOAuthResource]
-					policy.TenantID = "another-tenant"
-					fixture.server.registry.resources[testOAuthResource] = policy
+				case "tenant removed":
+					delete(fixture.server.registry.tenants, testOAuthTenant)
 				case "client redirect changed":
 					fixture.serveMetadata(t, nativeMetadataDocument(testOAuthClient, "http://localhost/changed"))
 				}
@@ -414,7 +412,7 @@ func TestGitHubOAuthSimultaneousClients(t *testing.T) {
 			for _, grant := range []struct{ destination, verifier, clientID string }{{firstDestination, firstVerifier, testOAuthClient}, {secondDestination, secondVerifier, testMetadataClient}} {
 				form := codeTokenForm(queryValue(t, grant.destination, "code"), grant.verifier)
 				form.Set("client_id", grant.clientID)
-				response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+				response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 				assertStatus(t, response, 200)
 				tokens := decodeTokenResponse(t, response)
 				claims, err := fixture.signer.ParseAccessToken(tokens.AccessToken, time.Now())
@@ -475,7 +473,7 @@ func TestGitHubOAuthCurrentIdentityBeforeCodeAndExchange(t *testing.T) {
 						t.Fatal("failed identity validation issued a code")
 					}
 				} else {
-					response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
+					response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
 					assertOAuthError(t, response, "invalid_grant")
 				}
 			})

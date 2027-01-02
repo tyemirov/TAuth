@@ -119,7 +119,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	}
 	client := &http.Client{Transport: transport, Jar: jar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 
-	metadataResponse := doRequest(t, client, http.MethodGet, issuer+authorizationServerMetadataPath, nil)
+	metadataResponse := doRequest(t, client, http.MethodGet, issuer+authorizationServerMetadataPath+"/"+testOAuthTenant, nil)
 	assertStatus(t, metadataResponse, http.StatusOK)
 	metadataBody := readBody(t, metadataResponse)
 	if !strings.Contains(metadataBody, `"code_challenge_methods_supported":["S256"]`) || !strings.Contains(metadataBody, `"client_id_metadata_document_supported":true`) || !strings.Contains(metadataBody, `"resource_parameter_supported":true`) || !strings.Contains(metadataBody, `"authorization_response_iss_parameter_supported":true`) {
@@ -134,7 +134,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 
 	verifier := strings.Repeat("a", 43)
 	challenge := pkceChallenge(verifier)
-	authorizeURL := authorizationURL(issuer, challenge, "state-one", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+	authorizeURL := authorizationURL(tenantIssuer(issuer), challenge, "state-one", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 	authorizeResponse := doRequest(t, client, http.MethodGet, authorizeURL, nil)
 	assertStatus(t, authorizeResponse, http.StatusSeeOther)
 	loginLocation := authorizeResponse.Header.Get("Location")
@@ -164,27 +164,27 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	callbackLocation := consentResponse.Header.Get("Location")
 	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/consent", strings.NewReader(consentForm.Encode())), "invalid_request")
 	code := queryValue(t, callbackLocation, "code")
-	if queryValue(t, callbackLocation, "state") != "state-one" || queryValue(t, callbackLocation, "iss") != issuer || strings.Contains(callbackLocation, "access_token") || strings.Contains(callbackLocation, "refresh_token") {
+	if queryValue(t, callbackLocation, "state") != "state-one" || queryValue(t, callbackLocation, "iss") != tenantIssuer(issuer) || strings.Contains(callbackLocation, "access_token") || strings.Contains(callbackLocation, "refresh_token") {
 		t.Fatalf("unsafe callback redirect: %s", callbackLocation)
 	}
 
 	missingVerifierForm := codeTokenForm(code, verifier)
 	missingVerifierForm.Del("code_verifier")
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(missingVerifierForm.Encode())), "invalid_request")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(missingVerifierForm.Encode())), "invalid_request")
 	duplicateClientForm := codeTokenForm(code, verifier)
 	duplicateClientForm["client_id"] = []string{testOAuthClient, testOAuthClient}
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(duplicateClientForm.Encode())), "invalid_request")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(duplicateClientForm.Encode())), "invalid_request")
 	wrongVerifierForm := codeTokenForm(code, strings.Repeat("b", 43))
-	wrongVerifierResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(wrongVerifierForm.Encode()))
+	wrongVerifierResponse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(wrongVerifierForm.Encode()))
 	assertOAuthError(t, wrongVerifierResponse, "invalid_grant")
 	unknownTokenResourceForm := codeTokenForm(code, verifier)
 	unknownTokenResourceForm.Set("resource", testOAuthOrigin)
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(unknownTokenResourceForm.Encode())), "invalid_target")
-	tokenResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(unknownTokenResourceForm.Encode())), "invalid_target")
+	tokenResponse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 	assertStatus(t, tokenResponse, http.StatusOK)
 	tokens := decodeTokenResponse(t, tokenResponse)
 
-	validator := newResourceValidator(t, issuer, signer.JWKS(), time.Now)
+	validator := newResourceValidator(t, tenantIssuer(issuer), signer.JWKS(), time.Now)
 	claims, validateErr := validator.ValidateToken(context.Background(), tokens.AccessToken)
 	if validateErr != nil {
 		t.Fatalf("validate access token: %v", validateErr)
@@ -196,71 +196,71 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	if claims.Subject != account.UserID || claims.Audience[0] != testOAuthResource || claims.ClientID != testOAuthClient || claims.TenantID != testOAuthTenant || claims.Scope != testOAuthScope {
 		t.Fatalf("unexpected access claims: %#v", claims)
 	}
-	repeatAuthorize := doRequest(t, client, http.MethodGet, authorizationURL(issuer, challenge, "state-repeat", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
+	repeatAuthorize := doRequest(t, client, http.MethodGet, authorizationURL(tenantIssuer(issuer), challenge, "state-repeat", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
 	assertStatus(t, repeatAuthorize, http.StatusSeeOther)
 	if queryValue(t, repeatAuthorize.Header.Get("Location"), "state") != "state-repeat" || queryValue(t, repeatAuthorize.Header.Get("Location"), "code") == "" {
 		t.Fatal("active exact consent was not reused")
 	}
 
-	replayResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+	replayResponse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 	assertOAuthError(t, replayResponse, "invalid_grant")
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
 	unknownRefreshResource := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthOrigin}}
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(unknownRefreshResource.Encode())), "invalid_target")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(unknownRefreshResource.Encode())), "invalid_target")
 	invalidRefreshScope := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}, "scope": {"other:scope"}}
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(invalidRefreshScope.Encode())), "invalid_scope")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(invalidRefreshScope.Encode())), "invalid_scope")
 	duplicateRefreshScope := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}, "scope": {testOAuthScope, testOAuthScope}}
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(duplicateRefreshScope.Encode())), "invalid_request")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(duplicateRefreshScope.Encode())), "invalid_request")
 	refreshForm.Set("scope", testOAuthScope)
-	refreshResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(refreshForm.Encode()))
+	refreshResponse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(refreshForm.Encode()))
 	assertStatus(t, refreshResponse, http.StatusOK)
 	rotated := decodeTokenResponse(t, refreshResponse)
 	if rotated.RefreshToken == tokens.RefreshToken {
 		t.Fatal("refresh token was not rotated")
 	}
-	reuseResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(refreshForm.Encode()))
+	reuseResponse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(refreshForm.Encode()))
 	assertOAuthError(t, reuseResponse, "invalid_grant")
 	rotatedForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rotated.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-	rotatedAfterReuse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(rotatedForm.Encode()))
+	rotatedAfterReuse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(rotatedForm.Encode()))
 	assertOAuthError(t, rotatedAfterReuse, "invalid_grant")
 
-	deniedAuthorize := doRequest(t, client, http.MethodGet, authorizationURL(issuer, challenge, "state-deny", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
+	deniedAuthorize := doRequest(t, client, http.MethodGet, authorizationURL(tenantIssuer(issuer), challenge, "state-deny", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
 	assertStatus(t, deniedAuthorize, http.StatusSeeOther)
 	denialForm := url.Values{"request": {queryValue(t, deniedAuthorize.Header.Get("Location"), "request")}, "decision": {"deny"}}
 	denialResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/consent", strings.NewReader(denialForm.Encode()))
 	assertStatus(t, denialResponse, http.StatusSeeOther)
-	if queryValue(t, denialResponse.Header.Get("Location"), "error") != "access_denied" || queryValue(t, denialResponse.Header.Get("Location"), "iss") != issuer || strings.Contains(denialResponse.Header.Get("Location"), "code=") {
+	if queryValue(t, denialResponse.Header.Get("Location"), "error") != "access_denied" || queryValue(t, denialResponse.Header.Get("Location"), "iss") != tenantIssuer(issuer) || strings.Contains(denialResponse.Header.Get("Location"), "code=") {
 		t.Fatalf("unsafe denial redirect: %s", denialResponse.Header.Get("Location"))
 	}
 
-	revokeAuthorize := doRequest(t, client, http.MethodGet, authorizationURL(issuer, challenge, "state-revoke", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
+	revokeAuthorize := doRequest(t, client, http.MethodGet, authorizationURL(tenantIssuer(issuer), challenge, "state-revoke", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
 	assertStatus(t, revokeAuthorize, http.StatusSeeOther)
 	revokeConsentForm := url.Values{"request": {queryValue(t, revokeAuthorize.Header.Get("Location"), "request")}, "decision": {"approve"}}
 	revokeConsentResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/consent", strings.NewReader(revokeConsentForm.Encode()))
 	assertStatus(t, revokeConsentResponse, http.StatusSeeOther)
 	revokeCode := queryValue(t, revokeConsentResponse.Header.Get("Location"), "code")
-	revokeTokenResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(revokeCode, verifier).Encode()))
+	revokeTokenResponse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(codeTokenForm(revokeCode, verifier).Encode()))
 	assertStatus(t, revokeTokenResponse, http.StatusOK)
 	revokedTokens := decodeTokenResponse(t, revokeTokenResponse)
 	revocationForm := url.Values{"token": {revokedTokens.RefreshToken}, "client_id": {testOAuthClient}, "token_type_hint": {"future_token_type"}}
-	assertStatus(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/revoke", strings.NewReader(revocationForm.Encode())), http.StatusOK)
+	assertStatus(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/revoke", strings.NewReader(revocationForm.Encode())), http.StatusOK)
 	revokedRefreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {revokedTokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(revokedRefreshForm.Encode())), "invalid_grant")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(revokedRefreshForm.Encode())), "invalid_grant")
 	if _, stillValidErr := validator.ValidateToken(context.Background(), revokedTokens.AccessToken); stillValidErr != nil {
 		t.Fatalf("short-lived access token must remain valid until expiry: %v", stillValidErr)
 	}
-	expiredValidator := newResourceValidator(t, issuer, signer.JWKS(), func() time.Time { return time.Now().Add(2 * time.Minute) })
+	expiredValidator := newResourceValidator(t, tenantIssuer(issuer), signer.JWKS(), func() time.Time { return time.Now().Add(2 * time.Minute) })
 	if _, expiredErr := expiredValidator.ValidateToken(context.Background(), revokedTokens.AccessToken); expiredErr == nil {
 		t.Fatal("revoked access token remained valid past its bounded expiry")
 	}
 
-	invalidRedirect := authorizationURL(issuer, challenge, "state-two", "http://localhost:51196/other", testOAuthResource, testOAuthScope, testOAuthClient)
+	invalidRedirect := authorizationURL(tenantIssuer(issuer), challenge, "state-two", "http://localhost:51196/other", testOAuthResource, testOAuthScope, testOAuthClient)
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, invalidRedirect, nil), "invalid_request")
-	unknownResource := authorizationURL(issuer, challenge, "state-three", testOAuthRedirect, testOAuthOrigin, testOAuthScope, testOAuthClient)
+	unknownResource := authorizationURL(tenantIssuer(issuer), challenge, "state-three", testOAuthRedirect, testOAuthOrigin, testOAuthScope, testOAuthClient)
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, unknownResource, nil), "invalid_target")
-	unknownClient := authorizationURL(issuer, challenge, "state-four", testOAuthRedirect, testOAuthResource, testOAuthScope, "unknown-client")
+	unknownClient := authorizationURL(tenantIssuer(issuer), challenge, "state-four", testOAuthRedirect, testOAuthResource, testOAuthScope, "unknown-client")
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, unknownClient, nil), "unauthorized_client")
-	metadataAuthorize := authorizationURL(issuer, challenge, "state-metadata", testMetadataRedirect, testOAuthResource, testOAuthScope, testMetadataClient)
+	metadataAuthorize := authorizationURL(tenantIssuer(issuer), challenge, "state-metadata", testMetadataRedirect, testOAuthResource, testOAuthScope, testMetadataClient)
 	metadataAuthorizeResponse := doRequest(t, client, http.MethodGet, metadataAuthorize, nil)
 	assertStatus(t, metadataAuthorizeResponse, http.StatusSeeOther)
 	if !strings.HasPrefix(metadataAuthorizeResponse.Header.Get("Location"), issuer+"/oauth/consent?request=") {
@@ -274,16 +274,16 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	assertStatus(t, metadataConsentResponse, http.StatusSeeOther)
 	metadataTokenForm := codeTokenForm(queryValue(t, metadataConsentResponse.Header.Get("Location"), "code"), verifier)
 	metadataTokenForm.Set("client_id", testMetadataClient)
-	metadataTokenResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(metadataTokenForm.Encode()))
+	metadataTokenResponse := doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(metadataTokenForm.Encode()))
 	assertStatus(t, metadataTokenResponse, http.StatusOK)
 	metadataTokens := decodeTokenResponse(t, metadataTokenResponse)
 	metadataClaims, metadataValidateErr := validator.ValidateToken(context.Background(), metadataTokens.AccessToken)
 	if metadataValidateErr != nil || metadataClaims.ClientID != testMetadataClient {
 		t.Fatalf("validate metadata-client token: claims=%#v err=%v", metadataClaims, metadataValidateErr)
 	}
-	metadataRedirectMismatch := authorizationURL(issuer, challenge, "state-metadata-mismatch", testMetadataRedirect+"/undeclared", testOAuthResource, testOAuthScope, testMetadataClient)
+	metadataRedirectMismatch := authorizationURL(tenantIssuer(issuer), challenge, "state-metadata-mismatch", testMetadataRedirect+"/undeclared", testOAuthResource, testOAuthScope, testMetadataClient)
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, metadataRedirectMismatch, nil), "invalid_request")
-	invalidScope := doRequest(t, client, http.MethodGet, authorizationURL(issuer, challenge, "state-five", testOAuthRedirect, testOAuthResource, "llm-proxy:admin", testOAuthClient), nil)
+	invalidScope := doRequest(t, client, http.MethodGet, authorizationURL(tenantIssuer(issuer), challenge, "state-five", testOAuthRedirect, testOAuthResource, "llm-proxy:admin", testOAuthClient), nil)
 	assertStatus(t, invalidScope, http.StatusSeeOther)
 	if queryValue(t, invalidScope.Header.Get("Location"), "error") != "invalid_scope" {
 		t.Fatalf("expected invalid_scope redirect, got %s", invalidScope.Header.Get("Location"))
@@ -304,7 +304,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 		t.Fatalf("Google cookie jar: %v", googleJarErr)
 	}
 	googleClient := &http.Client{Transport: transport, Jar: googleJar, CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
-	googleAuthorize := doRequest(t, googleClient, http.MethodGet, authorizationURL(issuer, challenge, "state-google", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
+	googleAuthorize := doRequest(t, googleClient, http.MethodGet, authorizationURL(tenantIssuer(issuer), challenge, "state-google", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
 	assertStatus(t, googleAuthorize, http.StatusSeeOther)
 	googleLoginLocation := googleAuthorize.Header.Get("Location")
 	googleLoginPage := doRequest(t, googleClient, http.MethodGet, googleLoginLocation, nil)
@@ -353,7 +353,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	googleConsentResponse := doRequest(t, googleClient, http.MethodPost, issuer+"/oauth/consent", strings.NewReader(googleConsentForm.Encode()))
 	assertStatus(t, googleConsentResponse, http.StatusSeeOther)
 	googleCode := queryValue(t, googleConsentResponse.Header.Get("Location"), "code")
-	googleTokenResponse := doRequest(t, googleClient, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(googleCode, verifier).Encode()))
+	googleTokenResponse := doRequest(t, googleClient, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(codeTokenForm(googleCode, verifier).Encode()))
 	assertStatus(t, googleTokenResponse, http.StatusOK)
 	googleTokens := decodeTokenResponse(t, googleTokenResponse)
 	googleClaims, googleValidateErr := validator.ValidateToken(context.Background(), googleTokens.AccessToken)
@@ -401,15 +401,15 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	if staleRefreshErr != nil {
 		t.Fatalf("issue policy-change refresh token: %v", staleRefreshErr)
 	}
-	currentPolicy := oauthHandler.registry.resources[testOAuthResource]
+	currentPolicy := oauthHandler.registry.tenants[testOAuthTenant]
 	currentResource := currentPolicy.Resources[testOAuthResource]
 	delete(currentResource.Scopes, testOAuthScope)
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(staleCode, verifier).Encode())), "invalid_grant")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(codeTokenForm(staleCode, verifier).Encode())), "invalid_grant")
 	staleRefreshForm := url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {staleRefreshToken},
 		"client_id": {testOAuthClient}, "resource": {testOAuthResource},
 	}
-	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(staleRefreshForm.Encode())), "invalid_grant")
+	assertOAuthError(t, doRequest(t, client, http.MethodPost, tenantIssuer(issuer)+"/oauth/token", strings.NewReader(staleRefreshForm.Encode())), "invalid_grant")
 }
 
 func loadOAuthTestConfig(t *testing.T, issuer string) (*appconfig.ApplicationConfig, tenants.Config) {
@@ -489,6 +489,9 @@ tenants:
 	}
 	return appConfig, tenantConfig
 }
+
+// tenantIssuer returns the issuer of the default test tenant.
+func tenantIssuer(origin string) string { return origin + "/" + testOAuthTenant }
 
 func listenerAddress(issuer string) string { parsed, _ := url.Parse(issuer); return parsed.Host }
 
@@ -715,7 +718,7 @@ func TestSecurityOAuthPasswordSharesJSONBudget(t *testing.T) {
 		assertStatus(t, response, http.StatusUnauthorized)
 		response.Body.Close()
 	}
-	response := doRequest(t, client, http.MethodGet, authorizationURL(issuer, pkceChallenge(strings.Repeat("a", 43)), "budget", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
+	response := doRequest(t, client, http.MethodGet, authorizationURL(tenantIssuer(issuer), pkceChallenge(strings.Repeat("a", 43)), "budget", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
 	assertStatus(t, response, http.StatusSeeOther)
 	location := response.Header.Get("Location")
 	response.Body.Close()

@@ -327,7 +327,6 @@ func LoadResolvedConfig(document FileDocument) (Config, error) {
 	nativeGoogleClientIDs := make(map[string]TenantID)
 	nativeAppleClientIDs := make(map[string]TenantID)
 	appleNotificationAudiences := make(map[string]TenantID)
-	oauthResourceIDs := make(map[string]TenantID)
 	oauthClientIDs := make(map[string]TenantID)
 	orderedTenants := make([]Tenant, 0, len(document.Tenants))
 	cookieScopes := make([]tenantCookieScope, 0, len(document.Tenants))
@@ -376,12 +375,6 @@ func LoadResolvedConfig(document FileDocument) (Config, error) {
 				)
 			}
 			nativeAppleClientIDs[nativeAppleClientID] = tenant.id
-		}
-		for _, resource := range tenant.OAuthAuthorization().Resources() {
-			if otherTenantID, exists := oauthResourceIDs[resource.Identifier()]; exists {
-				return Config{}, fmt.Errorf("%w: tenant.oauth_duplicate_resource resource=%s tenant=%s other_tenant=%s", ErrInvalidTenantConfig, resource.Identifier(), tenant.id, otherTenantID)
-			}
-			oauthResourceIDs[resource.Identifier()] = tenant.id
 		}
 		for _, client := range tenant.OAuthAuthorization().Clients() {
 			if otherTenantID, exists := oauthClientIDs[client.ID()]; exists {

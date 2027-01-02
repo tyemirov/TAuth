@@ -23,7 +23,12 @@ import (
 
 var errInactiveUser = errors.New("oauth.user.inactive")
 
-const authorizationServerMetadataPath = "/.well-known/oauth-authorization-server"
+const (
+	authorizationServerMetadataPath = "/.well-known/oauth-authorization-server"
+
+	tenantIDParameter = "tenant_id"
+	tenantIDSegment   = "/:" + tenantIDParameter
+)
 
 const (
 	maximumOAuthParameterBytes = 2048
@@ -47,7 +52,7 @@ type BrowserSessions interface {
 	LoginGoogle(ctx context.Context, response http.ResponseWriter, request *http.Request, tenantID string, googleIDToken string, nonceToken string) (accepted bool, err error)
 }
 
-// Server implements one OAuth 2.1 authorization issuer across tenant resources.
+// Server implements one OAuth 2.1 authorization issuer for each tenant. All issuers share the login and consent pages and the JWKS.
 type Server struct {
 	config           appconfig.OAuthServerConfig
 	registry         Registry
@@ -84,11 +89,7 @@ func (server *Server) Mount(router gin.IRouter) error {
 		address string
 		handler http.HandlerFunc
 	}{
-		{http.MethodGet, authorizationServerMetadataPath, server.handleMetadata},
 		{http.MethodGet, endpointPath(server.config.JWKSURI()), server.handleJWKS},
-		{http.MethodGet, endpointPath(server.config.AuthorizationEndpoint()), server.handleAuthorize},
-		{http.MethodPost, endpointPath(server.config.TokenEndpoint()), server.handleToken},
-		{http.MethodPost, endpointPath(server.config.RevocationEndpoint()), server.handleRevocation},
 		{http.MethodPost, githubCredentialsPath, server.handleGitHubCredentials},
 		{http.MethodGet, endpointPath(server.config.LoginEndpoint()), server.handleLogin},
 		{http.MethodPost, endpointPath(server.config.LoginEndpoint()), server.handleLogin},
@@ -101,21 +102,36 @@ func (server *Server) Mount(router gin.IRouter) error {
 		}
 		router.Handle(route.method, route.address, gin.WrapF(route.handler))
 	}
+	router.GET(authorizationServerMetadataPath+tenantIDSegment, server.forTenant(server.handleMetadata))
+	router.GET(tenantIDSegment+server.config.AuthorizationPath(), server.forTenant(server.handleAuthorize))
+	router.POST(tenantIDSegment+server.config.TokenPath(), server.forTenant(server.handleToken))
+	router.POST(tenantIDSegment+server.config.RevocationPath(), server.forTenant(server.handleRevocation))
 	return nil
 }
 
-func (server *Server) handleMetadata(response http.ResponseWriter, request *http.Request) {
-	if request.Method != http.MethodGet {
-		response.WriteHeader(http.StatusMethodNotAllowed)
-		return
+type tenantHandler func(response http.ResponseWriter, request *http.Request, policy TenantPolicy)
+
+// forTenant binds a request to the tenant in the issuer path.
+func (server *Server) forTenant(handle tenantHandler) gin.HandlerFunc {
+	return func(contextGin *gin.Context) {
+		policy, exists := server.registry.Tenant(contextGin.Param(tenantIDParameter))
+		if !exists {
+			writeOAuthError(contextGin.Writer, http.StatusNotFound, "invalid_request")
+			return
+		}
+		handle(contextGin.Writer, contextGin.Request, policy)
 	}
+}
+
+func (server *Server) handleMetadata(response http.ResponseWriter, _ *http.Request, policy TenantPolicy) {
+	tenant := server.config.TenantIssuer(policy.TenantID)
 	writePublicJSON(response, http.StatusOK, map[string]any{
-		"issuer":                                         server.config.Issuer(),
-		"authorization_endpoint":                         server.config.AuthorizationEndpoint(),
-		"token_endpoint":                                 server.config.TokenEndpoint(),
-		"revocation_endpoint":                            server.config.RevocationEndpoint(),
+		"issuer":                                         tenant.Issuer(),
+		"authorization_endpoint":                         tenant.AuthorizationEndpoint(),
+		"token_endpoint":                                 tenant.TokenEndpoint(),
+		"revocation_endpoint":                            tenant.RevocationEndpoint(),
 		"jwks_uri":                                       server.config.JWKSURI(),
-		"scopes_supported":                               server.registry.SupportedScopes(),
+		"scopes_supported":                               policy.SupportedScopes(),
 		"response_types_supported":                       []string{"code"},
 		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
 		"token_endpoint_auth_methods_supported":          []string{"none"},
@@ -131,7 +147,7 @@ func (server *Server) handleJWKS(response http.ResponseWriter, request *http.Req
 	writePublicJSON(response, http.StatusOK, server.signer.JWKS())
 }
 
-func (server *Server) handleAuthorize(response http.ResponseWriter, request *http.Request) {
+func (server *Server) handleAuthorize(response http.ResponseWriter, request *http.Request, policy TenantPolicy) {
 	values := request.URL.Query()
 	responseType, responseTypeOK := singleValue(values, "response_type")
 	clientID, clientIDOK := singleValue(values, "client_id")
@@ -154,8 +170,8 @@ func (server *Server) handleAuthorize(response http.ResponseWriter, request *htt
 		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	policy, resource, resourceErr := server.registry.ResolveResource(resourceID)
-	if resourceErr != nil {
+	resource, resourceExists := policy.Resources[resourceID]
+	if !resourceExists {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_target")
 		return
 	}
@@ -170,7 +186,7 @@ func (server *Server) handleAuthorize(response http.ResponseWriter, request *htt
 	}
 	_, normalizedScope, validateScopeErr := validateRequestedScopes(resource, client, rawScope)
 	if validateScopeErr != nil {
-		server.redirectAuthorizationError(response, redirectURI, state, "invalid_scope")
+		server.redirectAuthorizationError(response, policy.TenantID, redirectURI, state, "invalid_scope")
 		return
 	}
 	redirectURL, parseRedirectErr := url.Parse(redirectURI)
@@ -353,8 +369,8 @@ func (server *Server) handleConsent(response http.ResponseWriter, request *http.
 		redirectIssuerPage(response, server.config.LoginEndpoint(), requestToken)
 		return
 	}
-	policy, resource, resourceErr := server.registry.ResolveResource(pending.Resource)
-	if resourceErr != nil || policy.TenantID != pending.TenantID {
+	policy, resource, resourceErr := server.registry.ResolveResource(pending.TenantID, pending.Resource)
+	if resourceErr != nil {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -378,7 +394,7 @@ func (server *Server) handleConsent(response http.ResponseWriter, request *http.
 			writeAuthorizationRequestStoreError(response, consumeErr)
 			return
 		}
-		server.redirectAuthorizationError(response, pending.RedirectURI, pending.State, "access_denied")
+		server.redirectAuthorizationError(response, pending.TenantID, pending.RedirectURI, pending.State, "access_denied")
 		return
 	}
 	if decision != "approve" {
@@ -393,7 +409,7 @@ func (server *Server) handleConsent(response http.ResponseWriter, request *http.
 	server.completeAndRedirect(response, request, requestToken, pending, userID, consent, now)
 }
 
-func (server *Server) handleToken(response http.ResponseWriter, request *http.Request) {
+func (server *Server) handleToken(response http.ResponseWriter, request *http.Request, policy TenantPolicy) {
 	response.Header().Set("Cache-Control", "no-store")
 	response.Header().Set("Pragma", "no-cache")
 	if !validFormRequest(request) || request.Header.Get("Authorization") != "" || parseBoundedForm(response, request) != nil {
@@ -411,23 +427,23 @@ func (server *Server) handleToken(response http.ResponseWriter, request *http.Re
 			writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 			return
 		}
-		server.exchangeAuthorizationCode(response, request)
+		server.exchangeAuthorizationCode(response, request, policy)
 	case "refresh_token":
 		if !definedFormParametersValid(request.PostForm, []string{"grant_type", "refresh_token", "client_id", "resource"}, []string{"scope"}, "") {
 			writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 			return
 		}
-		server.exchangeRefreshToken(response, request)
+		server.exchangeRefreshToken(response, request, policy)
 	default:
 		writeOAuthError(response, http.StatusBadRequest, "unsupported_grant_type")
 	}
 }
 
-func (server *Server) exchangeAuthorizationCode(response http.ResponseWriter, request *http.Request) {
+func (server *Server) exchangeAuthorizationCode(response http.ResponseWriter, request *http.Request, policy TenantPolicy) {
 	clientID := request.PostForm.Get("client_id")
 	resourceID := request.PostForm.Get("resource")
-	policy, resource, resourceErr := server.registry.ResolveResource(resourceID)
-	if resourceErr != nil {
+	resource, resourceExists := policy.Resources[resourceID]
+	if !resourceExists {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_target")
 		return
 	}
@@ -438,7 +454,7 @@ func (server *Server) exchangeAuthorizationCode(response http.ResponseWriter, re
 	}
 	now := server.now().UTC()
 	grant, refreshToken, redeemErr := server.store.RedeemAuthorizationCode(request.Context(), request.PostForm.Get("code"), CodeExchange{
-		ClientID: clientID, Resource: resourceID,
+		TenantID: policy.TenantID, ClientID: clientID, Resource: resourceID,
 		CodeVerifier: request.PostForm.Get("code_verifier"), NowUnix: now.Unix(), RefreshExpiresAtUnix: now.Add(policy.RefreshTokenTTL).Unix(),
 	}, server.requireActiveUser)
 	if redeemErr != nil {
@@ -451,7 +467,7 @@ func (server *Server) exchangeAuthorizationCode(response http.ResponseWriter, re
 		}
 		return
 	}
-	if policyErr := server.enforceCurrentGrantPolicy(request.Context(), policy, resource, client, grant.TenantID, grant.ConsentID, grant.Scope, grant.DisclosurePolicy, now.Unix()); policyErr != nil {
+	if policyErr := server.enforceCurrentGrantPolicy(request.Context(), resource, client, grant.ConsentID, grant.Scope, grant.DisclosurePolicy, now.Unix()); policyErr != nil {
 		if errors.Is(policyErr, ErrInvalidScope) {
 			writeOAuthError(response, http.StatusBadRequest, "invalid_grant")
 		} else {
@@ -472,7 +488,7 @@ func (server *Server) exchangeAuthorizationCode(response http.ResponseWriter, re
 	server.writeTokenResponse(response, refreshGrant, identities, refreshToken, policy.AccessTokenTTL, now)
 }
 
-func (server *Server) exchangeRefreshToken(response http.ResponseWriter, request *http.Request) {
+func (server *Server) exchangeRefreshToken(response http.ResponseWriter, request *http.Request, policy TenantPolicy) {
 	clientID := request.PostForm.Get("client_id")
 	resourceID := request.PostForm.Get("resource")
 	requestedScope, scopeOK := normalizeScopeParameter(request.PostForm.Get("scope"))
@@ -480,8 +496,8 @@ func (server *Server) exchangeRefreshToken(response http.ResponseWriter, request
 		writeOAuthError(response, http.StatusBadRequest, "invalid_scope")
 		return
 	}
-	policy, resource, resourceErr := server.registry.ResolveResource(resourceID)
-	if resourceErr != nil {
+	resource, resourceExists := policy.Resources[resourceID]
+	if !resourceExists {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_target")
 		return
 	}
@@ -491,7 +507,7 @@ func (server *Server) exchangeRefreshToken(response http.ResponseWriter, request
 		return
 	}
 	now := server.now().UTC()
-	grant, rotatedToken, rotateErr := server.store.RotateRefreshToken(request.Context(), request.PostForm.Get("refresh_token"), clientID, resourceID, requestedScope, now.Unix(), server.requireActiveUser)
+	grant, rotatedToken, rotateErr := server.store.RotateRefreshToken(request.Context(), policy.TenantID, request.PostForm.Get("refresh_token"), clientID, resourceID, requestedScope, now.Unix(), server.requireActiveUser)
 	if rotateErr != nil {
 		if errors.Is(rotateErr, ErrAuthorizationCapacity) {
 			writeOAuthCapacityError(response)
@@ -504,7 +520,7 @@ func (server *Server) exchangeRefreshToken(response http.ResponseWriter, request
 		}
 		return
 	}
-	if policyErr := server.enforceCurrentGrantPolicy(request.Context(), policy, resource, client, grant.TenantID, grant.ConsentID, grant.Scope, grant.DisclosurePolicy, now.Unix()); policyErr != nil {
+	if policyErr := server.enforceCurrentGrantPolicy(request.Context(), resource, client, grant.ConsentID, grant.Scope, grant.DisclosurePolicy, now.Unix()); policyErr != nil {
 		if errors.Is(policyErr, ErrInvalidScope) {
 			writeOAuthError(response, http.StatusBadRequest, "invalid_grant")
 		} else {
@@ -538,7 +554,7 @@ func (server *Server) writeTokenResponse(response http.ResponseWriter, grant Ref
 	})
 }
 
-func (server *Server) handleRevocation(response http.ResponseWriter, request *http.Request) {
+func (server *Server) handleRevocation(response http.ResponseWriter, request *http.Request, policy TenantPolicy) {
 	response.Header().Set("Cache-Control", "no-store")
 	if !validFormRequest(request) || request.Header.Get("Authorization") != "" || parseBoundedForm(response, request) != nil {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
@@ -552,10 +568,10 @@ func (server *Server) handleRevocation(response http.ResponseWriter, request *ht
 	clientID := request.PostForm.Get("client_id")
 	now := server.now().UTC()
 	var revokeErr error
-	if claims, parseErr := server.signer.ParseAccessToken(token, now); parseErr == nil && claims.ClientID == clientID {
+	if claims, parseErr := server.signer.ParseAccessToken(token, now); parseErr == nil && claims.TenantID == policy.TenantID && claims.ClientID == clientID {
 		revokeErr = server.store.RevokeConsent(request.Context(), claims.GrantID, now.Unix())
 	} else {
-		revokeErr = server.store.RevokeRefreshToken(request.Context(), token, clientID, now.Unix())
+		revokeErr = server.store.RevokeRefreshToken(request.Context(), policy.TenantID, token, clientID, now.Unix())
 	}
 	if revokeErr != nil {
 		writeOAuthError(response, http.StatusInternalServerError, "server_error")
@@ -602,10 +618,7 @@ func (server *Server) requireActiveUser(ctx context.Context, tenantID string, us
 	return nil
 }
 
-func (server *Server) enforceCurrentGrantPolicy(ctx context.Context, policy TenantPolicy, resource Resource, client Client, tenantID string, consentID string, scope string, disclosurePolicy string, nowUnix int64) error {
-	if tenantID != policy.TenantID {
-		return ErrInvalidScope
-	}
+func (server *Server) enforceCurrentGrantPolicy(ctx context.Context, resource Resource, client Client, consentID string, scope string, disclosurePolicy string, nowUnix int64) error {
 	if _, _, scopeErr := validateRequestedScopes(resource, client, scope); scopeErr == nil && disclosurePolicy == identityDisclosurePolicy(resource, scope) {
 		return nil
 	}
@@ -630,8 +643,8 @@ func (server *Server) pendingBrowserRequest(response http.ResponseWriter, reques
 		writeAuthorizationRequestStoreError(response, pendingErr)
 		return AuthorizationRequest{}, "", false
 	}
-	policy, resource, resourceErr := server.registry.ResolveResource(pending.Resource)
-	if resourceErr != nil || policy.TenantID != pending.TenantID || pending.DisclosurePolicy != identityDisclosurePolicy(resource, pending.Scope) {
+	_, resource, resourceErr := server.registry.ResolveResource(pending.TenantID, pending.Resource)
+	if resourceErr != nil || pending.DisclosurePolicy != identityDisclosurePolicy(resource, pending.Scope) {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 		return AuthorizationRequest{}, "", false
 	}
@@ -647,14 +660,14 @@ func (server *Server) completeAndRedirect(response http.ResponseWriter, request 
 	if !server.requireGitHubCredential(response, request, pending, requestToken, userID) {
 		return
 	}
-	_, resource, err := server.registry.ResolveResource(pending.Resource)
+	_, resource, err := server.registry.ResolveResource(pending.TenantID, pending.Resource)
 	if err != nil {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_target")
 		return
 	}
 	if _, err := server.grantedIdentities(request.Context(), pending.TenantID, userID, resource, pending.Scope); err != nil {
 		if errors.Is(err, authkit.ErrRequiredIdentityMissing) {
-			server.redirectAuthorizationError(response, pending.RedirectURI, pending.State, "access_denied")
+			server.redirectAuthorizationError(response, pending.TenantID, pending.RedirectURI, pending.State, "access_denied")
 		} else {
 			writeOAuthError(response, http.StatusInternalServerError, "server_error")
 		}
@@ -673,7 +686,7 @@ func (server *Server) completeAndRedirect(response http.ResponseWriter, request 
 		writeAuthorizationRequestStoreError(response, issueErr)
 		return
 	}
-	redirectWithParameters(response, pending.RedirectURI, map[string]string{"code": code, "iss": server.config.Issuer(), "state": pending.State})
+	redirectWithParameters(response, pending.RedirectURI, map[string]string{"code": code, "iss": server.config.TenantIssuer(pending.TenantID).Issuer(), "state": pending.State})
 }
 
 func writeAuthorizationRequestStoreError(response http.ResponseWriter, storeErr error) {
@@ -729,7 +742,7 @@ func parseBoundedForm(response http.ResponseWriter, request *http.Request) error
 }
 
 func (server *Server) parseBrowserForm(response http.ResponseWriter, request *http.Request, fields []string, untrimmedField string) bool {
-	if !validFormRequest(request) || request.Header.Get("Authorization") != "" || !requestOriginMatchesIssuer(request, server.config.Issuer()) || parseBoundedForm(response, request) != nil || len(request.PostForm) != len(fields) || !definedFormParametersValid(request.PostForm, fields, nil, untrimmedField) {
+	if !validFormRequest(request) || request.Header.Get("Authorization") != "" || !requestOriginMatches(request, server.config.IssuerOrigin()) || parseBoundedForm(response, request) != nil || len(request.PostForm) != len(fields) || !definedFormParametersValid(request.PostForm, fields, nil, untrimmedField) {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 		return false
 	}
@@ -737,7 +750,7 @@ func (server *Server) parseBrowserForm(response http.ResponseWriter, request *ht
 }
 
 func (server *Server) parseBrowserLoginForm(response http.ResponseWriter, request *http.Request) (string, bool) {
-	if !validFormRequest(request) || request.Header.Get("Authorization") != "" || !requestOriginMatchesIssuer(request, server.config.Issuer()) || parseBoundedForm(response, request) != nil {
+	if !validFormRequest(request) || request.Header.Get("Authorization") != "" || !requestOriginMatches(request, server.config.IssuerOrigin()) || parseBoundedForm(response, request) != nil {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 		return "", false
 	}
@@ -760,9 +773,9 @@ func (server *Server) parseBrowserLoginForm(response http.ResponseWriter, reques
 	return provider, true
 }
 
-func requestOriginMatchesIssuer(request *http.Request, issuer string) bool {
+func requestOriginMatches(request *http.Request, issuerOrigin string) bool {
 	originURL, originErr := url.Parse(request.Header.Get("Origin"))
-	issuerURL, issuerErr := url.Parse(issuer)
+	issuerURL, issuerErr := url.Parse(issuerOrigin)
 	if originErr != nil || issuerErr != nil || originURL.Path != "" || originURL.RawQuery != "" || originURL.Fragment != "" || originURL.User != nil {
 		return false
 	}
@@ -833,8 +846,8 @@ func issuerPageURL(endpoint string, requestToken string) string {
 	return parsed.String()
 }
 
-func (server *Server) redirectAuthorizationError(response http.ResponseWriter, redirectURI string, state string, code string) {
-	redirectWithParameters(response, redirectURI, map[string]string{"error": code, "iss": server.config.Issuer(), "state": state})
+func (server *Server) redirectAuthorizationError(response http.ResponseWriter, tenantID string, redirectURI string, state string, code string) {
+	redirectWithParameters(response, redirectURI, map[string]string{"error": code, "iss": server.config.TenantIssuer(tenantID).Issuer(), "state": state})
 }
 
 func redirectWithParameters(response http.ResponseWriter, address string, parameters map[string]string) {

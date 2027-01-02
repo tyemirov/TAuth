@@ -17,7 +17,7 @@ import (
 
 func main() {
 	validator, err := oauthvalidator.New(oauthvalidator.Config{
-		Issuer:         "https://auth.example.com",
+		Issuer:         "https://auth.example.com/product",
 		Audience:       "https://api.example.com",
 		RequiredScopes: []string{"documents:read"},
 		JWKSURL:        "https://auth.example.com/oauth/jwks",
@@ -51,6 +51,11 @@ func main() {
 	_ = http.ListenAndServe(":8080", nil)
 }
 ```
+
+Set `Issuer` to the issuer of your TAuth tenant: the TAuth origin with the tenant
+ID as the path. Advertise the same value in `authorization_servers` of the
+protected-resource metadata. All tenants share the JWKS URL, so the exact issuer
+match is the check that rejects the tokens of other tenants.
 
 The validator accepts only ES256 tokens with `typ=at+jwt` and a known `kid`.
 It validates the issuer, exact audience, expiry, issued-at claim, subject,

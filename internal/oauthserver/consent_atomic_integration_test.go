@@ -32,7 +32,7 @@ func TestOAuthConsentExistingGrantAfterFreshLogin(t *testing.T) {
 				t.Fatal("fresh login changed OAuth state")
 			}
 			code := queryValue(t, destination, "code")
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 			assertStatus(t, response, http.StatusOK)
 			response.Body.Close()
 			assertOAuthError(t, doRequest(t, fixture.client, http.MethodGet, consentURL, nil), "invalid_request")
@@ -52,7 +52,7 @@ func TestOAuthConsentFreshLoginRequiresNewGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			destination := fixture.approve(t, consentURL)
-			response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
+			response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
 			assertStatus(t, response, http.StatusOK)
 			tokens := decodeTokenResponse(t, response)
 			switch condition {
@@ -60,7 +60,7 @@ func TestOAuthConsentFreshLoginRequiresNewGrant(t *testing.T) {
 				fixture.provider.UserJSON = `{"id":42,"login":"second-user","name":"Second User"}`
 				fixture.provider.EmailsJSON = `[{"email":"second@example.com","primary":true,"verified":true}]`
 			case "expired-grant":
-				policy, _, err := fixture.server.registry.ResolveResource(pending.Resource)
+				policy, _, err := fixture.server.registry.ResolveResource(pending.TenantID, pending.Resource)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -68,7 +68,7 @@ func TestOAuthConsentFreshLoginRequiresNewGrant(t *testing.T) {
 				fixture.server.now = func() time.Time { return future }
 			case "revoked-grant":
 				form := url.Values{"token": {tokens.RefreshToken}, "client_id": {testOAuthClient}}
-				response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/revoke", strings.NewReader(form.Encode()))
+				response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/revoke", strings.NewReader(form.Encode()))
 				assertStatus(t, response, http.StatusOK)
 				response.Body.Close()
 			}
@@ -120,7 +120,7 @@ func TestOAuthConsentStorageFailurePreservesRequest(t *testing.T) {
 			}
 			destination := fixture.approve(t, consentURL)
 			code := queryValue(t, destination, "code")
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 			assertStatus(t, response, http.StatusOK)
 			response.Body.Close()
 			response = doRequest(t, fixture.client, http.MethodPost, consentURL, strings.NewReader(form.Encode()))
@@ -138,7 +138,7 @@ func TestOAuthConsentExistingGrantFailurePreservesRequest(t *testing.T) {
 	if err := store.db.Exec("CREATE TRIGGER reject_oauth_write BEFORE INSERT ON " + oauthAuthorizationCodesTable + " BEGIN SELECT RAISE(ABORT, 'injected storage failure'); END").Error; err != nil {
 		t.Fatal(err)
 	}
-	authorize := authorizationURL(fixture.issuer, pkceChallenge(verifier), "repeat-consent", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+	authorize := authorizationURL(tenantIssuer(fixture.issuer), pkceChallenge(verifier), "repeat-consent", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 	response := doRequest(t, fixture.client, http.MethodGet, authorize, nil)
 	assertStatus(t, response, http.StatusInternalServerError)
 	response.Body.Close()

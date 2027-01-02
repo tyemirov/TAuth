@@ -351,6 +351,13 @@ tenants:
 	if oauth["enabled"] != true || oauth["active_signing_key_id"] != "active" || len(oauth["signing_keys"].([]any)) != 1 {
 		t.Fatalf("unexpected OAuth preflight payload: %#v", oauth)
 	}
+	tenant := effective["tenants"].([]any)[0].(map[string]any)
+	tenantOAuth := tenant["oauth"].(map[string]any)
+	issuer := oauth["issuer_origin"].(string) + "/" + tenant["tenant_id"].(string)
+	if tenantOAuth["issuer"] != issuer || tenantOAuth["authorization_endpoint"] != issuer+"/oauth/authorize" ||
+		tenantOAuth["token_endpoint"] != issuer+"/oauth/token" || tenantOAuth["revocation_endpoint"] != issuer+"/oauth/revoke" {
+		t.Fatalf("unexpected tenant issuer in preflight payload: %#v", tenantOAuth)
+	}
 }
 
 func TestBuildReportAllowsOAuthServerBeforeTenantOAuth(t *testing.T) {

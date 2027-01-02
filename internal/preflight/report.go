@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	reportSchemaVersion        = "tauth.preflight.v9"
-	endpointContractVersion    = "tauth.http.v4"
+	reportSchemaVersion        = "tauth.preflight.v10"
+	endpointContractVersion    = "tauth.http.v5"
 	errorCodeLoadConfig        = "preflight.load_config"
 	errorCodeLoadTenants       = "preflight.load_tenants"
 	errorCodeValidateCORS      = "preflight.validate_cors"
@@ -51,10 +51,7 @@ type serverPayload struct {
 
 type oauthServerPayload struct {
 	Enabled                 bool                     `json:"enabled"`
-	Issuer                  string                   `json:"issuer,omitempty"`
-	AuthorizationEndpoint   string                   `json:"authorization_endpoint,omitempty"`
-	TokenEndpoint           string                   `json:"token_endpoint,omitempty"`
-	RevocationEndpoint      string                   `json:"revocation_endpoint,omitempty"`
+	IssuerOrigin            string                   `json:"issuer_origin,omitempty"`
 	JWKSURI                 string                   `json:"jwks_uri,omitempty"`
 	LoginEndpoint           string                   `json:"login_endpoint,omitempty"`
 	ConsentEndpoint         string                   `json:"consent_endpoint,omitempty"`
@@ -129,6 +126,10 @@ type tenantPayload struct {
 
 type oauthTenantPayload struct {
 	Enabled                      bool                   `json:"enabled"`
+	Issuer                       string                 `json:"issuer,omitempty"`
+	AuthorizationEndpoint        string                 `json:"authorization_endpoint,omitempty"`
+	TokenEndpoint                string                 `json:"token_endpoint,omitempty"`
+	RevocationEndpoint           string                 `json:"revocation_endpoint,omitempty"`
 	AccessTokenTTL               string                 `json:"access_token_ttl,omitempty"`
 	RefreshTokenTTL              string                 `json:"refresh_token_ttl,omitempty"`
 	ConsentTTL                   string                 `json:"consent_ttl,omitempty"`
@@ -247,7 +248,7 @@ func (reporter configReporter) Build(mode preflight.RedactionMode) (json.RawMess
 			EnableTenantHeaderOverride:  bool(reporter.config.Server.EnableTenantHeaderOverride),
 			OAuth:                       oauthPayload,
 		},
-		Tenants: buildTenantPayloads(reporter.tenantConfig, reporter.registry, mode),
+		Tenants: buildTenantPayloads(reporter.config.OAuthServer(), reporter.tenantConfig, reporter.registry, mode),
 	}
 	payloadBytes, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
@@ -256,7 +257,7 @@ func (reporter configReporter) Build(mode preflight.RedactionMode) (json.RawMess
 	return payloadBytes, nil
 }
 
-func buildTenantPayloads(config tenants.Config, registry authkit.TenantRegistry, mode preflight.RedactionMode) []tenantPayload {
+func buildTenantPayloads(oauthServer appconfig.OAuthServerConfig, config tenants.Config, registry authkit.TenantRegistry, mode preflight.RedactionMode) []tenantPayload {
 	tenantList := config.Tenants()
 	payloads := make([]tenantPayload, 0, len(tenantList))
 	for _, tenant := range tenantList {
@@ -313,7 +314,7 @@ func buildTenantPayloads(config tenants.Config, registry authkit.TenantRegistry,
 			SameSiteMode:               formatSameSiteMode(serverConfig.SameSiteMode),
 			JWTIssuer:                  serverConfig.AppJWTIssuer,
 			JWTSigningKeyFingerprint:   preflight.HashSHA256Hex(tenant.SigningKey()),
-			OAuth:                      buildOAuthTenantPayload(tenant.OAuthAuthorization()),
+			OAuth:                      buildOAuthTenantPayload(oauthServer.TenantIssuer(tenantID), tenant.OAuthAuthorization()),
 		}
 		if tenant.AppleOAuth().Enabled() {
 			payload.ApplePrivateKeyFingerprint = preflight.HashSHA256Hex([]byte(tenant.AppleOAuth().PrivateKey()))
@@ -333,10 +334,7 @@ func buildOAuthServerPayload(config appconfig.OAuthServerConfig) (oauthServerPay
 		return payload, nil
 	}
 	policy := config.ClientMetadata()
-	payload.Issuer = config.Issuer()
-	payload.AuthorizationEndpoint = config.AuthorizationEndpoint()
-	payload.TokenEndpoint = config.TokenEndpoint()
-	payload.RevocationEndpoint = config.RevocationEndpoint()
+	payload.IssuerOrigin = config.IssuerOrigin()
 	payload.JWKSURI = config.JWKSURI()
 	payload.LoginEndpoint = config.LoginEndpoint()
 	payload.ConsentEndpoint = config.ConsentEndpoint()
@@ -360,11 +358,15 @@ func buildOAuthServerPayload(config appconfig.OAuthServerConfig) (oauthServerPay
 	return payload, nil
 }
 
-func buildOAuthTenantPayload(config tenants.OAuthAuthorization) oauthTenantPayload {
+func buildOAuthTenantPayload(issuer appconfig.OAuthTenantIssuer, config tenants.OAuthAuthorization) oauthTenantPayload {
 	payload := oauthTenantPayload{Enabled: config.Enabled()}
 	if !config.Enabled() {
 		return payload
 	}
+	payload.Issuer = issuer.Issuer()
+	payload.AuthorizationEndpoint = issuer.AuthorizationEndpoint()
+	payload.TokenEndpoint = issuer.TokenEndpoint()
+	payload.RevocationEndpoint = issuer.RevocationEndpoint()
 	payload.AccessTokenTTL = config.AccessTokenTTL().String()
 	payload.RefreshTokenTTL = config.RefreshTokenTTL().String()
 	payload.ConsentTTL = config.ConsentTTL().String()

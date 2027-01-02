@@ -211,7 +211,7 @@ func (store *MemoryStore) RedeemAuthorizationCode(ctx context.Context, code stri
 	if !exists || record.consumedAtUnix != 0 || record.grant.ExpiresAtUnix <= exchange.NowUnix {
 		return AuthorizationGrant{}, "", ErrAuthorizationCodeInvalid
 	}
-	if record.grant.ClientID != exchange.ClientID || record.grant.Resource != exchange.Resource {
+	if record.grant.TenantID != exchange.TenantID || record.grant.ClientID != exchange.ClientID || record.grant.Resource != exchange.Resource {
 		return AuthorizationGrant{}, "", ErrAuthorizationCodeInvalid
 	}
 	if !pkceVerifierMatches(record.grant.CodeChallenge, exchange.CodeVerifier) {
@@ -260,13 +260,13 @@ func (store *MemoryStore) issueRefreshTokenLocked(grant RefreshGrant, nowUnix in
 }
 
 // RotateRefreshToken rotates an active family member and detects family reuse.
-func (store *MemoryStore) RotateRefreshToken(ctx context.Context, refreshToken string, clientID string, resource string, scope string, nowUnix int64, authorize AccountAuthorization) (RefreshGrant, string, error) {
+func (store *MemoryStore) RotateRefreshToken(ctx context.Context, tenantID string, refreshToken string, clientID string, resource string, scope string, nowUnix int64, authorize AccountAuthorization) (RefreshGrant, string, error) {
 	digest := digestToken(refreshToken)
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	store.cleanupExpiredLocked(nowUnix)
 	record, exists := store.refreshTokens[digest]
-	if !exists || record.grant.ClientID != clientID || record.grant.Resource != resource || record.grant.ExpiresAtUnix <= nowUnix {
+	if !exists || record.grant.TenantID != tenantID || record.grant.ClientID != clientID || record.grant.Resource != resource || record.grant.ExpiresAtUnix <= nowUnix {
 		return RefreshGrant{}, "", ErrRefreshTokenInvalid
 	}
 	if scope != "" && record.grant.Scope != scope {
@@ -297,12 +297,12 @@ func (store *MemoryStore) RotateRefreshToken(ctx context.Context, refreshToken s
 }
 
 // RevokeRefreshToken revokes the full family and its consent without revealing token existence.
-func (store *MemoryStore) RevokeRefreshToken(ctx context.Context, refreshToken string, clientID string, nowUnix int64) error {
+func (store *MemoryStore) RevokeRefreshToken(ctx context.Context, tenantID string, refreshToken string, clientID string, nowUnix int64) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	store.cleanupExpiredLocked(nowUnix)
 	record, exists := store.refreshTokens[digestToken(refreshToken)]
-	if !exists || record.grant.ClientID != clientID {
+	if !exists || record.grant.TenantID != tenantID || record.grant.ClientID != clientID {
 		return nil
 	}
 	store.revokeRefreshFamilyLocked(record.grant.FamilyID, record.grant.ConsentID, nowUnix)

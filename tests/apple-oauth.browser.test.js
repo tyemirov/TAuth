@@ -45,7 +45,7 @@ test("Apple cross-site form return reaches OAuth consent with Strict session coo
     });
   });
   suite.after(async () => { await post(`${config.listener}/test/shutdown`, new URLSearchParams()); await exit; });
-  // The issuer and Apple keep their public names, so the browser applies its real cross-site rules.
+  // TAuth and Apple keep their public names, so the browser applies its real cross-site rules.
   const browser = await puppeteer.launch({ headless: true,
     args: ["--no-sandbox", "--ignore-certificate-errors", `--host-resolver-rules=MAP auth.example.com 127.0.0.1, MAP appleid.apple.com:443 ${new URL(config.apple).host}`],
     ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
@@ -67,7 +67,7 @@ test("Apple cross-site form return reaches OAuth consent with Strict session coo
   // The callback page continues by script, so a slow runner can be idle on it. A login failure stays on /oauth/login.
   await Promise.all([page.waitForFunction(() => location.pathname === "/oauth/consent", { timeout: 15000 }), page.click("#apple-approve")]);
   assert.deepEqual(callbackOrigins, ["https://appleid.apple.com"]);
-  assert.equal(new URL(page.url()).origin, config.issuer);
+  assert.equal(new URL(page.url()).origin, config.origin);
   const cookies = await browser.defaultBrowserContext().cookies();
   for (const name of ["app_session_llm_proxy", "app_refresh_llm_proxy"]) {
     const cookie = cookies.find(candidate => candidate.name === name);
@@ -82,7 +82,7 @@ test("Apple cross-site form return reaches OAuth consent with Strict session coo
   assert.equal(destination.searchParams.get("state"), "cross-site-state");
   const code = destination.searchParams.get("code");
   assert.ok(code);
-  const response = await post(`${config.listener}/oauth/token`, new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: "b".repeat(43), client_id: config.clientID, resource: config.resource }));
+  const response = await post(config.token, new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: "b".repeat(43), client_id: config.clientID, resource: config.resource }));
   assert.equal(response.status, 200);
   assert.equal(JSON.parse(response.body).token_type, "Bearer");
 });

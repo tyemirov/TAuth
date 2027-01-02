@@ -60,7 +60,7 @@ func TestGitHubDisclosureRequiresCurrentConsent(t *testing.T) {
 				code := queryValue(t, destination, "code")
 				var tokens tokenResponsePayload
 				if phase == "refresh" {
-					response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+					response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 					assertStatus(t, response, 200)
 					tokens = decodeTokenResponse(t, response)
 					claims, err := fixture.signer.ParseAccessToken(tokens.AccessToken, time.Now())
@@ -80,14 +80,14 @@ func TestGitHubDisclosureRequiresCurrentConsent(t *testing.T) {
 				enableGitHubDisclosure(fixture)
 				switch phase {
 				case "code exchange":
-					response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+					response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 					assertOAuthError(t, response, "invalid_grant")
 				case "refresh":
 					response = refreshDisclosureGrant(t, fixture, tokens.RefreshToken)
 					assertOAuthError(t, response, "invalid_grant")
 				case "repeat authorization":
 					digest := sha256.Sum256([]byte(verifier))
-					authorize := authorizationURL(fixture.issuer, base64.RawURLEncoding.EncodeToString(digest[:]), "renewed", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+					authorize := authorizationURL(tenantIssuer(fixture.issuer), base64.RawURLEncoding.EncodeToString(digest[:]), "renewed", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 					response = doRequest(t, fixture.client, http.MethodGet, authorize, nil)
 					assertStatus(t, response, 303)
 					consent = response.Header.Get("Location")
@@ -106,7 +106,7 @@ func TestGitHubDisclosureRequiresCurrentConsent(t *testing.T) {
 						t.Fatal("renewed consent omitted disclosure")
 					}
 					destination = fixture.approve(t, consent)
-					response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
+					response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
 					assertStatus(t, response, 200)
 					tokens = decodeTokenResponse(t, response)
 					reopenDisclosureStore(t, fixture)
@@ -127,7 +127,7 @@ func TestGitHubDisclosureRequiresCurrentConsent(t *testing.T) {
 }
 
 func enableGitHubDisclosure(fixture *githubOAuthFixture) {
-	resource := fixture.server.registry.resources[testOAuthResource].Resources[testOAuthResource]
+	resource := fixture.server.registry.tenants[testOAuthTenant].Resources[testOAuthResource]
 	scope := resource.Scopes[testOAuthScope]
 	scope.IdentityProviders = []string{"github"}
 	resource.Scopes[testOAuthScope] = scope
@@ -148,5 +148,5 @@ func reopenDisclosureStore(t *testing.T, fixture *githubOAuthFixture) {
 func refreshDisclosureGrant(t *testing.T, fixture *githubOAuthFixture, refreshToken string) *http.Response {
 	t.Helper()
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-	return doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+	return doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 }

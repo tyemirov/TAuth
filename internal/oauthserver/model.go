@@ -116,6 +116,7 @@ type RefreshGrant struct {
 
 // CodeExchange contains every value that must match an authorization code.
 type CodeExchange struct {
+	TenantID             string
 	ClientID             string
 	Resource             string
 	CodeVerifier         string
@@ -139,8 +140,8 @@ type Store interface {
 	IssueAuthorizationCode(ctx context.Context, grant AuthorizationGrant, nowUnix int64) (string, error)
 	RedeemAuthorizationCode(ctx context.Context, code string, exchange CodeExchange, authorize AccountAuthorization) (AuthorizationGrant, string, error)
 	IssueRefreshToken(ctx context.Context, grant RefreshGrant, nowUnix int64) (string, error)
-	RotateRefreshToken(ctx context.Context, refreshToken string, clientID string, resource string, scope string, nowUnix int64, authorize AccountAuthorization) (RefreshGrant, string, error)
-	RevokeRefreshToken(ctx context.Context, refreshToken string, clientID string, nowUnix int64) error
+	RotateRefreshToken(ctx context.Context, tenantID string, refreshToken string, clientID string, resource string, scope string, nowUnix int64, authorize AccountAuthorization) (RefreshGrant, string, error)
+	RevokeRefreshToken(ctx context.Context, tenantID string, refreshToken string, clientID string, nowUnix int64) error
 	RevokeConsent(ctx context.Context, consentID string, nowUnix int64) error
 	RevokeUser(ctx context.Context, tenantID string, userID string, nowUnix int64) error
 	PurgeUser(ctx context.Context, tenantID string, userID string) error

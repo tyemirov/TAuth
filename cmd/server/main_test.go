@@ -71,12 +71,12 @@ func TestCORSMiddlewareExcludesOAuthBrowserRoutes(t *testing.T) {
 		t.Fatalf("build CORS middleware: %v", corsErr)
 	}
 	router := gin.New()
-	router.Use(corsMiddlewareExceptPaths(corsMiddleware, map[string]struct{}{"/oauth/authorize": {}}))
-	router.GET("/oauth/authorize", func(contextGin *gin.Context) { contextGin.Status(http.StatusNoContent) })
+	router.Use(corsMiddlewareExceptPaths(corsMiddleware, map[string]struct{}{"/llm-proxy/oauth/authorize": {}}))
+	router.GET("/llm-proxy/oauth/authorize", func(contextGin *gin.Context) { contextGin.Status(http.StatusNoContent) })
 	router.GET("/auth/session", func(contextGin *gin.Context) { contextGin.Status(http.StatusNoContent) })
 
 	authorizeRecorder := httptest.NewRecorder()
-	authorizeRequest := httptest.NewRequest(http.MethodGet, "/oauth/authorize", nil)
+	authorizeRequest := httptest.NewRequest(http.MethodGet, "/llm-proxy/oauth/authorize", nil)
 	authorizeRequest.Header.Set("Origin", "https://app.example")
 	router.ServeHTTP(authorizeRecorder, authorizeRequest)
 	if authorizeRecorder.Header().Get("Access-Control-Allow-Origin") != "" {

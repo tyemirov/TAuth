@@ -38,7 +38,7 @@ test("GitHub cross-site login reaches OAuth consent with Strict session cookies"
       if (match) { clearTimeout(timeout); resolve(JSON.parse(match[1])); }
     });
   });
-  suite.after(async () => { await post(`${config.issuer}/test/shutdown`, new URLSearchParams()); await exit; });
+  suite.after(async () => { await post(`${config.origin}/test/shutdown`, new URLSearchParams()); await exit; });
   const browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", "--ignore-certificate-errors"],
     ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
   });
@@ -62,7 +62,7 @@ test("GitHub cross-site login reaches OAuth consent with Strict session cookies"
   await page.goto(config.authorize);
   await Promise.all([page.waitForNavigation(), page.click('a[href*="/auth/github/start"]')]);
   assert.equal(new URL(page.url()).origin, config.provider);
-  assert.notEqual(new URL(page.url()).hostname, new URL(config.issuer).hostname);
+  assert.notEqual(new URL(page.url()).hostname, new URL(config.origin).hostname);
   // The callback page continues by script, so a slow runner can be idle on it. A login failure stays on /oauth/login.
   await Promise.all([page.waitForFunction(() => location.pathname === "/oauth/consent", { timeout: 15000 }), page.click("#github-approve")]);
   assert.match(await page.content(), /verified GitHub user ID/);
@@ -91,7 +91,7 @@ test("GitHub cross-site login reaches OAuth consent with Strict session cookies"
   assert.equal(destination.searchParams.get("state"), "cross-site-state");
   const code = destination.searchParams.get("code");
   assert.ok(code);
-  const response = await post(config.issuer + "/oauth/token", new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: "b".repeat(43), client_id: config.clientID, resource: config.resource }));
+  const response = await post(config.token, new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: "b".repeat(43), client_id: config.clientID, resource: config.resource }));
   assert.equal(response.status, 200);
   const tokens = JSON.parse(response.body);
   assert.equal(tokens.token_type, "Bearer");

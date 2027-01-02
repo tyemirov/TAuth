@@ -46,9 +46,9 @@ func TestAppleOAuthBrowserFixture(t *testing.T) {
 	var once sync.Once
 	fixture.listener.Config.Handler.(*gin.Engine).POST("/test/shutdown", func(ctx *gin.Context) { ctx.Status(http.StatusNoContent); once.Do(func() { close(stop) }) })
 	encoded, err := json.Marshal(map[string]string{
-		"issuer": fixture.issuer, "listener": fixture.listener.URL, "apple": fixture.apple.Server.URL, "callbackPath": authkit.AppleCallbackPath,
+		"origin": fixture.issuer, "token": fixture.listener.URL + "/" + testOAuthTenant + "/oauth/token", "listener": fixture.listener.URL, "apple": fixture.apple.Server.URL, "callbackPath": authkit.AppleCallbackPath,
 		"clientID": testOAuthClient, "resource": resourceID, "redirectURI": testOAuthRedirect,
-		"authorize": authorizationURL(fixture.issuer, pkceChallenge(strings.Repeat("b", 43)), "cross-site-state", testOAuthRedirect, resourceID, testOAuthScope, testOAuthClient),
+		"authorize": authorizationURL(tenantIssuer(fixture.issuer), pkceChallenge(strings.Repeat("b", 43)), "cross-site-state", testOAuthRedirect, resourceID, testOAuthScope, testOAuthClient),
 	})
 	if err != nil {
 		t.Fatal(err)
