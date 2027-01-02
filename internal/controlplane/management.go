@@ -64,15 +64,17 @@ func failure(status int, code string) error {
 }
 
 type configurationInput struct {
-	Provisioning      *provisioningInput      `json:"provisioning,omitempty"`
-	PasswordPolicy    *tenants.PasswordPolicy `json:"password_policy,omitempty"`
-	SignInPolicy      *tenants.SignInPolicy   `json:"sign_in_policy,omitempty"`
-	GoogleWebClientID string                  `json:"google_web_client_id"`
-	FrontendOrigins   []string                `json:"frontend_origins"`
-	APIBaseURL        string                  `json:"api_base_url"`
-	LocalDevelopment  bool                    `json:"local_development"`
-	SessionTTL        string                  `json:"session_ttl"`
-	RefreshTTL        string                  `json:"refresh_ttl"`
+	Provisioning   *provisioningInput      `json:"provisioning,omitempty"`
+	PasswordPolicy *tenants.PasswordPolicy `json:"password_policy,omitempty"`
+	SignInPolicy   *tenants.SignInPolicy   `json:"sign_in_policy,omitempty"`
+	// AllowedUsers is null when all emails can sign in. An omitted request field keeps the stored list.
+	AllowedUsers      []string `json:"allowed_users"`
+	GoogleWebClientID string   `json:"google_web_client_id"`
+	FrontendOrigins   []string `json:"frontend_origins"`
+	APIBaseURL        string   `json:"api_base_url"`
+	LocalDevelopment  bool     `json:"local_development"`
+	SessionTTL        string   `json:"session_ttl"`
+	RefreshTTL        string   `json:"refresh_ttl"`
 }
 type configurationView struct {
 	configurationInput
@@ -147,7 +149,7 @@ func publicConfiguration(file tenants.FileTenant, row configurationRecord) confi
 	}
 	return configurationView{
 		configurationInput: configurationInput{
-			PasswordPolicy: &file.PasswordAuth.Policy, SignInPolicy: &file.SignInPolicy,
+			PasswordPolicy: &file.PasswordAuth.Policy, SignInPolicy: &file.SignInPolicy, AllowedUsers: file.AllowedUsers,
 			GoogleWebClientID: file.GoogleWebClientID, FrontendOrigins: file.TenantOrigins,
 			APIBaseURL: row.APIBaseURL, LocalDevelopment: row.LocalDevelopment, SessionTTL: file.SessionTTL, RefreshTTL: file.RefreshTTL,
 		},

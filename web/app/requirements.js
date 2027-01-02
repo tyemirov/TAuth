@@ -14,6 +14,8 @@ const ORIGIN_LIMIT = 20;
 const NAME_BYTES = 120;
 const ENVIRONMENT_BYTES = 40;
 const GOOGLE_CLIENT = /^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/;
+const EMAIL =
+  /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 const UNIT_SECONDS = { h: 3600, m: 60, s: 1, ms: 1e-3, us: 1e-6, ns: 1e-9 };
 
 export const API_ORIGIN_NEEDED =
@@ -90,6 +92,34 @@ const localOrigin = (value) => {
     return false;
   }
 };
+
+/**
+ * What the allowed users list needs, or an empty string. An owner cannot clear
+ * the list by accident, because an empty list stops every sign-in.
+ * @param {string[]|null} emails @param {string[]|null} stored
+ */
+export function allowedUsersNeed(emails, stored) {
+  if (!emails) return "";
+  if (!emails.length)
+    return stored && !stored.length
+      ? ""
+      : "Enter at least one email. To stop all sign-ins, use Pause authentication.";
+  const invalid = emails.find(
+    (email) => !EMAIL.test(email) && !stored?.includes(email),
+  );
+  return invalid
+    ? `Enter one complete email address per line, such as name@example.com. Correct ${invalid}.`
+    : "";
+}
+
+/** Who can sign in under this list. @param {string[]|null} emails */
+export function allowedUsersSummary(emails) {
+  if (!emails) return "All emails can sign in.";
+  if (!emails.length) return "No one can sign in.";
+  return emails.length === 1
+    ? "Only 1 listed email can sign in."
+    : `Only ${emails.length} listed emails can sign in.`;
+}
 
 /** Why local development cannot turn off yet. @param {ConfigurationInput} values */
 export function localDevelopmentNeed(values) {
@@ -180,6 +210,8 @@ export function configurationNeed(values, stored, facts, github) {
       field: "password-minimum-length",
       message: "Enter a whole number up to 1024, or leave the minimum blank.",
     };
+  const allowed = allowedUsersNeed(values.allowed_users, stored.allowed_users);
+  if (allowed) return { field: "allowed-users", message: allowed };
   const session = durationSeconds(values.session_ttl);
   if (!(session >= 60 && session <= 3600))
     return { field: "session-ttl", message: "Enter 1 to 60 minutes." };

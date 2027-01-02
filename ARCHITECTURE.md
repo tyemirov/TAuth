@@ -80,6 +80,9 @@ This state blocks OAuth authorization, token exchanges, and reactivation.
 It revokes application refresh sessions, OAuth consent grants, and OAuth refresh-token families, and removes outstanding authorization codes.
 The account becomes `disabled` only after revocation completes.
 
+TAuth applies the active `allowed_users` list to existing access at each use. `requireAllowedAccount` makes this check for session refresh, `/me`, account routes, OAuth authorization, and OAuth token exchanges.
+A change of the list revokes nothing, so a user who is listed again can use credentials that have not expired.
+
 If revocation fails, the same authenticated disable request can continue it.
 Server startup continues disablement in `disabling` before it accepts traffic.
 Existing OAuth access tokens remain valid until expiry.
@@ -464,7 +467,7 @@ Validation rules baked into the loader:
 - `display_name` is required so operators can identify tenants in logs.
 - Origins are normalized to lowercase and deduplicated within each tenant definition. Entries must be full origins (scheme + host + optional port). When multiple tenants share the same origin, the runtime requires `X-TAuth-Tenant` to be enabled so requests can declare their tenant explicitly.
 - `allowed_users` is optional; when provided, only the listed email addresses may authenticate for the tenant (an empty list denies all logins).
-- Behavior: `allowed_users` absent → allow all; present empty → deny all; present with entries → allow only listed emails.
+- Behavior: `allowed_users` absent → allow all; present empty → deny all; present with entries → allow only listed emails. The same rule applies to [existing access](docs/service-configuration.md#existing-access-and-allowed_users).
 - `google_web_client_id` must be present for every tenant. `google_native_client_id` configures the desktop audience; `google_native_clients` configures platform-specific acquisition. Android requires the server/Web audience and rejects redirect URIs; iOS/desktop use authorization code with PKCE and their configured redirects. These fields enable native installed-app login via `GET /auth/google/native/config` and `POST /auth/google/native`; every configured native client ID must be unique across tenants.
 - `apple_oauth.enabled` gates the browser Apple endpoints. Optional `native_client_ids` gate native Apple sign-in on iOS. Optional `android_redirect_uris` gate Apple sign-in for Android apps. Each address uses a private-use scheme that contains a period.
 - Native Apple IDs must be nonempty and unique. A native Apple ID must also be unique across tenants.

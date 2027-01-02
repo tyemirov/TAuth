@@ -4,6 +4,7 @@ import "./invitations-view.js";
 import { describe, showNeed, undescribe } from "./need.js";
 import { providerState, saveProviderEdits } from "./provider-settings.js";
 import {
+  allowedUsersSummary,
   cleanOrigin,
   configurationNeed,
   durationSeconds,
@@ -122,6 +123,8 @@ const configurationMessages = Object.freeze({
     "Allow at least one sign-in method. Use Pause authentication to stop all sign-ins.",
   "management.oauth_sign_in_provider_required":
     "Allow Google web, email and password, or GitHub sign-in for the OAuth authorization page.",
+  "management.allowed_users_invalid":
+    "Enter one complete email address per line under Allowed users.",
   "management.configuration_draft_conflict":
     "Activate the pending provider configuration before changing these settings.",
   "management.configuration_provisioning_pending":
@@ -268,6 +271,7 @@ function showError(error) {
         "password-minimum-length",
         "configuration",
       ],
+      "management.allowed_users_invalid": ["allowed-users", "configuration"],
       "management.origin_invalid": ["frontend-origins", "configuration"],
       "management.name_invalid": ["new-name", ""],
     };
@@ -358,6 +362,11 @@ function paintSwitches() {
       .filter(Boolean)
       .join(" ");
   }
+  // An unsaved list restricts nobody, so the title shows the stored list.
+  el("allowed-users-status").textContent = allowedUsersSummary(
+    selected.config.allowed_users,
+  );
+  el("allowed-users-list").hidden = !values.allowed_users;
   // The owner can be using the checkbox, so it locks after the focus leaves.
   const checkbox = input("local-development");
   const localNeed =
@@ -409,9 +418,26 @@ function saveSoon() {
   form.setAttribute("aria-busy", "true");
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(
-    () => void persistConfiguration(),
+    () => void saveAutomatically(),
     AUTO_SAVE_DELAY,
   );
+}
+/**
+ * Saves the Configuration edits, except while the owner types the allowed
+ * users. TAuth applies a saved list to signed-in users immediately, so a partial
+ * list would end the access of the users who are not listed yet.
+ */
+async function saveAutomatically() {
+  const typingList =
+    configurationFields.has("allowed_users") &&
+    document.activeElement === input("allowed-users");
+  if (!typingList) {
+    await persistConfiguration();
+    return;
+  }
+  if (!selected || !editBase || busy || saveBlock) return;
+  const need = neededBy(readConfiguration());
+  if (need) holdConfiguration(need);
 }
 /** Opens the field that keeps the Configuration edits from saving. */
 function showHeldField() {
@@ -1056,6 +1082,25 @@ const readOrigins = (id) => [
 function showOrigins(id, origins) {
   if (!same(readOrigins(id), origins)) input(id).value = origins.join("\n");
 }
+/** Reads each allowed email as TAuth stores it, or null when all emails can sign in. */
+function readAllowedUsers() {
+  if (!input("restrict-users").checked) return null;
+  const emails = input("allowed-users")
+    .value.split("\n")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  return [...new Set(emails)];
+}
+/**
+ * Shows the allowed emails. The text stays when the restriction turns off, so
+ * the owner can turn it on again with the same list.
+ * @param {string[]|null} emails
+ */
+function showAllowedUsers(emails) {
+  input("restrict-users").checked = emails !== null;
+  if (emails && !same(readAllowedUsers(), emails))
+    input("allowed-users").value = emails.join("\n");
+}
 /** @param {import('./client.js').ConfigurationInput} value */
 function writeConfiguration(value) {
   input("google-client").value = value.google_web_client_id;
@@ -1074,6 +1119,7 @@ function writeConfiguration(value) {
     value.password_policy.require_character_mix;
   for (const method of SIGN_IN_METHODS)
     input(`${method}-sign-in`).checked = value[`${method}_sign_in`];
+  showAllowedUsers(value.allowed_users);
   configurationSnapshot = readConfiguration();
 }
 function readConfiguration() {
@@ -1092,6 +1138,7 @@ function readConfiguration() {
       minimum_length: minimum.validity.badInput ? NaN : Number(minimum.value),
       require_character_mix: input("password-character-mix").checked,
     },
+    allowed_users: readAllowedUsers(),
   };
 }
 /** @param {unknown} a @param {unknown} b */
@@ -1212,7 +1259,7 @@ async function persistConfiguration() {
         pending(false);
         if (editBase && !saveBlock)
           saveTimer = window.setTimeout(
-            () => void persistConfiguration(),
+            () => void saveAutomatically(),
             edits !== editVersion ? AUTO_SAVE_DELAY : RETRY_DELAY,
           );
       }
@@ -1246,6 +1293,9 @@ for (const id of ["frontend-origins", "api-base"])
   input(id).addEventListener("blur", () => {
     input(id).value = readOrigins(id).join("\n");
   });
+input("allowed-users").addEventListener("blur", () => {
+  if (editBase && !saveBlock) saveSoon();
+});
 input("local-development").addEventListener("blur", () => {
   // The browser moves the focus after this event.
   setTimeout(paintSwitches);
@@ -1449,7 +1499,7 @@ async function synchronize() {
     if (editBase) {
       if (saveBlock === "activation")
         await refreshSelected(selected.tenant.id, controller.signal, true);
-      else await persistConfiguration();
+      else await saveAutomatically();
       return;
     }
     const items = await client.collection(

@@ -20,6 +20,7 @@ import (
 // llmProxyProvisioning changes the production LLM Proxy tenant through a scoped provisioning credential.
 type llmProxyProvisioning struct {
 	consoleHTTP
+	owner        consoleHTTP
 	contribution map[string]any
 	path         string
 	auth         []string
@@ -64,7 +65,7 @@ func withLLMProxyProvisioning(t *testing.T, scenario func(*llmProxyProvisioning)
 		_, created := machine.request("POST", controlplane.TenantsPath, map[string]any{
 			"id": testsupport.LLMProxyTenant, "name": "LLM Proxy",
 		}, 201, append(auth, "Idempotency-Key", testsupport.LLMProxyTenant)...)
-		scenario(&llmProxyProvisioning{machine, contribution, created.Get("Location"), auth})
+		scenario(&llmProxyProvisioning{machine, owner, contribution, created.Get("Location"), auth})
 	})
 }
 

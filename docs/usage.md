@@ -991,6 +991,7 @@ Exchanges the one-time code from an Android sign-in for the standard session coo
   - `400` with `error: "invalid_redirect_uri"` when the tenant does not register the address
   - `401` with `error: "invalid_authorization_code"` for a malformed, expired, used, or mismatched code
   - `403` with `error: "account_not_active"` or `error: "account_disabled"` for an inactive account
+  - `403` with `error: "user_not_allowed"` when `allowed_users` no longer lists the user
   - `404` with `error: "native_apple_login_not_configured"` when the tenant has no Android redirect URIs
   - `404` with `error: "account_not_found"` when the account no longer exists
   - `429` with `error: "transient_capacity"` when no space remains for another session
@@ -1105,7 +1106,9 @@ Consumes a signup verification challenge, activates the account, mints cookies, 
 
 - **Response**: `200 OK` with the same profile payload as `POST /auth/google`.
   `user_id` is the immutable public user ID from the stored account relation.
-- **Errors**: `401` with `error: "invalid_challenge"` for missing, expired, reused, or wrong-tenant tokens.
+- **Errors**:
+  - `401` with `error: "invalid_challenge"` for missing, expired, reused, or wrong-tenant tokens
+  - `403` with `error: "user_not_allowed"` when `allowed_users` no longer lists the email
 
 ### 6.2h `POST /auth/password/reset/start`
 
@@ -1133,7 +1136,7 @@ Consumes a reset challenge, rotates the password hash, revokes existing account 
   ```
 
 - **Response**: `200 OK` with the account profile.
-- **Errors**: `401` with `error: "invalid_challenge"` for invalid reset tokens.
+- **Errors**: `401` with `error: "invalid_challenge"` for invalid reset tokens. `403` with `error: "user_not_allowed"` when `allowed_users` does not list the user.
 
 #### `POST /auth/password/invitation-previews`
 
@@ -1176,7 +1179,9 @@ The `tauth.js` helper sends the `user_id` from `getCurrentUser()` with `changePa
 After `412`, these helpers reject with the error message `expected_user_mismatch` and keep the displayed profile.
 Without a loaded profile, the helper sends no header. Restore the session before you offer these actions.
 
-Common account errors include `403 account_not_active`, `403 account_disabled`, `409 last_identity`, `409 account_exists`, and `401 invalid_challenge`.
+Common account errors include `403 account_not_active`, `403 account_disabled`, `403 user_not_allowed`, `409 last_identity`, `409 account_exists`, and `401 invalid_challenge`.
+
+A user who is no longer in `allowed_users` receives `403 user_not_allowed` from these endpoints, except from the disable endpoint and `DELETE /auth/account`.
 
 The disable endpoint first records `disabling` state, which blocks account access
 and reactivation. It then revokes OAuth grants and application refresh tokens.
@@ -1193,7 +1198,7 @@ Returns the current browser session profile for startup/bootstrap without using 
 
 - **Auth**: optional `app_session` and `app_refresh` cookies.
 - **Response**: `200 OK` with the same profile payload as `/me` when the session is valid or refresh-restorable. Sets rotated cookies if the refresh cookie restores the session. Sets only `app_session` during the [refresh overlap](#65-post-authrefresh).
-- **Anonymous response**: `204 No Content` when no valid session can be restored.
+- **Anonymous response**: `204 No Content` when no valid session can be restored, or when `allowed_users` no longer lists the user.
 - **Errors**: `5xx` only for unexpected server/store failures.
 
 ### 6.4 `GET /me`
@@ -1220,7 +1225,7 @@ New accounts use opaque public user IDs.
 Existing persisted IDs can retain their earlier form.
 Applications can render the profile's `avatar_url` without parsing the user ID.
 
-- **Errors**: `401` when the access cookie is missing, expired, or invalid.
+- **Errors**: `401` when the access cookie is missing, expired, or invalid. `403` with `error: "user_not_allowed"` when `allowed_users` no longer lists the user. `/api/me` does not make this check.
 
 ### 6.5 `POST /auth/refresh`
 
@@ -1230,7 +1235,7 @@ Rotates the refresh token and mints a new access cookie.
 - **Request body**: empty.
 - **Response**: `204 No Content` on success. Sets new `app_session` and `app_refresh` cookies.
 - **Overlap**: for 10 seconds after a rotation, the immediately previous refresh token returns the same `204 No Content` and sets only `app_session`. Keep the `app_refresh` cookie from the rotation.
-- **Errors**: `401` when the refresh cookie is missing, expired, revoked, or reused outside the overlap. Such reuse revokes the session's refresh-token family. See [authentication limits](authentication-limits.md).
+- **Errors**: `401` when the refresh cookie is missing, expired, revoked, or reused outside the overlap, or when `allowed_users` no longer lists the user. Reuse outside the overlap revokes the session's refresh-token family. See [authentication limits](authentication-limits.md).
 
 After a successful refresh, call `/me` again or rely on `tauth.js` to hydrate the profile.
 

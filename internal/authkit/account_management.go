@@ -30,6 +30,7 @@ var (
 	ErrAccountNotFound         = errors.New("account.not_found")
 	ErrAccountNotActive        = errors.New("account.not_active")
 	ErrAccountDisabled         = errors.New("account.disabled")
+	ErrAccountNotAllowed       = errors.New("account.not_allowed")
 	ErrAccountChallengeInvalid = errors.New("account.challenge_invalid")
 	ErrAccountLastIdentity     = errors.New("account.last_identity")
 )

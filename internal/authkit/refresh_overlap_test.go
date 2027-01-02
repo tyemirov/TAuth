@@ -50,10 +50,16 @@ func (store overlapStore) rotate(previous string) error {
 func forEachOverlapStore(t *testing.T, test func(*testing.T, overlapStore)) {
 	var mutex sync.Mutex
 	clock := func() (func() time.Time, func(time.Duration)) {
-		// Token IDs come from the clock, so it keeps running between steps.
-		offset := time.Duration(0)
-		return func() time.Time { mutex.Lock(); defer mutex.Unlock(); return time.Now().Add(offset) },
-			func(step time.Duration) { mutex.Lock(); defer mutex.Unlock(); offset += step }
+		// The stores keep whole seconds, so a real clock can pass a second during a test and end the window early.
+		// Token IDs come from the clock, so each read moves it by one microsecond.
+		current := time.Now().Truncate(time.Second)
+		return func() time.Time {
+				mutex.Lock()
+				defer mutex.Unlock()
+				current = current.Add(time.Microsecond)
+				return current
+			},
+			func(step time.Duration) { mutex.Lock(); defer mutex.Unlock(); current = current.Add(step) }
 	}
 	t.Run("memory", func(t *testing.T) {
 		store := NewMemoryRefreshTokenStore()

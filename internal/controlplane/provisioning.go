@@ -103,6 +103,7 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	next := projection.Tenant
 	next.PasswordAuth.Policy = currentFile.PasswordAuth.Policy
 	next.SignInPolicy = currentFile.SignInPolicy
+	next.AllowedUsers = currentFile.AllowedUsers
 	if tenant.ActiveRevision != nil {
 		active, _, err := store.configuration(ctx.Request.Context(), tenant.ID, *tenant.ActiveRevision)
 		if err != nil {
@@ -158,10 +159,8 @@ func (store *Store) saveProvisioning(ctx *gin.Context, tenant tenantRecord, inpu
 	return resourceResult{Status: 200, Body: view, ETag: configETag(revision)}, err
 }
 
-func isOwnerPolicyOnlyChange(file tenants.FileTenant, record configurationRecord, input configurationInput) bool {
-	if input.PasswordPolicy == nil && input.SignInPolicy == nil {
-		return false
-	}
+// keepsNonPolicySettings reports whether the input changes no setting outside the owner policies.
+func keepsNonPolicySettings(file tenants.FileTenant, record configurationRecord, input configurationInput) bool {
 	currentSessionTTL, _ := time.ParseDuration(file.SessionTTL)
 	nextSessionTTL, _ := time.ParseDuration(input.SessionTTL)
 	currentRefreshTTL, _ := time.ParseDuration(file.RefreshTTL)

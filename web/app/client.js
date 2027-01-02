@@ -3,7 +3,7 @@
 /** @typedef {{minimum_length:number,require_character_mix:boolean}} PasswordPolicy */
 /** @typedef {"google"|"apple"|"password"} SignInMethod */
 /** @typedef {Partial<Record<SignInMethod, boolean>>} SignInPolicy */
-/** @typedef {{google_web_client_id:string,frontend_origins:string[],api_base_url:string,local_development:boolean,session_ttl:string,refresh_ttl:string,password_policy:PasswordPolicy} & Record<`${SignInMethod}_sign_in`,boolean>} ConfigurationInput */
+/** @typedef {{google_web_client_id:string,frontend_origins:string[],api_base_url:string,local_development:boolean,session_ttl:string,refresh_ttl:string,password_policy:PasswordPolicy,allowed_users:string[]|null} & Record<`${SignInMethod}_sign_in`,boolean>} ConfigurationInput */
 /** @typedef {ConfigurationInput & {revision:number,providers:string[],session_cookie_name:string,refresh_cookie_name:string,sign_in_policy:SignInPolicy,provisioned:boolean}} Configuration */
 export const SIGN_IN_METHODS = /** @type {const} */ ([
   "google",
@@ -128,6 +128,7 @@ export function configuration(value) {
     session_ttl: text(v.session_ttl),
     refresh_ttl: text(v.refresh_ttl),
     password_policy: passwordPolicy(v.password_policy),
+    allowed_users: v.allowed_users === null ? null : texts(v.allowed_users),
     revision: integer(v.revision),
     providers,
     sign_in_policy: policy,
@@ -165,6 +166,7 @@ export function editable(value) {
     session_ttl: value.session_ttl,
     refresh_ttl: value.refresh_ttl,
     password_policy: { ...value.password_policy },
+    allowed_users: value.allowed_users,
     google_sign_in: value.google_sign_in,
     apple_sign_in: value.apple_sign_in,
     password_sign_in: value.password_sign_in,

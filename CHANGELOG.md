@@ -13,6 +13,7 @@
 - `make up` serves the local console and API over HTTPS at the same ports. It creates the certificate and prints the path of the authority to trust.
 
 ### Features
+- Added an **Allowed users** editor to the tenant console and the `allowed_users` field to the owner configuration API. Owners can limit sign-in to listed emails.
 - Added Apple sign-in to the OAuth login page for tenants whose Apple return URL uses the login page origin. The token subject is the website user ID.
 - Added the optional `X-TAuth-Expected-User` request header for `/auth/account` and `/auth/account/*`. TAuth returns `412` with `expected_user_mismatch` and changes no account when the session belongs to another user. The `tauth.js` password change, unlink, and disable helpers send the displayed user ID.
 - Added a 10-second overlap for application refresh tokens. The immediately previous token renews only the session cookie, so concurrent refreshes no longer end the session. Other reuse still revokes the family. Logout now revokes the whole refresh-token family.
@@ -29,6 +30,8 @@
 - Added tenant-enabled email/password login via `POST /auth/password/login`, with bcrypt-hashed configured users, persistent credential storage, and the `exchangePasswordCredential` browser helper.
 
 ### Bug Fixes
+- Security: a user who is removed from `allowed_users` no longer keeps access through an existing session or OAuth grant. TAuth now checks the active list at session refresh, `/me`, account requests, OAuth authorization, and OAuth token exchanges. Before, the list applied to new sign-ins only. Issued tokens stay valid until they expire.
+- A provisioning contribution no longer removes the stored `allowed_users` list of a tenant. Only the owner configuration can change the list.
 - `pkg/oauthvalidator` now returns `ErrKeySourceUnavailable` when it cannot get the OAuth signing keys. It returned `ErrInvalidToken`, so a protected resource rejected valid tokens with HTTP 401 during a key outage. Protected resources must handle the new error with HTTP 503 and a log entry.
 - `pkg/oauthvalidator` no longer stops the shared signing-key request when the client that started it disconnects. Before, all waiting requests failed, and new requests that needed the keys failed for five seconds. The key request now also has a five-second limit when `Config.HTTPClient` has no timeout.
 - Replaced the removed Gateway `app-deploy` CLI call with the `deploy` coordinator.
