@@ -2531,7 +2531,7 @@ components:
         active_revision: {type: [integer, "null"]}
     TenantConfiguration:
       type: object
-      required: [revision, google_web_client_id, frontend_origins, api_base_url, local_development, session_ttl, refresh_ttl, password_policy, sign_in_policy, session_cookie_name, refresh_cookie_name, providers]
+      required: [revision, google_web_client_id, frontend_origins, api_base_url, local_development, session_ttl, refresh_ttl, password_policy, sign_in_policy, allowed_users, session_cookie_name, refresh_cookie_name, providers]
       properties:
         provisioning: {$ref: '#/components/schemas/ProvisioningBinding'}
         revision: {type: integer, minimum: 1}
@@ -2543,6 +2543,7 @@ components:
         refresh_ttl: {type: string}
         password_policy: {$ref: '#/components/schemas/PasswordPolicy'}
         sign_in_policy: {$ref: '#/components/schemas/SignInPolicy'}
+        allowed_users: {type: [array, "null"], items: {type: string}, description: Emails that can sign in. Null permits all emails. An empty list permits none.}
         session_cookie_name: {type: string}
         refresh_cookie_name: {type: string}
         providers: {type: array, items: {type: string, enum: [google, apple, github, password]}, description: Sign-in methods enabled by this revision.}
@@ -2832,6 +2833,10 @@ components:
         sign_in_policy:
           $ref: '#/components/schemas/SignInPolicy'
           description: Omission preserves the owner policy. Include an object to replace it. An empty object restores all configured defaults.
+        allowed_users:
+          type: [array, "null"]
+          items: {type: string, format: email}
+          description: Emails that can sign in. Omission preserves the current list. Null removes the list and permits all emails. An empty list permits none. TAuth stores emails in lowercase and rejects duplicates.
     SignInPolicy:
       type: object
       additionalProperties: false
