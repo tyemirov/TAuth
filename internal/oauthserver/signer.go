@@ -45,14 +45,14 @@ type JWKSet struct {
 
 // Signer mints ES256 access tokens and publishes the corresponding public keys.
 type Signer struct {
-	issuer      string
+	config      appconfig.OAuthServerConfig
 	activeKeyID string
 	privateKeys map[string]*ecdsa.PrivateKey
 	publicKeys  map[string]*ecdsa.PublicKey
 	jwks        JWKSet
 }
 
-// NewSigner constructs the issuer key set from validated operator configuration.
+// NewSigner constructs the key set that all tenant issuers share from validated operator configuration.
 func NewSigner(config appconfig.OAuthServerConfig) (*Signer, error) {
 	if !config.Enabled() {
 		return nil, fmt.Errorf("oauth.signer.disabled")
@@ -80,7 +80,7 @@ func NewSigner(config appconfig.OAuthServerConfig) (*Signer, error) {
 		return nil, fmt.Errorf("oauth.signer.active_key_missing key_id=%s", config.ActiveSigningKeyID())
 	}
 	return &Signer{
-		issuer: config.Issuer(), activeKeyID: config.ActiveSigningKeyID(),
+		config: config, activeKeyID: config.ActiveSigningKeyID(),
 		privateKeys: privateKeys, publicKeys: publicVerificationKeys, jwks: JWKSet{Keys: publicKeys},
 	}, nil
 }
@@ -110,7 +110,7 @@ func (signer *Signer) MintAccessToken(grant RefreshGrant, identities oauthvalida
 		TenantID:           grant.TenantID,
 		GrantID:            grant.ConsentID,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    signer.issuer,
+			Issuer:    signer.config.TenantIssuer(grant.TenantID).Issuer(),
 			Subject:   grant.UserID,
 			Audience:  jwt.ClaimStrings{grant.Resource},
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
@@ -128,7 +128,7 @@ func (signer *Signer) MintAccessToken(grant RefreshGrant, identities oauthvalida
 	return signed, expiresAt, nil
 }
 
-// ParseAccessToken validates a token issued by this signer for revocation routing.
+// ParseAccessToken validates a token that a tenant issuer signed for the tenant in its claims.
 func (signer *Signer) ParseAccessToken(value string, now time.Time) (*AccessTokenClaims, error) {
 	claims := &AccessTokenClaims{}
 	parsed, parseErr := jwt.ParseWithClaims(value, claims, func(token *jwt.Token) (any, error) {
@@ -144,8 +144,8 @@ func (signer *Signer) ParseAccessToken(value string, now time.Time) (*AccessToke
 			return nil, ErrInvalidAccessToken
 		}
 		return publicKey, nil
-	}, jwt.WithIssuer(signer.issuer), jwt.WithExpirationRequired(), jwt.WithTimeFunc(func() time.Time { return now.UTC() }), jwt.WithValidMethods([]string{jwt.SigningMethodES256.Alg()}))
-	if parseErr != nil || !parsed.Valid || strings.TrimSpace(claims.GrantID) == "" || strings.TrimSpace(claims.ClientID) == "" {
+	}, jwt.WithExpirationRequired(), jwt.WithTimeFunc(func() time.Time { return now.UTC() }), jwt.WithValidMethods([]string{jwt.SigningMethodES256.Alg()}))
+	if parseErr != nil || !parsed.Valid || claims.TenantID == "" || claims.Issuer != signer.config.TenantIssuer(claims.TenantID).Issuer() || strings.TrimSpace(claims.GrantID) == "" || strings.TrimSpace(claims.ClientID) == "" {
 		return nil, ErrInvalidAccessToken
 	}
 	return claims, nil

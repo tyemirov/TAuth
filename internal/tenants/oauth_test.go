@@ -53,14 +53,14 @@ func TestTenantOAuthConfigurationContract(t *testing.T) {
 		t.Fatalf("load Google-only OAuth tenant: %v", googleOnlyErr)
 	}
 
-	duplicateResourceTenant := validOAuthTenantForTest()
-	duplicateResourceTenant.ID = "oauth-other"
-	duplicateResourceTenant.TenantOrigins = []string{"https://other.example.com"}
-	duplicateResourceTenant.OAuth.Clients[0].ID = "oauth-other-client"
-	duplicateResourceTenant.SessionCookieName = "session_oauth_other"
-	duplicateResourceTenant.RefreshCookieName = "refresh_oauth_other"
-	if _, duplicateResourceErr := LoadConfigFromDocument(FileDocument{Tenants: []FileTenant{validOAuthTenantForTest(), duplicateResourceTenant}}); duplicateResourceErr == nil || !strings.Contains(duplicateResourceErr.Error(), errorCodeOAuthDuplicateResource) {
-		t.Fatalf("expected cross-tenant resource isolation, got %v", duplicateResourceErr)
+	sameResourceTenant := validOAuthTenantForTest()
+	sameResourceTenant.ID = "oauth-other"
+	sameResourceTenant.TenantOrigins = []string{"https://other.example.com"}
+	sameResourceTenant.OAuth.Clients[0].ID = "oauth-other-client"
+	sameResourceTenant.SessionCookieName = "session_oauth_other"
+	sameResourceTenant.RefreshCookieName = "refresh_oauth_other"
+	if _, sameResourceErr := LoadConfigFromDocument(FileDocument{Tenants: []FileTenant{validOAuthTenantForTest(), sameResourceTenant}}); sameResourceErr != nil {
+		t.Fatalf("expected two tenants to register the same resource, got %v", sameResourceErr)
 	}
 
 	duplicateClientTenant := validOAuthTenantForTest()

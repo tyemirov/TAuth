@@ -19,7 +19,7 @@ import (
 const githubCredentialsPath = "/oauth/github-credentials"
 
 func (server *Server) requireGitHubCredential(response http.ResponseWriter, request *http.Request, pending AuthorizationRequest, requestToken, userID string) bool {
-	_, resource, err := server.registry.ResolveResource(pending.Resource)
+	_, resource, err := server.registry.ResolveResource(pending.TenantID, pending.Resource)
 	if err != nil {
 		writeOAuthError(response, http.StatusBadRequest, "invalid_request")
 		return false
@@ -55,11 +55,11 @@ func (server *Server) handleGitHubCredentials(response http.ResponseWriter, requ
 		writeOAuthError(response, http.StatusUnauthorized, "invalid_token")
 		return
 	}
-	policy, resource, err := server.registry.ResolveResource(claims.Audience[0])
+	policy, resource, err := server.registry.ResolveResource(claims.TenantID, claims.Audience[0])
 	suppliedKey, present := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer ")
 	expectedDigest := sha256.Sum256([]byte(resource.GitHubCredentialsKey))
 	suppliedDigest := sha256.Sum256([]byte(suppliedKey))
-	if err != nil || policy.TenantID != claims.TenantID || resource.GitHubCredentialsKey == "" || !present || subtle.ConstantTimeCompare(expectedDigest[:], suppliedDigest[:]) != 1 {
+	if err != nil || resource.GitHubCredentialsKey == "" || !present || subtle.ConstantTimeCompare(expectedDigest[:], suppliedDigest[:]) != 1 {
 		writeOAuthError(response, http.StatusUnauthorized, "invalid_client")
 		return
 	}

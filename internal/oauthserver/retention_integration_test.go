@@ -80,7 +80,7 @@ func TestOAuthRetentionCodeCapacityPreservesConsentRequest(t *testing.T) {
 				}
 			}
 			destination := fixture.approve(t, consentURL)
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
 			assertStatus(t, response, http.StatusOK)
 			response.Body.Close()
 		})
@@ -115,23 +115,23 @@ func TestOAuthRetentionRefreshCapacityPreservesCodeAndRotation(t *testing.T) {
 			code := queryValue(t, destination, "code")
 			now := time.Now().Unix()
 			seedOAuthRefresh(t, fixture.server.store, maximumRefreshPerTenant, now+3600)
-			response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+			response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 			assertStatus(t, response, http.StatusTooManyRequests)
 			if body := readBody(t, response); body != "{\"error\":\"temporarily_unavailable\"}\n" {
 				t.Fatalf("unexpected capacity response: %s", body)
 			}
 			removeOAuthSeedRefresh(t, fixture.server.store, "seed-0")
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 			assertStatus(t, response, http.StatusOK)
 			tokens := decodeTokenResponse(t, response)
 			form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 			assertStatus(t, response, http.StatusTooManyRequests)
 			if body := readBody(t, response); body != "{\"error\":\"temporarily_unavailable\"}\n" {
 				t.Fatalf("unexpected capacity response: %s", body)
 			}
 			removeOAuthSeedRefresh(t, fixture.server.store, "seed-1")
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 			assertStatus(t, response, http.StatusOK)
 			decodeTokenResponse(t, response)
 		})
@@ -174,10 +174,10 @@ func TestOAuthRetentionCleanupPreservesReferencedConsentAndReplay(t *testing.T) 
 			verifier := strings.Repeat("p", 43)
 			callback, _ := fixture.begin(t, "retention", verifier, testOAuthClient, testOAuthRedirect)
 			destination := fixture.approve(t, fixture.callbackDestination(t, callback))
-			response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
+			response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
 			tokens := decodeTokenResponse(t, response)
 			form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 			rotated := decodeTokenResponse(t, response)
 			now := time.Now().Unix()
 			switch store := fixture.server.store.(type) {
@@ -215,10 +215,10 @@ func TestOAuthRetentionCleanupPreservesReferencedConsentAndReplay(t *testing.T) 
 					}
 				}
 			}
-			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+			response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 			assertOAuthError(t, response, "invalid_grant")
 			form.Set("refresh_token", rotated.RefreshToken)
-			assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
+			assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 		})
 	}
 }

@@ -62,7 +62,7 @@ func TestGitHubResourceCredentialsRequireServiceAndUserAuthority(t *testing.T) {
 				t.Fatal(err)
 			}
 			destination := fixture.approve(t, consent)
-			response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
+			response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(queryValue(t, destination, "code"), verifier).Encode()))
 			assertStatus(t, response, http.StatusOK)
 			tokens := decodeTokenResponse(t, response)
 			requestCredential := func(t *testing.T, key, token string, status int) {
@@ -199,7 +199,7 @@ func TestGitHubResourceCredentialsRejectAuthorizationWithoutDisclosure(t *testin
 		resource := &document.Tenants[0].OAuth.Resources[0]
 		resource.Scopes = append(resource.Scopes, tenants.FileOAuthScope{Identifier: "github:identity", DisplayName: "GitHub identity", Description: "Disclose GitHub identity", IdentityProviders: []string{"github"}})
 	})
-	target := authorizationURL(fixture.issuer, strings.Repeat("a", 43), "missing-disclosure", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+	target := authorizationURL(tenantIssuer(fixture.issuer), strings.Repeat("a", 43), "missing-disclosure", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 	response := doRequest(t, fixture.client, http.MethodGet, target, nil)
 	defer response.Body.Close()
 	assertStatus(t, response, http.StatusSeeOther)

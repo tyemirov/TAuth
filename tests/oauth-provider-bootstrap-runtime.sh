@@ -3,7 +3,7 @@ set -euo pipefail
 
 readonly image_name="tauth-oauth-provider-bootstrap:contract-$$"
 readonly health_path="/healthz"
-readonly metadata_path="/.well-known/oauth-authorization-server"
+readonly jwks_path="/oauth/jwks"
 readonly expected_status="200"
 readonly readiness_attempt_count="100"
 readonly issuer="https://tauth-api.mprlab.com"
@@ -14,7 +14,7 @@ config_path="${test_root}/config.yaml"
 data_path="${test_root}/data"
 doctor_output_path="${test_root}/doctor.json"
 health_output_path="${test_root}/health.body"
-metadata_output_path="${test_root}/metadata.json"
+jwks_output_path="${test_root}/jwks.json"
 container_id=""
 readonly test_private_key_base64="$(
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null |
@@ -102,7 +102,7 @@ container_id="$(docker run --detach \
   "${image_name}" --config /config/config.yaml)"
 host_port="$(docker container inspect --format '{{(index (index .NetworkSettings.Ports "8080/tcp") 0).HostPort}}' "${container_id}")"
 health_url="http://127.0.0.1:${host_port}${health_path}"
-metadata_url="http://127.0.0.1:${host_port}${metadata_path}"
+jwks_url="http://127.0.0.1:${host_port}${jwks_path}"
 
 health_status=""
 for attempt in $(seq 1 "${readiness_attempt_count}"); do
@@ -122,14 +122,14 @@ if [ "${health_status}" != "${expected_status}" ]; then
   exit 1
 fi
 
-metadata_status="$(curl --connect-timeout 1 --max-time 1 \
-  --output "${metadata_output_path}" \
+jwks_status="$(curl --connect-timeout 1 --max-time 1 \
+  --output "${jwks_output_path}" \
   --silent \
   --show-error \
   --write-out '%{http_code}' \
-  "${metadata_url}")"
-if [ "${metadata_status}" != "${expected_status}" ] || ! grep -Fq "\"issuer\":\"${issuer}\"" "${metadata_output_path}"; then
-  cat "${metadata_output_path}" >&2
+  "${jwks_url}")"
+if [ "${jwks_status}" != "${expected_status}" ] || ! grep -Fq '"kid":"oauth-bootstrap"' "${jwks_output_path}"; then
+  cat "${jwks_output_path}" >&2
   exit 1
 fi
 

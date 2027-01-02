@@ -1,5 +1,23 @@
 # OAuth operational verification
 
+## Move a protected resource to its tenant issuer
+
+Each tenant has its own issuer, `https://<auth-host>/<tenant-id>`. The release that adds tenant issuers removes the shared
+issuer without a compatibility route. Change each protected resource, such as an MCP server, in the same operation as the
+TAuth deployment:
+
+1. Advertise the tenant issuer. Set `authorization_servers` in the protected resource metadata to this one value.
+   For example, the `llm-proxy` tenant uses `https://tauth-api.mprlab.com/llm-proxy`.
+2. Validate the same value. Set `Issuer` in [pkg/oauthvalidator](../pkg/oauthvalidator/README.md) to the tenant issuer.
+   Keep the JWKS URL, the audience, and the scopes.
+3. Deploy TAuth and the protected resource together. An endpoint that still advertises the shared issuer cannot start a
+   new authorization, and an endpoint that still validates it rejects all new access tokens.
+4. Run `make test-live-mcp-oauth` with `MCP_ENDPOINTS` set to each endpoint.
+5. Tell the users to connect their clients again. Clients keep credentials for each issuer, so they cannot refresh the
+   grants of the shared issuer.
+
+The `issuer` and endpoint values in the TAuth service YAML do not change. TAuth adds the tenant ID to them.
+
 ## Add an MCP endpoint to a tenant
 
 Use this procedure for a tenant without a provisioning binding. It changes only the tenant's OAuth settings.
@@ -38,8 +56,9 @@ A tenant with a binding returns `409 management.configuration_provisioning_bound
    `client_ids` lists the registered clients. This request cannot change them.
 3. Compare the other provider settings in the response with the first response. They must be the same.
 4. Send the returned `revision` to `POST /api/management/tenants/{tenant_id}/activations` with the new ETag in `If-Match` and a new `Idempotency-Key`. Verify HTTP `201` and state `succeeded`.
-   Activation returns `422` if another active tenant owns the same resource.
-5. Run `make test-live-mcp-oauth` with `MCP_ENDPOINTS` set to the endpoint. Then sign in from a live client.
+   Another tenant can register the same resource. The endpoint accepts only the tokens of the issuer that it validates.
+5. Set the tenant issuer `https://<auth-host>/<tenant-id>` in the metadata and the token validation of the endpoint.
+6. Run `make test-live-mcp-oauth` with `MCP_ENDPOINTS` set to the endpoint. Then sign in from a live client.
 
 To remove MCP access, send `{"oauth": {"enabled": false}}` and activate the revision. TAuth returns `422` while the tenant has a registered client.
 
@@ -86,7 +105,7 @@ in the same operation as the deployment. Otherwise each new connection fails wit
 A tenant with Apple sign-in needs no new TAuth field. Check these conditions for each
 tenant that authorizes MCP clients.
 
-1. Compare the origin of the tenant's `apple_oauth.redirect_uri` with the OAuth issuer.
+1. Compare the origin of the tenant's `apple_oauth.redirect_uri` with the origin of the OAuth login page.
    Production uses `https://tauth-api.mprlab.com`, so the Apple return URL must be
    `https://tauth-api.mprlab.com/auth/apple/callback`.
 2. If the origins match, verify that the tenant's Services ID at Apple has this return URL.

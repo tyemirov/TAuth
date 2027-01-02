@@ -172,14 +172,14 @@ func TestConsoleTenantManagement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, token, err = grants.RotateRefreshToken(context.Background(), token, "client", "https://resource.example", "read", now, func(context.Context, string, string) error { return nil })
+				_, token, err = grants.RotateRefreshToken(context.Background(), tenantID, token, "client", "https://resource.example", "read", now, func(context.Context, string, string) error { return nil })
 				if err != nil {
 					t.Fatal(err)
 				}
 				_, header := owner.request("GET", tenantPath, nil, 200)
 				owner.request("PATCH", tenantPath, map[string]any{"state": "suspended"}, 200, "If-Match", header.Get("ETag"))
 				app.request("POST", "/auth/refresh", nil, 403)
-				_, _, err = grants.RotateRefreshToken(context.Background(), token, "client", "https://resource.example", "read", now, func(context.Context, string, string) error { return nil })
+				_, _, err = grants.RotateRefreshToken(context.Background(), tenantID, token, "client", "https://resource.example", "read", now, func(context.Context, string, string) error { return nil })
 				if err == nil {
 					t.Fatal("suspended OAuth grant remained usable")
 				}

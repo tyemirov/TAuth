@@ -38,7 +38,7 @@ func TestConsoleLLMProxyReleaseResource(t *testing.T) {
 	if len(metadata.ScopesSupported) != 1 || metadata.ScopesSupported[0] != testsupport.LLMProxyScope {
 		t.Fatalf("LLM Proxy %s scopes: %v", version, metadata.ScopesSupported)
 	}
-	if len(metadata.AuthorizationServers) != 1 || metadata.AuthorizationServers[0] != "https://tauth-api.mprlab.com" {
+	if len(metadata.AuthorizationServers) != 1 || metadata.AuthorizationServers[0] != "https://tauth-api.mprlab.com/"+testsupport.LLMProxyTenant {
 		t.Fatalf("LLM Proxy %s authorization servers: %v", version, metadata.AuthorizationServers)
 	}
 	if metadata.Resource != testsupport.LLMProxyMCPResource {
@@ -46,7 +46,7 @@ func TestConsoleLLMProxyReleaseResource(t *testing.T) {
 	}
 	withLLMProxyProvisioning(t, func(tenant *llmProxyProvisioning) {
 		tenant.activate(tenant.save(1, testsupport.LLMProxyMCPResource))
-		tenant.checkOAuthTarget(metadata.Resource, http.StatusSeeOther)
+		tenant.checkOAuthTarget(testsupport.LLMProxyTenant, metadata.Resource, http.StatusSeeOther)
 	})
 }
 

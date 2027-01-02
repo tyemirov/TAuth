@@ -253,7 +253,7 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
   Resolution: I250 replaces this issue. With one issuer per tenant, the exact issuer match in `pkg/oauthvalidator` rejects the tokens of other tenants. The validator did not change, so the defect remains until I250 is completed.
 
-- [ ] [I250] Give each tenant its own OAuth issuer
+- [x] [I250] Give each tenant its own OAuth issuer
   Goal:
   Each tenant has its own OAuth issuer, so a tenant that registers the MCP endpoint URL of another operator gets no usable authority over that endpoint.
 
@@ -284,6 +284,24 @@ Planning and recurring entries stay in this tracker with unresolved work.
   - HTTP tests verify that an authorization code or a refresh token of one tenant fails at the token endpoint of another tenant.
   - HTTP tests verify the metadata of each tenant issuer, and that the shared issuer metadata is not available.
   - Discovery and authorization tests cover the published Claude Code and Codex client documents.
+
+  Resolution:
+  - Each tenant that enables OAuth has the issuer `https://<auth-host>/<tenant-id>` with its own metadata, authorization, token, and revocation addresses. The shared issuer and its metadata return `404`.
+  - The issuer path selects the tenant. TAuth finds the resource only in that tenant. The stores compare the tenant before they consume a code, rotate a refresh token, or revoke a grant, so a request to another issuer changes nothing.
+  - The service YAML does not change. Its `issuer` is the origin, and TAuth adds the tenant ID to the issuer and to the authorization, token, and revocation endpoints.
+  - `docs/oauth-operations.md` gives the procedure for protected resources and users.
+
+  Evidence:
+  - Prototype: Claude Code 2.1.358 and Codex CLI 0.177.4 completed discovery, authorization, and the token exchange with a path issuer on a local stub. Claude Code then listed the tools of a stub MCP server. Neither client requested the shared metadata.
+  - The new two-tenant tests failed before the change with `tenant.oauth_duplicate_resource`, which reproduces the blocked activation.
+
+  Remaining:
+  - Each protected resource must change its advertised and validated issuer in the same operation as the TAuth deployment. `make test-llm-proxy-release` fails until LLM Proxy releases this change, because LLM Proxy v1.12.50 advertises `https://tauth-api.mprlab.com`.
+  - A registered client ID must still be unique among all tenants. This issue did not change that rule.
+
+  Validation: `go test ./...`, `make lint`, `make test-oauth-validator`, `make test-oauth-metadata`, `make test-oauth-login`, `make test-oauth-consent`, `make test-github-oauth`, `make test-apple-oauth`, `make test-apple-oauth-browser`, `make test-js`, `make test-oauth-provider-bootstrap-runtime`, `make test-local-lifecycle`, and `make test-repository-contract` passed. The tests cover all changed Go statements. `make test-live-mcp-oauth` and `make ci` did not run.
+
+  Changed files include `internal/oauthserver/`, `internal/appconfig/oauth.go`, `internal/tenants/config.go`, `internal/preflight/report.go`, `internal/doctor/doctor.go`, `cmd/server/main.go`, `cmd/server/runtime.go`, the OAuth tests, `docs/`, `ARCHITECTURE.md`, `pkg/oauthvalidator/README.md`, and `CHANGELOG.md`.
 
 - [x] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
   TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. `/oauth/authorize` and the consent page accept the session cookie of this user without a check of the list, so the user can also authorize a new OAuth client. The owner must suspend and activate the tenant to end this access.

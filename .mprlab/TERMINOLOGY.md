@@ -200,6 +200,7 @@ Give each term one meaning. Use the same term for the same concept in all docume
 - `access token`: A short-lived signed token that permits an exact client grant at one protected resource.
 - `authorization code`: A short-lived one-time value that a client exchanges for tokens with PKCE.
 - `authorization server`: The TAuth component that gets user consent and issues resource-bound tokens.
+- `tenant issuer`: The OAuth issuer of one tenant. Its identifier is the TAuth origin with the tenant ID as the path.
 - `Client ID Metadata Document`: An HTTPS JSON document that describes one public OAuth client.
 - `consent grant`: A time-bounded user approval for one client, resource, scope set, and disclosure policy.
 - `disclosure policy`: The mapping from requested resource scopes to identity providers presented for user consent.

@@ -175,7 +175,7 @@ func (browser oauthBrowser) authorize() *url.URL {
 		"resource": {testsupport.LLMProxyMCPResource}, "scope": {testsupport.LLMProxyScope}, "state": {"test-state"},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
 	}
-	request, err := http.NewRequest(http.MethodGet, browser.tenant.base+"/oauth/authorize?"+query.Encode(), nil)
+	request, err := http.NewRequest(http.MethodGet, browser.tenant.base+"/"+testsupport.LLMProxyTenant+"/oauth/authorize?"+query.Encode(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func (browser oauthBrowser) exchange(form url.Values) (int, map[string]any) {
 	t.Helper()
 	form.Set("client_id", testsupport.ClaudeCodeClient)
 	form.Set("resource", testsupport.LLMProxyMCPResource)
-	response := browser.post("/oauth/token", "", form)
+	response := browser.post("/"+testsupport.LLMProxyTenant+"/oauth/token", "", form)
 	defer response.Body.Close()
 	var result map[string]any
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {

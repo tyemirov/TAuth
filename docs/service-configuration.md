@@ -104,7 +104,26 @@ The [customer API example](../examples/tenant-app/README.md) requires the same c
 
 ## OAuth issuer and resource configuration
 
-Enable the issuer-level `oauth` block in service YAML and the tenant `oauth` block in its persisted configuration.
+Enable the shared `oauth` block in service YAML and the tenant `oauth` block in its persisted configuration.
+
+Each tenant that enables OAuth has its own issuer. The `issuer` value in service YAML is the origin of all issuers, and the tenant ID is the path of each one.
+TAuth also puts the tenant ID before the paths of `authorization_endpoint`, `token_endpoint`, and `revocation_endpoint`.
+All tenants share the login page, the consent page, and the verification keys.
+For the tenant `product` and the next example, TAuth publishes these addresses:
+
+| Item | Address |
+| --- | --- |
+| Issuer | `https://auth.example.com/product` |
+| Metadata | `https://auth.example.com/.well-known/oauth-authorization-server/product` |
+| Authorization | `https://auth.example.com/product/oauth/authorize` |
+| Token | `https://auth.example.com/product/oauth/token` |
+| Revocation | `https://auth.example.com/product/oauth/revoke` |
+| Verification keys | `https://auth.example.com/oauth/jwks` |
+
+The origin alone is not an issuer, and metadata without a tenant ID returns HTTP `404`.
+Two tenants can register the same resource identifier. Each tenant can have that identifier only once.
+A registration gives no authority over the endpoint: the protected resource accepts only the tokens of the issuer that it trusts.
+
 The login page uses enabled Google, Apple, GitHub, and password providers.
 It shows Apple only when `apple_oauth.redirect_uri` uses the [origin of the OAuth login page](usage.md#apple-sign-in-on-the-oauth-login-page).
 TAuth requires authorization code with PKCE `S256`, one RFC 8707 resource, exact scopes, and an accepted redirect URI.
@@ -183,8 +202,8 @@ new private key, make it active, and replace the old entry with its PKIX P-256
 until every access token that uses it has expired. OAuth keys are separate from
 tenant HS256 session keys.
 
-The discovery document is at
-`/.well-known/oauth-authorization-server`. The complete endpoint and payload
+The discovery document of each tenant is at
+`/.well-known/oauth-authorization-server/<tenant-id>`. The complete endpoint and payload
 contract is in [docs/openapi.yaml](openapi.yaml). Protected Go services
 use [pkg/oauthvalidator](../pkg/oauthvalidator/README.md) to validate issuer,
 signature, resource audience, expiry, and scopes.

@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Breaking Changes
+- Security: each tenant has its own OAuth issuer, `https://<auth-host>/<tenant-id>`, with its own metadata, authorization, token, and revocation addresses. The shared issuer and its metadata are removed. A tenant that registers the endpoint of another operator no longer gets tokens that the endpoint accepts, and it no longer blocks the operator's activation. Each protected resource must advertise and validate its tenant issuer from the same deployment, and users must connect their clients again. See [Move a protected resource to its tenant issuer](docs/oauth-operations.md#move-a-protected-resource-to-its-tenant-issuer).
+- The preflight report moves the OAuth issuer and endpoints to each tenant. The report version is `tauth.preflight.v10`, and the HTTP contract version is `tauth.http.v5`.
 - TAuth assumes HTTPS and does not inspect the protocol of a request. Cookies always use `Secure`, and no request returns `https_required`. Terminate HTTPS in a reverse proxy and keep the TAuth HTTP port private.
 - The tenant and OAuth `allow_insecure_http` settings and the `trusted_proxy_cidrs`, `trusted_proxy_hosts`, and `trusted_proxy_lookup_timeout` settings are removed. Configuration rejects them, so remove them from the private service configuration in the same deployment.
 - The customer API origin and the OAuth issuer must use HTTPS. Account email pages must use HTTPS on a public domain or on one of the tenant's origins. Apple callbacks need a public domain.

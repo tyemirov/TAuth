@@ -57,11 +57,12 @@ if (!puppeteer) {
     const port = await reservePort();
     const proxy = await startHTTPSProxy(port);
     testingHandle.after(() => proxy.close());
-    const issuer = proxy.origin;
+    const origin = proxy.origin;
+    const issuer = `${origin}/llm-proxy`;
     // Requests outside the browser skip the proxy, because TAuth does not inspect the protocol.
     const service = `http://127.0.0.1:${port}`;
     const resource = "https://llm-proxy-api.mprlab.com/mcp";
-    let callbackOrigin = issuer;
+    let callbackOrigin = origin;
     if (callbackLocation === "cross-origin") {
       const callbackServer = http.createServer((_request, response) => {
         response.writeHead(200, { "Content-Type": "text/html" });
@@ -72,7 +73,7 @@ if (!puppeteer) {
       const address = callbackServer.address();
       assert.ok(address && typeof address === "object");
       callbackOrigin = `http://127.0.0.1:${address.port}`;
-      assert.notEqual(callbackOrigin, issuer);
+      assert.notEqual(callbackOrigin, origin);
     }
     const redirectUri = `${callbackOrigin}/client/callback`;
     const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tauth-oauth-browser-"));
@@ -102,7 +103,7 @@ if (!puppeteer) {
     });
     const keyBase64 = Buffer.from(privateKey).toString("base64");
     const configPath = path.join(temporaryDirectory, "config.yaml");
-    await fs.writeFile(configPath, oauthConfig({ issuer, port, resource, redirectUri, keyBase64 }), { mode: 0o600 });
+    await fs.writeFile(configPath, oauthConfig({ origin, port, resource, redirectUri, keyBase64 }), { mode: 0o600 });
 
     const databasePath = path.join(temporaryDirectory, "tauth.db");
     execFileSync("make", ["test-database-fixture"], {
@@ -240,7 +241,7 @@ if (!puppeteer) {
       page.waitForNavigation({ waitUntil: "domcontentloaded" }),
       page.click('button[type="submit"]'),
     ]);
-    assert.match(page.url(), new RegExp(`^${escapeRegExp(issuer)}/oauth/consent\\?request=`), await page.content());
+    assert.match(page.url(), new RegExp(`^${escapeRegExp(origin)}/oauth/consent\\?request=`), await page.content());
     assert.equal(await page.$eval("h1", (node) => node.textContent), "Authorize access");
     const consentText = await page.$eval("main", (node) => node.textContent || "");
     assert.match(consentText, /Browser Test Client/);
@@ -294,7 +295,7 @@ if (!puppeteer) {
     assert.equal(callback.searchParams.has("access_token"), false);
     assert.equal(callback.searchParams.has("refresh_token"), false);
 
-    const tokenResponse = await fetch(`${service}/oauth/token`, {
+    const tokenResponse = await fetch(`${service}/llm-proxy/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -324,7 +325,7 @@ if (!puppeteer) {
     assert.equal(serverLogs.includes(tokens.refresh_token), false);
 
     // A fresh browser session must retain the server-side grant for this account.
-    await page.deleteCookie(...await page.cookies(issuer));
+    await page.deleteCookie(...await page.cookies(origin));
     const freshLoginResponse = await page.goto(authorize.href, { waitUntil: "load" });
     assert.equal(await page.$eval("h1", (node) => node.textContent), "Log in");
     await page.type('input[name="email"]', "browser@example.com");
@@ -337,7 +338,7 @@ if (!puppeteer) {
     assert.match(await page.$eval('[role="alert"]', (node) => node.textContent), /Authentication was not accepted/);
     const delayedLoginResponse = await fetch(`${service}/oauth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: issuer },
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
       body: new URLSearchParams({
         request: new URL(page.url()).searchParams.get("request") || "",
         provider: "password",
@@ -370,7 +371,7 @@ if (!puppeteer) {
       const formAction = response.headers()["content-security-policy"].split(";").find((directive) => directive.trim().startsWith("form-action ")).trim();
       assert.equal(formAction, `form-action 'self' ${callbackOrigin}`);
     }
-    const freshTokenResponse = await fetch(`${service}/oauth/token`, {
+    const freshTokenResponse = await fetch(`${service}/llm-proxy/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -383,7 +384,7 @@ if (!puppeteer) {
     });
     assert.equal(freshTokenResponse.status, 200, "Fresh login code must support PKCE exchange");
 
-    const revokeResponse = await fetch(`${service}/oauth/revoke`, {
+    const revokeResponse = await fetch(`${service}/llm-proxy/oauth/revoke`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: tokens.refresh_token, client_id: "browser-test-client" }),
@@ -400,19 +401,19 @@ if (!puppeteer) {
   }
 }
 
-function oauthConfig({ issuer, port, resource, redirectUri, keyBase64 }) {
+function oauthConfig({ origin, port, resource, redirectUri, keyBase64 }) {
   return `server:
   listen_addr: "127.0.0.1:${port}"
   database_url: ""
 oauth:
   enabled: true
-  issuer: "${issuer}"
-  authorization_endpoint: "${issuer}/oauth/authorize"
-  token_endpoint: "${issuer}/oauth/token"
-  revocation_endpoint: "${issuer}/oauth/revoke"
-  jwks_uri: "${issuer}/oauth/jwks"
-  login_endpoint: "${issuer}/oauth/login"
-  consent_endpoint: "${issuer}/oauth/consent"
+  issuer: "${origin}"
+  authorization_endpoint: "${origin}/oauth/authorize"
+  token_endpoint: "${origin}/oauth/token"
+  revocation_endpoint: "${origin}/oauth/revoke"
+  jwks_uri: "${origin}/oauth/jwks"
+  login_endpoint: "${origin}/oauth/login"
+  consent_endpoint: "${origin}/oauth/consent"
   authorization_request_ttl: "5m"
   authorization_code_ttl: "1m"
   active_signing_key_id: "browser-key"
@@ -427,7 +428,7 @@ oauth:
 tenants:
   - id: "llm-proxy"
     display_name: "LLM Proxy"
-    tenant_origins: ["${issuer}"]
+    tenant_origins: ["${origin}"]
     google_web_client_id: "browser-test.apps.googleusercontent.com"
     password_auth:
       enabled: true

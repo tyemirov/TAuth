@@ -1807,17 +1807,21 @@ paths:
           $ref: "#/components/responses/GitHubFailure"
         "502":
           $ref: "#/components/responses/GitHubFailure"
-  /.well-known/oauth-authorization-server:
+  /.well-known/oauth-authorization-server/{tenant_id}:
     get:
       operationId: getAuthorizationServerMetadata
-      summary: Get authorization-server metadata.
+      summary: Get the authorization-server metadata of one tenant issuer.
+      parameters:
+        - $ref: "#/components/parameters/IssuerTenantID"
       responses:
         "200":
-          description: The RFC 8414 metadata for the configured issuer.
+          description: The RFC 8414 metadata of the tenant issuer. It lists only the scopes of this tenant.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuthorizationServerMetadata"
+        "404":
+          $ref: "#/components/responses/OAuthError"
   /oauth/github-credentials:
     post:
       operationId: getGitHubResourceCredential
@@ -1877,11 +1881,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/JWKSet"
-  /oauth/authorize:
+  /{tenant_id}/oauth/authorize:
     get:
       operationId: authorizeOAuthClient
-      summary: Start a browser authorization-code transaction.
+      summary: Start a browser authorization-code transaction with one tenant issuer.
       parameters:
+        - $ref: "#/components/parameters/IssuerTenantID"
         - $ref: "#/components/parameters/ResponseType"
         - $ref: "#/components/parameters/ClientID"
         - $ref: "#/components/parameters/RedirectURI"
@@ -1901,10 +1906,12 @@ paths:
                 format: uri
         "400":
           $ref: "#/components/responses/OAuthError"
+        "404":
+          $ref: "#/components/responses/OAuthError"
   /oauth/login:
     get:
       operationId: getOAuthLogin
-      summary: Show the issuer-owned login page for a pending request, or start Apple sign-in for it.
+      summary: Show the shared login page for a pending request, or start Apple sign-in for it.
       parameters:
         - $ref: "#/components/parameters/RequestHandle"
         - name: provider
@@ -1963,7 +1970,7 @@ paths:
                     type: string
                     format: uri
         "303":
-          description: Continue to the issuer-owned consent page after password login.
+          description: Continue to the shared consent page after password login.
         "401":
           description: The login was not accepted. The response contains no account data.
           content:
@@ -2012,10 +2019,13 @@ paths:
           description: Return a one-time code or access_denied to the exact registered redirect URI.
         "400":
           $ref: "#/components/responses/OAuthError"
-  /oauth/token:
+  /{tenant_id}/oauth/token:
     post:
       operationId: exchangeOAuthGrant
-      summary: Exchange a code or rotate a refresh token.
+      summary: Exchange a code or rotate a refresh token of one tenant issuer.
+      description: A code or refresh token of another tenant returns `invalid_grant` and stays valid at its own issuer.
+      parameters:
+        - $ref: "#/components/parameters/IssuerTenantID"
       requestBody:
         required: true
         content:
@@ -2038,10 +2048,14 @@ paths:
                 $ref: "#/components/schemas/TokenResponse"
         "400":
           $ref: "#/components/responses/OAuthError"
-  /oauth/revoke:
+        "404":
+          $ref: "#/components/responses/OAuthError"
+  /{tenant_id}/oauth/revoke:
     post:
       operationId: revokeOAuthGrant
-      summary: Revoke a refresh-token family and its consent grant.
+      summary: Revoke a refresh-token family and its consent grant at one tenant issuer.
+      parameters:
+        - $ref: "#/components/parameters/IssuerTenantID"
       requestBody:
         required: true
         content:
@@ -2059,11 +2073,19 @@ paths:
                   type: string
       responses:
         "200":
-          description: Revocation is complete. Unknown tokens have the same response.
+          description: Revocation is complete. Unknown tokens and tokens of another tenant have the same response.
         "400":
+          $ref: "#/components/responses/OAuthError"
+        "404":
           $ref: "#/components/responses/OAuthError"
 components:
   parameters:
+    IssuerTenantID:
+      name: tenant_id
+      in: path
+      required: true
+      description: ID of an active tenant that enables OAuth. The tenant issuer is the TAuth origin plus this ID as the path. Other IDs return 404.
+      schema: {type: string, pattern: "^[a-z0-9][a-z0-9_-]{1,63}$"}
     InvitationAppID:
       name: app_id
       in: path
@@ -2188,7 +2210,7 @@ components:
       name: Origin
       in: header
       required: true
-      description: The exact issuer origin. Browsers set this header for the issuer-owned form POST.
+      description: The exact TAuth origin, without the tenant path. Browsers set this header for the POST of the shared login and consent forms.
       schema:
         type: string
         format: uri

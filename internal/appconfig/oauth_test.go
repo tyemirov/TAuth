@@ -16,8 +16,15 @@ func TestOAuthServerConfigurationContract(t *testing.T) {
 	if parseErr != nil {
 		t.Fatalf("parse OAuth server: %v", parseErr)
 	}
-	if !config.Enabled() || config.Issuer() != "https://auth.example.com" || config.ActiveSigningKeyID() != "active" || len(config.SigningKeys()) != 1 {
+	if !config.Enabled() || config.IssuerOrigin() != "https://auth.example.com" || config.ActiveSigningKeyID() != "active" || len(config.SigningKeys()) != 1 {
 		t.Fatalf("unexpected OAuth server config: %#v", config)
+	}
+	tenant := config.TenantIssuer("tenant-a")
+	if tenant.Issuer() != "https://auth.example.com/tenant-a" ||
+		tenant.AuthorizationEndpoint() != "https://auth.example.com/tenant-a/oauth/authorize" ||
+		tenant.TokenEndpoint() != "https://auth.example.com/tenant-a/oauth/token" ||
+		tenant.RevocationEndpoint() != "https://auth.example.com/tenant-a/oauth/revoke" {
+		t.Fatalf("unexpected tenant issuer: %q %q %q %q", tenant.Issuer(), tenant.AuthorizationEndpoint(), tenant.TokenEndpoint(), tenant.RevocationEndpoint())
 	}
 	if config.SigningKeys()[0].Algorithm() != "ES256" || config.SigningKeys()[0].PrivateKey() == nil {
 		t.Fatal("expected parsed ES256 signing key")

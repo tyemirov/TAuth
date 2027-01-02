@@ -621,21 +621,23 @@ A custom browser page can instead call `acceptPasswordInvitation({ token, passwo
 
 See [GitHub resource credentials](github-resource-credentials.md) when a resource service needs the signed-in user's GitHub repository access.
 
-An OAuth client starts at the configured `authorization_endpoint`. It must send
+Each tenant has its own issuer, `https://<auth-host>/<tenant-id>`. An OAuth client
+starts at the `authorization_endpoint` in the metadata of that issuer. It must send
 `response_type=code`, one `client_id`, one exact `redirect_uri`, one RFC 8707
 `resource`, a space-separated `scope`, `state`, a PKCE challenge, and
-`code_challenge_method=S256`. TAuth resolves the resource to one tenant. The
-issuer then authenticates the user, shows the client, resource, requested
+`code_challenge_method=S256`. TAuth finds the resource only in the tenant of the issuer. It
+then authenticates the user, shows the client, resource, requested
 permissions, and return host, and requires approval for a new consent grant.
-The login and consent forms accept POST requests only from the exact issuer
-origin. The client callback includes the one-time code, `state`, and issuer
-identifier `iss`.
+The login and consent forms accept POST requests only from the exact TAuth
+origin. The client callback includes the one-time code, `state`, and tenant issuer
+`iss`.
 
 For MCP, use the exact endpoint URL in the protected resource metadata, tenant
 resource identifier, explicit client grants, and token audience. For example,
 an MCP client that connects to `https://api.example.com/mcp` sends that full
 URL as `resource` during authorization, code exchange, and refresh.
-TAuth returns `invalid_target` for an unknown resource before login.
+TAuth returns `invalid_target` for a resource that the tenant does not register before login.
+Set `authorization_servers` in the protected resource metadata to the tenant issuer.
 See [RFC 9728, section 3.3](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3).
 
 The OAuth login page shows controls for enabled Google, Apple, GitHub, and password providers.
@@ -685,7 +687,7 @@ PKCE verifier. The redirect URI remains bound inside the code and is absent
 from the current OAuth 2.1 token request:
 
 ```bash
-curl -X POST https://auth.example.com/oauth/token \
+curl -X POST https://auth.example.com/product/oauth/token \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode 'grant_type=authorization_code' \
   --data-urlencode 'code=ONE_TIME_CODE' \
@@ -700,6 +702,8 @@ resource. It can omit `scope` or repeat the exact approved scope set. Reuse of
 a rotated refresh token revokes the full refresh-token family and the consent
 grant. The revocation endpoint also revokes the family and grant. An issued
 access token remains usable only until its short configured expiry.
+A code or refresh token is valid only at the issuer of its tenant. Another
+tenant issuer returns `invalid_grant` and changes nothing.
 
 An explicitly registered client uses the tenant `oauth.clients` list. An MCP
 or other public client can instead set its `client_id` to an HTTPS Client ID
@@ -727,7 +731,7 @@ See [RFC 9700, section 4.1.3](https://www.rfc-editor.org/rfc/rfc9700.html#sectio
 and [RFC 8252, section 7.3](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
 for the native loopback port requirement.
 
-Use `GET /.well-known/oauth-authorization-server` for issuer discovery and the
+Use `GET /.well-known/oauth-authorization-server/<tenant-id>` for issuer discovery and the
 published `jwks_uri` for verification keys. See [openapi.yaml](openapi.yaml) for
 the complete HTTP schema and [the OAuth validator package](../pkg/oauthvalidator/README.md)
 for protected-resource integration.

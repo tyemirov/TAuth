@@ -64,7 +64,12 @@ func TestLiveMCPAuthorizationReachesLogin(t *testing.T) {
 				AuthorizationEndpoint string   `json:"authorization_endpoint"`
 				ScopesSupported       []string `json:"scopes_supported"`
 			}
-			read(t, resource.AuthorizationServers[0]+"/.well-known/oauth-authorization-server", &server)
+			issuer, err := url.Parse(resource.AuthorizationServers[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			origin := issuer.Scheme + "://" + issuer.Host
+			read(t, origin+"/.well-known/oauth-authorization-server"+issuer.Path, &server)
 			if server.Issuer != resource.AuthorizationServers[0] {
 				t.Fatalf("issuer %s, want %s", server.Issuer, resource.AuthorizationServers[0])
 			}
@@ -89,7 +94,7 @@ func TestLiveMCPAuthorizationReachesLogin(t *testing.T) {
 				var failure struct{ Error string }
 				_ = json.NewDecoder(response.Body).Decode(&failure)
 				response.Body.Close()
-				if response.StatusCode != http.StatusSeeOther || !strings.HasPrefix(response.Header.Get("Location"), server.Issuer+"/oauth/login?request=") {
+				if response.StatusCode != http.StatusSeeOther || !strings.HasPrefix(response.Header.Get("Location"), origin+"/oauth/login?request=") {
 					t.Errorf("%s cannot authorize %s: status %d %s", clientID, resource.Resource, response.StatusCode, failure.Error)
 				}
 			}

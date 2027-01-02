@@ -365,9 +365,16 @@ func pinguinTenantConfig(tenantID, apiKey string, service appconfig.EmailDeliver
 	}
 }
 
-func oauthBrowserEndpointPaths(config appconfig.OAuthServerConfig) map[string]struct{} {
-	paths := make(map[string]struct{}, 3)
-	for _, endpoint := range []string{config.AuthorizationEndpoint(), config.LoginEndpoint(), config.ConsentEndpoint()} {
+// oauthBrowserEndpointPaths returns the shared pages and the authorization endpoint of each OAuth tenant.
+func oauthBrowserEndpointPaths(config appconfig.OAuthServerConfig, tenantConfig tenants.Config) map[string]struct{} {
+	endpoints := []string{config.LoginEndpoint(), config.ConsentEndpoint()}
+	for _, tenant := range tenantConfig.Tenants() {
+		if tenant.OAuthAuthorization().Enabled() {
+			endpoints = append(endpoints, config.TenantIssuer(string(tenant.ID())).AuthorizationEndpoint())
+		}
+	}
+	paths := make(map[string]struct{}, len(endpoints))
+	for _, endpoint := range endpoints {
 		parsed, parseErr := url.Parse(endpoint)
 		if parseErr == nil && parsed.EscapedPath() != "" {
 			paths[parsed.EscapedPath()] = struct{}{}

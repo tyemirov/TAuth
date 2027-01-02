@@ -96,7 +96,7 @@ func TestMetadataRedirectAuthorization(t *testing.T) {
 			document := nativeMetadataDocument(testMetadataClient, scenario.declared)
 			document.ApplicationType = scenario.applicationType
 			fixture.serveMetadata(t, document)
-			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer,
+			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(tenantIssuer(fixture.issuer),
 				pkceChallenge(strings.Repeat("a", 43)), "state", scenario.requested, testOAuthResource, testOAuthScope, testMetadataClient), nil)
 			if !scenario.accepted {
 				if response.StatusCode != http.StatusBadRequest || response.Header.Get("Location") != "" {
@@ -150,39 +150,39 @@ func TestMetadataNativeBrowserFlow(t *testing.T) {
 			for index, providerCallback := range providerCallbacks {
 				consent := fixture.complete(t, providerCallback)
 				destination := fixture.approve(t, consent)
-				if !strings.HasPrefix(destination, callbacks[index]+"?") || queryValue(t, destination, "state") != fmt.Sprintf("state-%d", index) || queryValue(t, destination, "iss") != fixture.issuer {
+				if !strings.HasPrefix(destination, callbacks[index]+"?") || queryValue(t, destination, "state") != fmt.Sprintf("state-%d", index) || queryValue(t, destination, "iss") != tenantIssuer(fixture.issuer) {
 					t.Fatalf("callback binding changed: %s", destination)
 				}
 				form := codeTokenForm(queryValue(t, destination, "code"), verifiers[1-index])
 				form.Set("client_id", testMetadataClient)
-				assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
+				assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 				form.Set("code_verifier", verifiers[index])
-				response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+				response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 				assertStatus(t, response, http.StatusOK)
 				tokens := decodeTokenResponse(t, response)
-				validator := newResourceValidator(t, fixture.issuer, fixture.signer.JWKS(), time.Now)
+				validator := newResourceValidator(t, tenantIssuer(fixture.issuer), fixture.signer.JWKS(), time.Now)
 				claims, err := validator.ValidateToken(context.Background(), tokens.AccessToken)
 				if err != nil || claims.Subject != existing.UserID || claims.ClientID != testMetadataClient || claims.Scope != testOAuthScope || claims.TenantID != testOAuthTenant {
 					t.Fatalf("account or resource grant changed: %#v %v", claims, err)
 				}
-				assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
+				assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 				refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testMetadataClient}, "resource": {testOAuthResource}}
-				response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(refresh.Encode()))
+				response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(refresh.Encode()))
 				assertStatus(t, response, http.StatusOK)
 				rotated := decodeTokenResponse(t, response)
 				if rotated.RefreshToken == tokens.RefreshToken {
 					t.Fatal("refresh token did not rotate")
 				}
 				revoke := url.Values{"token": {rotated.RefreshToken}, "client_id": {testMetadataClient}}
-				response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/revoke", strings.NewReader(revoke.Encode()))
+				response = doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/revoke", strings.NewReader(revoke.Encode()))
 				assertStatus(t, response, http.StatusOK)
 				readBody(t, response)
 				refresh.Set("refresh_token", rotated.RefreshToken)
-				assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(refresh.Encode())), "invalid_grant")
+				assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(refresh.Encode())), "invalid_grant")
 			}
 			// The active account proceeds straight to consent and can deny the request.
 			redirect := "http://[::1]:61234/callback"
-			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer, pkceChallenge(verifier), "deny-state", redirect, testOAuthResource, testOAuthScope, testMetadataClient), nil)
+			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(tenantIssuer(fixture.issuer), pkceChallenge(verifier), "deny-state", redirect, testOAuthResource, testOAuthScope, testMetadataClient), nil)
 			assertStatus(t, response, http.StatusSeeOther)
 			consent := response.Header.Get("Location")
 			readBody(t, response)
@@ -197,7 +197,7 @@ func TestMetadataNativeBrowserFlow(t *testing.T) {
 			assertStatus(t, response, http.StatusSeeOther)
 			destination := response.Header.Get("Location")
 			readBody(t, response)
-			if !strings.HasPrefix(destination, redirect+"?") || queryValue(t, destination, "state") != "deny-state" || queryValue(t, destination, "iss") != fixture.issuer || queryValue(t, destination, "error") != "access_denied" || strings.Contains(destination, "code=") {
+			if !strings.HasPrefix(destination, redirect+"?") || queryValue(t, destination, "state") != "deny-state" || queryValue(t, destination, "iss") != tenantIssuer(fixture.issuer) || queryValue(t, destination, "error") != "access_denied" || strings.Contains(destination, "code=") {
 				t.Fatalf("invalid denial callback: %s", destination)
 			}
 		})
@@ -223,12 +223,12 @@ func TestRegisteredClientRefreshStopsAfterGrantRemoval(t *testing.T) {
 	callback, _ := fixture.begin(t, "registered", verifier, testRegisteredClient, redirect)
 	form := codeTokenForm(queryValue(t, fixture.approve(t, fixture.complete(t, callback)), "code"), verifier)
 	form.Set("client_id", testRegisteredClient)
-	response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+	response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 	assertStatus(t, response, http.StatusOK)
 	tokens := decodeTokenResponse(t, response)
 	delete(fixture.server.registry.tenants[testOAuthTenant].Clients[testRegisteredClient].grants[testOAuthResource], testOAuthScope)
 	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testRegisteredClient}, "resource": {testOAuthResource}}
-	assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(refresh.Encode())), "invalid_grant")
+	assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(refresh.Encode())), "invalid_grant")
 }
 
 func TestMetadataPortRulePreservesRegisteredLimits(t *testing.T) {
@@ -239,7 +239,7 @@ func TestMetadataPortRulePreservesRegisteredLimits(t *testing.T) {
 	})
 	for _, port := range []int{49151, 49152, 51196, 51200, 51201} {
 		t.Run(fmt.Sprint(port), func(t *testing.T) {
-			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer,
+			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(tenantIssuer(fixture.issuer),
 				pkceChallenge(strings.Repeat("a", 43)), "state", fmt.Sprintf("http://127.0.0.1:%d/callback", port),
 				testOAuthResource, testOAuthScope, testRegisteredClient), nil)
 			if port < 49152 || port > 51200 {
@@ -260,7 +260,7 @@ func TestMetadataInvalidDeclaredRedirect(t *testing.T) {
 	} {
 		t.Run(redirect, func(t *testing.T) {
 			fixture.serveMetadata(t, nativeMetadataDocument(testMetadataClient, redirect))
-			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer,
+			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(tenantIssuer(fixture.issuer),
 				pkceChallenge(strings.Repeat("a", 43)), "state", redirect, testOAuthResource, testOAuthScope, testMetadataClient), nil)
 			assertOAuthError(t, response, "unauthorized_client")
 		})
@@ -275,7 +275,7 @@ func TestMetadataNativeMCPReconnect(t *testing.T) {
 	callback, _ := fixture.begin(t, "sign-in", strings.Repeat("a", 43), testOAuthClient, testOAuthRedirect)
 	fixture.approve(t, fixture.complete(t, callback))
 	validator, err := oauthvalidator.New(oauthvalidator.Config{
-		Issuer: fixture.issuer, JWKSURL: fixture.issuer + "/oauth/jwks", HTTPClient: fixture.listener.Client(),
+		Issuer: tenantIssuer(fixture.issuer), JWKSURL: fixture.issuer + "/oauth/jwks", HTTPClient: fixture.listener.Client(),
 		Audience: endpoint, RequiredScopes: []string{testOAuthScope},
 	})
 	if err != nil {
@@ -285,10 +285,10 @@ func TestMetadataNativeMCPReconnect(t *testing.T) {
 		t.Helper()
 		for _, target := range []string{origin, origin + "/", endpoint + "/"} {
 			form.Set("resource", target)
-			assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_target")
+			assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode())), "invalid_target")
 		}
 		form.Set("resource", endpoint)
-		response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+		response := doRequest(t, fixture.client, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(form.Encode()))
 		assertStatus(t, response, http.StatusOK)
 		tokens := decodeTokenResponse(t, response)
 		claims, err := validator.ValidateToken(t.Context(), tokens.AccessToken)
@@ -300,7 +300,7 @@ func TestMetadataNativeMCPReconnect(t *testing.T) {
 	for index, redirect := range []string{"http://localhost:51196/callback", "http://localhost:61234/callback"} {
 		state := fmt.Sprintf("connect-%d", index)
 		verifier := strings.Repeat("b", 43) + state
-		request := authorizationURL(fixture.issuer, pkceChallenge(verifier), state, redirect, endpoint, testOAuthScope, testMetadataClient)
+		request := authorizationURL(tenantIssuer(fixture.issuer), pkceChallenge(verifier), state, redirect, endpoint, testOAuthScope, testMetadataClient)
 		response := doRequest(t, fixture.client, http.MethodGet, request, nil)
 		assertStatus(t, response, http.StatusSeeOther)
 		destination := response.Header.Get("Location")

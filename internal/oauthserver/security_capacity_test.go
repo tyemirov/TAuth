@@ -14,7 +14,7 @@ func TestSecurityAuthorizationCapacity(t *testing.T) {
 			fixture := newGitHubOAuthFixture(t, backend, false)
 			now := time.Now().UTC()
 			fixture.server.now = func() time.Time { return now }
-			target := authorizationURL(fixture.issuer, strings.Repeat("A", 43), "capacity", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+			target := authorizationURL(tenantIssuer(fixture.issuer), strings.Repeat("A", 43), "capacity", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 			// Seed through the public store boundary, then test the HTTP rejection and recovery.
 			for index := 0; index < 1000; index++ {
 				_, err := fixture.server.store.CreateAuthorizationRequest(context.Background(), AuthorizationRequest{TenantID: testOAuthTenant, CreatedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix()})

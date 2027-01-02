@@ -18,18 +18,14 @@ var (
 	ErrInvalidRedirect = errors.New("oauth.invalid_redirect_uri")
 )
 
-// Registry resolves OAuth resources and explicit clients without browser origin state.
+// Registry resolves the OAuth policy of each tenant issuer without browser origin state.
 type Registry struct {
-	resources map[string]TenantPolicy
-	tenants   map[string]TenantPolicy
+	tenants map[string]TenantPolicy
 }
 
-// NewRegistry builds an issuer-level registry from validated tenant declarations.
+// NewRegistry builds the policies of all tenant issuers from validated tenant declarations.
 func NewRegistry(config tenants.Config) (Registry, error) {
-	registry := Registry{
-		resources: make(map[string]TenantPolicy),
-		tenants:   make(map[string]TenantPolicy),
-	}
+	registry := Registry{tenants: make(map[string]TenantPolicy)}
 	for _, tenant := range config.Tenants() {
 		authorization := tenant.OAuthAuthorization()
 		if !authorization.Enabled() {
@@ -76,20 +72,26 @@ func NewRegistry(config tenants.Config) (Registry, error) {
 			policy.Clients[client.ID] = client
 		}
 		registry.tenants[policy.TenantID] = policy
-		for resourceID := range policy.Resources {
-			registry.resources[resourceID] = policy
-		}
 	}
 	return registry, nil
 }
 
-// ResolveResource resolves the exact RFC 8707 resource identifier.
-func (registry Registry) ResolveResource(resourceID string) (TenantPolicy, Resource, error) {
-	policy, exists := registry.resources[strings.TrimSpace(resourceID)]
+// Tenant returns the policy of one tenant issuer.
+func (registry Registry) Tenant(tenantID string) (TenantPolicy, bool) {
+	policy, exists := registry.tenants[tenantID]
+	return policy, exists
+}
+
+// ResolveResource resolves the exact RFC 8707 resource identifier in one tenant.
+func (registry Registry) ResolveResource(tenantID, resourceID string) (TenantPolicy, Resource, error) {
+	policy, exists := registry.tenants[tenantID]
 	if !exists {
 		return TenantPolicy{}, Resource{}, ErrUnknownResource
 	}
-	resource := policy.Resources[strings.TrimSpace(resourceID)]
+	resource, exists := policy.Resources[resourceID]
+	if !exists {
+		return TenantPolicy{}, Resource{}, ErrUnknownResource
+	}
 	return policy, resource, nil
 }
 
@@ -103,14 +105,12 @@ func (registry Registry) ResolveExplicitClient(tenantID string, clientID string)
 	return client, exists
 }
 
-// SupportedScopes returns the sorted issuer-wide scope set for discovery.
-func (registry Registry) SupportedScopes() []string {
+// SupportedScopes returns the sorted scope set of one tenant issuer for discovery.
+func (policy TenantPolicy) SupportedScopes() []string {
 	set := make(map[string]struct{})
-	for _, policy := range registry.tenants {
-		for _, resource := range policy.Resources {
-			for scope := range resource.Scopes {
-				set[scope] = struct{}{}
-			}
+	for _, resource := range policy.Resources {
+		for scope := range resource.Scopes {
+			set[scope] = struct{}{}
 		}
 	}
 	values := make([]string, 0, len(set))

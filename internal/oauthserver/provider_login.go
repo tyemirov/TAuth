@@ -22,8 +22,8 @@ func (server *Server) GitHubAuthorization(ctx context.Context, tenantID, request
 	if pending.TenantID != tenantID {
 		return "", ErrAuthorizationRequestInvalid
 	}
-	policy, resource, err := server.registry.ResolveResource(pending.Resource)
-	if err != nil || policy.TenantID != tenantID || pending.DisclosurePolicy != identityDisclosurePolicy(resource, pending.Scope) {
+	policy, resource, err := server.registry.ResolveResource(tenantID, pending.Resource)
+	if err != nil || pending.DisclosurePolicy != identityDisclosurePolicy(resource, pending.Scope) {
 		return "", ErrAuthorizationRequestInvalid
 	}
 	client, err := server.resolveClient(ctx, policy, pending.ClientID)

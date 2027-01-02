@@ -80,7 +80,7 @@ func (fixture *appleOAuthFixture) newBrowser(t *testing.T) *http.Client {
 
 func (fixture *appleOAuthFixture) loginURL(t *testing.T, browser *http.Client, verifier string) string {
 	t.Helper()
-	authorize := authorizationURL(fixture.issuer, pkceChallenge(verifier), "client-state", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
+	authorize := authorizationURL(tenantIssuer(fixture.issuer), pkceChallenge(verifier), "client-state", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient)
 	response := doRequest(t, browser, http.MethodGet, authorize, nil)
 	response.Body.Close()
 	assertStatus(t, response, http.StatusSeeOther)
@@ -225,7 +225,7 @@ func (fixture *appleOAuthFixture) authorize(t *testing.T, browser *http.Client, 
 	approving := *fixture.githubOAuthFixture
 	approving.client = browser
 	code := queryValue(t, approving.approve(t, consent), "code")
-	exchanged := doRequest(t, browser, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
+	exchanged := doRequest(t, browser, http.MethodPost, tenantIssuer(fixture.issuer)+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 	assertStatus(t, exchanged, http.StatusOK)
 	claims, err := fixture.signer.ParseAccessToken(decodeTokenResponse(t, exchanged).AccessToken, time.Now())
 	if err != nil {

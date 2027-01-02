@@ -22,7 +22,7 @@ import (
 
 const (
 	reportSchemaVersion     = "tauth.doctor.v2"
-	endpointContractVersion = "tauth.http.v4"
+	endpointContractVersion = "tauth.http.v5"
 )
 
 var errDoctor = errors.New("doctor.invalid")
