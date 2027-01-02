@@ -5,6 +5,11 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## BugFixes
 
+- [x] [B171] (P0) Register the LLM Proxy MCP endpoint in the production tenant
+  LLM Proxy v1.12.49 advertises `https://llm-proxy-api.mprlab.com/mcp` as its OAuth resource. The production `llm-proxy` tenant still registered the bare origin, so TAuth rejected each Claude Code connection with `invalid_target`.
+  Resolution: Saved and activated revision 2 of the tenant through the management API on 2027-01-01. All other visible settings stayed the same. The tenant now has a provisioning binding, so the console no longer accepts provider edits for it.
+  Validation: Before the change, live TAuth accepted only the bare origin. After the change, `make test-live-mcp-oauth` passed for Claude Code and Codex, and the bare origin returned `invalid_target`. A complete live sign-in was not tested.
+
 - [x] [B170] (P1) {I240} Correct the tenant console guidance defects
   A code review of I237 through I240 found console defects. An autosave rewrote a partly typed origin, so `https://api.example.com:` followed by `8443` became `https://api.example.com8443`. A held Configuration edit stayed unsaved after the owner completed the setting that blocked it. The checklist could stop without a reason. Two checks refused changes that TAuth accepts.
   Requirements: An autosave does not change the text that an owner is typing. A held edit saves when nothing blocks it. Each checklist action either completes or shows the reason. The console does not refuse a change that TAuth accepts.
@@ -170,6 +175,13 @@ Planning and recurring entries stay in this tracker with unresolved work.
   Changed files: `internal/authkit` stores, `structured_subquery.go`, and their tests; the `internal/controlplane` models, `store.go`, `schema_order_test.go`, and deleted `schema.go`, `email_transport_bridge.go`, and `retention_audit.go`; `cmd/server/main.go`, `console.go`, and `management_test.go`; deleted `cmd/retentionaudit`; `deployment/migrations`; `Makefile`; `.mprlab/deploy/resources.yml`; `.mprlab/TENANT-CONSOLE.md`; `.mprlab/TERMINOLOGY.md`; `ARCHITECTURE.md`; and `docs/deployment.md`, `docs/application-subjects.md`, `docs/account-lifecycle.md`, and `docs/tenant-console-operations.md`.
 
 ## Improvements
+
+- [x] [I247] (P1) {B171} Test MCP authorization with the production LLM Proxy contract
+  The OAuth tests used an invented tenant, resource, and client, and no check compared the deployed MCP endpoint with the deployed tenant.
+  Requirements: Use the production tenant, resource, scope, and client documents. Replace only the responses of external services. Check deployed endpoints against deployed tenants.
+  Resolution: The OAuth tests use the `llm-proxy` tenant and the published Claude Code and Codex documents. The production metadata resolver validates those documents from a replaced HTTP response. `make test-llm-proxy-release` runs the released LLM Proxy with its production configuration and authorizes the resource that it advertises. `make test-live-mcp-oauth` follows discovery from the deployed endpoint to the login page. Registered-client tests keep an invented client, because LLM Proxy registers none.
+  Validation: `make test-llm-proxy-release`, `make test-live-mcp-oauth`, `make lint`, and the `cmd/server`, `internal/oauthserver`, and OAuth browser tests passed.
+  Changed files include `internal/oauthserver/client_metadata.go`, `internal/testsupport/mcp.go`, `cmd/server/provisioning_oauth_test.go`, `cmd/server/provisioning_llm_proxy_release_test.go`, `tests/live_mcp_oauth_test.go`, `Makefile`, and `docs/oauth-operations.md`.
 
 - [x] [I246] (P1) Install the Puppeteer browser before browser tests
   `make deploy` stopped in CI because the Chrome version that Puppeteer requires was not installed. The operator had to install it manually.

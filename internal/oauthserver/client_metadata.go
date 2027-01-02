@@ -45,18 +45,34 @@ type MetadataClientResolver interface {
 
 // ClientMetadataResolver applies HTTPS, DNS, size, redirect, document, and cache constraints.
 type ClientMetadataResolver struct {
-	policy   appconfig.ClientMetadataPolicy
-	resolver *net.Resolver
-	mu       sync.Mutex
-	cache    map[string]cachedMetadataClient
-	now      func() time.Time
+	policy     appconfig.ClientMetadataPolicy
+	resolver   *net.Resolver
+	httpClient func(ctx context.Context, clientURL *url.URL) (*http.Client, error)
+	mu         sync.Mutex
+	cache      map[string]cachedMetadataClient
+	now        func() time.Time
 }
 
 // NewClientMetadataResolver creates a production metadata resolver.
 func NewClientMetadataResolver(policy appconfig.ClientMetadataPolicy) *ClientMetadataResolver {
-	return &ClientMetadataResolver{
+	resolver := &ClientMetadataResolver{
 		policy: policy, resolver: net.DefaultResolver, cache: make(map[string]cachedMetadataClient), now: func() time.Time { return time.Now().UTC() },
 	}
+	resolver.httpClient = resolver.secureHTTPClient
+	return resolver
+}
+
+// NewClientMetadataResolverWithTransport creates a metadata resolver that sends its requests through one transport.
+// The transport replaces DNS resolution and the network address check. All other constraints apply.
+func NewClientMetadataResolverWithTransport(policy appconfig.ClientMetadataPolicy, transport http.RoundTripper) *ClientMetadataResolver {
+	resolver := NewClientMetadataResolver(policy)
+	resolver.httpClient = func(context.Context, *url.URL) (*http.Client, error) {
+		return &http.Client{
+			Transport: transport, Timeout: policy.RequestTimeout(),
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}, nil
+	}
+	return resolver
 }
 
 // Resolve returns one validated public client and caches only valid documents.
@@ -77,7 +93,7 @@ func (resolver *ClientMetadataResolver) Resolve(ctx context.Context, clientID st
 
 	requestContext, cancel := context.WithTimeout(ctx, resolver.policy.RequestTimeout())
 	defer cancel()
-	httpClient, clientErr := resolver.secureHTTPClient(requestContext, clientURL)
+	httpClient, clientErr := resolver.httpClient(requestContext, clientURL)
 	if clientErr != nil {
 		return Client{}, clientErr
 	}

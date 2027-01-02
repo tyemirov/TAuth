@@ -109,8 +109,8 @@ func newAccountOAuthFixture(t *testing.T, storage string) accountOAuthFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accounts.UpsertPasswordCredential(context.Background(), "demo", authkit.PasswordCredentialSeed{
-		UserEmail: "user@example.com", DisplayName: "Demo User", PasswordHash: passwordHash,
+	if err := accounts.UpsertPasswordCredential(context.Background(), testOAuthTenant, authkit.PasswordCredentialSeed{
+		UserEmail: "user@example.com", DisplayName: "LLM Proxy User", PasswordHash: passwordHash,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func newAccountOAuthFixture(t *testing.T, storage string) accountOAuthFixture {
 	}
 	nonces := authkit.NewMemoryNonceStore(time.Minute)
 	sessions := authkit.NewOAuthBrowserSessions(registry, users, refresh, nonces, accounts)
-	server, err := NewServer(config.OAuthServer(), config.TransportPolicy(), oauthRegistry, store, signer, fixtureMetadataResolver{}, sessions)
+	server, err := NewServer(config.OAuthServer(), config.TransportPolicy(), oauthRegistry, store, signer, publishedMetadataResolver(config), sessions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,12 +209,12 @@ func TestDisabledAccountOAuthHTTP(t *testing.T) {
 				code := fixture.code(t, first)
 				tokens := decodeTokenResponse(t, doRequest(t, first, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, strings.Repeat("a", 43)).Encode())))
 				outstandingCode := fixture.code(t, second)
-				profile, err := fixture.accounts.EnsurePasswordAccount(context.Background(), "demo", "user@example.com")
+				profile, err := fixture.accounts.EnsurePasswordAccount(context.Background(), testOAuthTenant, "user@example.com")
 				if err != nil {
 					t.Fatal(err)
 				}
 				if strings.HasPrefix(operation, "direct_") {
-					if _, err := fixture.accounts.BeginAccountDisable(context.Background(), "demo", profile.AccountID); err != nil {
+					if _, err := fixture.accounts.BeginAccountDisable(context.Background(), testOAuthTenant, profile.AccountID); err != nil {
 						t.Fatal(err)
 					}
 				} else {
@@ -242,10 +242,10 @@ func TestDisabledAccountOAuthHTTP(t *testing.T) {
 					form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
 					assertOAuthError(t, doRequest(t, second, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
 				case "reactivate":
-					if _, err := fixture.accounts.ReactivateAccount(context.Background(), "demo", profile.AccountID); err != nil {
+					if _, err := fixture.accounts.ReactivateAccount(context.Background(), testOAuthTenant, profile.AccountID); err != nil {
 						t.Fatal(err)
 					}
-					key := ConsentKey{TenantID: "demo", UserID: profile.AccountID, ClientID: testOAuthClient, Resource: testOAuthResource, Scope: testOAuthScope}
+					key := ConsentKey{TenantID: testOAuthTenant, UserID: profile.AccountID, ClientID: testOAuthClient, Resource: testOAuthResource, Scope: testOAuthScope}
 					if _, exists, err := fixture.store.FindConsent(context.Background(), key, time.Now().Unix()); err != nil || exists {
 						t.Fatalf("disabled account retained consent: exists=%v error=%v", exists, err)
 					}
@@ -348,7 +348,7 @@ func TestAccountDisablementRecoveryHTTP(t *testing.T) {
 					fixture := newAccountOAuthFixture(t, storage)
 					client := fixture.browser(t)
 					second := fixture.browser(t)
-					profile, err := fixture.accounts.EnsurePasswordAccount(context.Background(), "demo", "user@example.com")
+					profile, err := fixture.accounts.EnsurePasswordAccount(context.Background(), testOAuthTenant, "user@example.com")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -360,7 +360,7 @@ func TestAccountDisablementRecoveryHTTP(t *testing.T) {
 					}
 					var applicationRefresh string
 					for _, cookie := range second.Jar.Cookies(applicationURL) {
-						if cookie.Name == "app_refresh_demo" {
+						if cookie.Name == "app_refresh_llm_proxy" {
 							applicationRefresh = cookie.Value
 						}
 					}
@@ -379,7 +379,7 @@ func TestAccountDisablementRecoveryHTTP(t *testing.T) {
 					assertStatus(t, response, http.StatusInternalServerError)
 					readBody(t, response)
 					if recovery == "reactivation" {
-						if _, err := fixture.accounts.ReactivateAccount(context.Background(), "demo", profile.AccountID); !errors.Is(err, authkit.ErrAccountNotActive) {
+						if _, err := fixture.accounts.ReactivateAccount(context.Background(), testOAuthTenant, profile.AccountID); !errors.Is(err, authkit.ErrAccountNotActive) {
 							t.Fatalf("incomplete disablement accepted reactivation: %v", err)
 						}
 						return
@@ -410,12 +410,12 @@ func TestAccountDisablementRecoveryHTTP(t *testing.T) {
 						}
 						readBody(t, response)
 					}
-					if _, err := fixture.accounts.ReactivateAccount(context.Background(), "demo", profile.AccountID); err != nil {
+					if _, err := fixture.accounts.ReactivateAccount(context.Background(), testOAuthTenant, profile.AccountID); err != nil {
 						t.Fatal(err)
 					}
 					form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
 					assertOAuthError(t, doRequest(t, second, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
-					if _, _, _, err := fixture.refresh.Validate(context.Background(), "demo", applicationRefresh); err == nil {
+					if _, _, _, err := fixture.refresh.Validate(context.Background(), testOAuthTenant, applicationRefresh); err == nil {
 						t.Fatal("application refresh survived disable retry")
 					}
 				})

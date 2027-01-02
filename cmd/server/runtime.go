@@ -287,7 +287,7 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 			oauthRegistry,
 			oauthStore,
 			oauthSigner,
-			oauthserver.NewClientMetadataResolver(appConfig.OAuthServer().ClientMetadata()),
+			buildClientMetadataResolver(appConfig.OAuthServer().ClientMetadata()),
 			sessions,
 		)
 		if oauthHandlerErr != nil {

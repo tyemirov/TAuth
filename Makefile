@@ -70,6 +70,18 @@ test-oauth-consent:
 test-oauth-login-browser: install-browser
 	node --test tests/oauth-authorization.browser.test.js
 
+# Runs the released LLM Proxy with its production configuration and authorizes the resource that it advertises.
+LLM_PROXY_VERSION ?= latest
+.PHONY: test-llm-proxy-release
+test-llm-proxy-release:
+	LLM_PROXY_VERSION="$(LLM_PROXY_VERSION)" $(GO) test -tags llm_proxy_release ./cmd/server -run '^TestConsoleLLMProxyReleaseResource$$' -count=1
+
+# Checks deployed MCP endpoints against the deployed TAuth tenants without credentials.
+MCP_ENDPOINTS ?= https://llm-proxy-api.mprlab.com/mcp
+.PHONY: test-live-mcp-oauth
+test-live-mcp-oauth:
+	MCP_ENDPOINTS="$(MCP_ENDPOINTS)" $(GO) test -tags live ./tests -run '^TestLiveMCPAuthorizationReachesLogin$$' -count=1 -v
+
 .PHONY: test-github-http test-github-config test-github-oauth test-github-browser
 
 test-github-http:

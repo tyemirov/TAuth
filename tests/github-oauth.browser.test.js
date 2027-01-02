@@ -69,7 +69,7 @@ test("GitHub cross-site login reaches OAuth consent with Strict session cookies"
   assert.ok(consentPolicy.includes(`form-action 'self' ${new URL(config.redirectURI).origin};`));
   assert.equal(consentPolicy.includes("*"), false);
   const cookies = await browser.defaultBrowserContext().cookies();
-  for (const name of ["app_session_demo", "app_refresh_demo"]) {
+  for (const name of ["app_session_llm_proxy", "app_refresh_llm_proxy"]) {
     const cookie = cookies.find(candidate => candidate.name === name);
     assert.ok(cookie, `missing ${name}`);
     assert.equal(cookie.sameSite, "Strict");

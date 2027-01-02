@@ -26,32 +26,29 @@ import (
 	"github.com/tyemirov/tauth/internal/appconfig"
 	"github.com/tyemirov/tauth/internal/authkit"
 	"github.com/tyemirov/tauth/internal/tenants"
+	"github.com/tyemirov/tauth/internal/testsupport"
 	"github.com/tyemirov/tauth/internal/web"
 	"github.com/tyemirov/tauth/pkg/oauthvalidator"
 	"google.golang.org/api/idtoken"
 )
 
+// The tests use the production LLM Proxy tenant and the clients that connect to it.
 const (
-	testOAuthResource    = "http://127.0.0.1:9999"
-	testOAuthClient      = "test-client"
-	testOAuthRedirect    = "http://127.0.0.1:7777/callback"
-	testOAuthScope       = "resource:use"
+	testOAuthTenant      = testsupport.LLMProxyTenant
+	testOAuthResource    = testsupport.LLMProxyMCPResource
+	testOAuthOrigin      = testsupport.LLMProxyOrigin
+	testOAuthScope       = testsupport.LLMProxyScope
+	testOAuthClient      = testsupport.ClaudeCodeClient
+	testOAuthRedirect    = "http://localhost:51196/callback"
 	testOAuthPassword    = "correct horse battery staple"
-	testMetadataClient   = "https://client.example/oauth/metadata.json"
-	testMetadataRedirect = "http://127.0.0.1:7788/callback"
-	testGoogleClientID   = "oauth-test.apps.googleusercontent.com"
+	testMetadataClient   = testsupport.CodexClient
+	testMetadataRedirect = "http://127.0.0.1:61234/callback"
+	testGoogleClientID   = "925457785190-3frk7j3bsr3ucidtkcohrp2sl07e0paa.apps.googleusercontent.com"
 )
 
-type fixtureMetadataResolver struct{}
-
-func (fixtureMetadataResolver) Resolve(ctx context.Context, clientID string) (Client, error) {
-	if clientID != testMetadataClient {
-		return Client{}, ErrUnknownClient
-	}
-	return Client{
-		ID: testMetadataClient, DisplayName: "Metadata Client", ApplicationType: "native",
-		RedirectURIs: []string{testMetadataRedirect}, Source: clientSourceMetadata,
-	}, nil
+// publishedMetadataResolver runs the production resolver over the published client documents.
+func publishedMetadataResolver(config *appconfig.ApplicationConfig) *ClientMetadataResolver {
+	return NewClientMetadataResolverWithTransport(config.OAuthServer().ClientMetadata(), testsupport.PublishedClientMetadata())
 }
 
 type fixtureGoogleValidator struct {
@@ -90,8 +87,8 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	if hashErr != nil {
 		t.Fatalf("hash password: %v", hashErr)
 	}
-	if seedErr := passwords.UpsertPasswordCredential(context.Background(), "demo", authkit.PasswordCredentialSeed{
-		UserEmail: "user@example.com", DisplayName: "Demo User", PasswordHash: passwordHash,
+	if seedErr := passwords.UpsertPasswordCredential(context.Background(), testOAuthTenant, authkit.PasswordCredentialSeed{
+		UserEmail: "user@example.com", DisplayName: "LLM Proxy User", PasswordHash: passwordHash,
 	}); seedErr != nil {
 		t.Fatalf("seed password: %v", seedErr)
 	}
@@ -107,7 +104,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	store := NewMemoryStore()
 	nonces := authkit.NewMemoryNonceStore(5 * time.Minute)
 	oauthHandler, handlerErr := NewServer(
-		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, fixtureMetadataResolver{},
+		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, publishedMetadataResolver(appConfig),
 		authkit.NewOAuthBrowserSessions(tenantRegistry, users, refreshSessions, nonces, passwords),
 	)
 	if handlerErr != nil {
@@ -153,7 +150,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	loginPageResponse := doRequest(t, client, http.MethodGet, loginLocation, nil)
 	assertStatus(t, loginPageResponse, http.StatusOK)
 	loginHTML := readBody(t, loginPageResponse)
-	assertBrowserContentSafe(t, loginHTML, "Test Client", "Test Resource")
+	assertBrowserContentSafe(t, loginHTML, "Claude Code", "LLM Proxy API")
 	requestToken := queryValue(t, loginLocation, "request")
 	loginForm := url.Values{"request": {requestToken}, "provider": {"password"}, "email": {"user@example.com"}, "password": {password}}
 	loginResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/login", strings.NewReader(loginForm.Encode()))
@@ -163,7 +160,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	consentPageResponse := doRequest(t, client, http.MethodGet, consentLocation, nil)
 	assertStatus(t, consentPageResponse, http.StatusOK)
 	consentHTML := readBody(t, consentPageResponse)
-	assertBrowserContentSafe(t, consentHTML, "Test Client", "Use the protected test resource.")
+	assertBrowserContentSafe(t, consentHTML, "Claude Code", "Use the LLM Proxy API.")
 	consentForm := url.Values{"request": {queryValue(t, consentLocation, "request")}, "decision": {"approve"}}
 	crossOriginConsent := doRequestWithOrigin(t, client, http.MethodPost, issuer+"/oauth/consent", strings.NewReader(consentForm.Encode()), "https://attacker.example")
 	assertOAuthError(t, crossOriginConsent, "invalid_request")
@@ -186,7 +183,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	wrongVerifierResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(wrongVerifierForm.Encode()))
 	assertOAuthError(t, wrongVerifierResponse, "invalid_grant")
 	unknownTokenResourceForm := codeTokenForm(code, verifier)
-	unknownTokenResourceForm.Set("resource", "http://127.0.0.1:8888")
+	unknownTokenResourceForm.Set("resource", testOAuthOrigin)
 	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(unknownTokenResourceForm.Encode())), "invalid_target")
 	tokenResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 	assertStatus(t, tokenResponse, http.StatusOK)
@@ -197,11 +194,11 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	if validateErr != nil {
 		t.Fatalf("validate access token: %v", validateErr)
 	}
-	account, accountErr := passwords.EnsurePasswordAccount(context.Background(), "demo", "user@example.com")
+	account, accountErr := passwords.EnsurePasswordAccount(context.Background(), testOAuthTenant, "user@example.com")
 	if accountErr != nil {
 		t.Fatal(accountErr)
 	}
-	if claims.Subject != account.UserID || claims.Audience[0] != testOAuthResource || claims.ClientID != testOAuthClient || claims.TenantID != "demo" || claims.Scope != testOAuthScope {
+	if claims.Subject != account.UserID || claims.Audience[0] != testOAuthResource || claims.ClientID != testOAuthClient || claims.TenantID != testOAuthTenant || claims.Scope != testOAuthScope {
 		t.Fatalf("unexpected access claims: %#v", claims)
 	}
 	repeatAuthorize := doRequest(t, client, http.MethodGet, authorizationURL(issuer, challenge, "state-repeat", testOAuthRedirect, testOAuthResource, testOAuthScope, testOAuthClient), nil)
@@ -213,7 +210,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	replayResponse := doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(code, verifier).Encode()))
 	assertOAuthError(t, replayResponse, "invalid_grant")
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}}
-	unknownRefreshResource := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {"http://127.0.0.1:8888"}}
+	unknownRefreshResource := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthOrigin}}
 	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(unknownRefreshResource.Encode())), "invalid_target")
 	invalidRefreshScope := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testOAuthClient}, "resource": {testOAuthResource}, "scope": {"other:scope"}}
 	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(invalidRefreshScope.Encode())), "invalid_scope")
@@ -262,9 +259,9 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 		t.Fatal("revoked access token remained valid past its bounded expiry")
 	}
 
-	invalidRedirect := authorizationURL(issuer, challenge, "state-two", "http://127.0.0.1:7777/other", testOAuthResource, testOAuthScope, testOAuthClient)
+	invalidRedirect := authorizationURL(issuer, challenge, "state-two", "http://localhost:51196/other", testOAuthResource, testOAuthScope, testOAuthClient)
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, invalidRedirect, nil), "invalid_request")
-	unknownResource := authorizationURL(issuer, challenge, "state-three", testOAuthRedirect, "http://127.0.0.1:8888", testOAuthScope, testOAuthClient)
+	unknownResource := authorizationURL(issuer, challenge, "state-three", testOAuthRedirect, testOAuthOrigin, testOAuthScope, testOAuthClient)
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, unknownResource, nil), "invalid_target")
 	unknownClient := authorizationURL(issuer, challenge, "state-four", testOAuthRedirect, testOAuthResource, testOAuthScope, "unknown-client")
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, unknownClient, nil), "unauthorized_client")
@@ -291,7 +288,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	}
 	metadataRedirectMismatch := authorizationURL(issuer, challenge, "state-metadata-mismatch", testMetadataRedirect+"/undeclared", testOAuthResource, testOAuthScope, testMetadataClient)
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, metadataRedirectMismatch, nil), "invalid_request")
-	invalidScope := doRequest(t, client, http.MethodGet, authorizationURL(issuer, challenge, "state-five", testOAuthRedirect, testOAuthResource, "resource:admin", testOAuthClient), nil)
+	invalidScope := doRequest(t, client, http.MethodGet, authorizationURL(issuer, challenge, "state-five", testOAuthRedirect, testOAuthResource, "llm-proxy:admin", testOAuthClient), nil)
 	assertStatus(t, invalidScope, http.StatusSeeOther)
 	if queryValue(t, invalidScope.Header.Get("Location"), "error") != "invalid_scope" {
 		t.Fatalf("expected invalid_scope redirect, got %s", invalidScope.Header.Get("Location"))
@@ -301,7 +298,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	unsupportedResponseType := strings.Replace(authorizeURL, "response_type=code", "response_type=token", 1)
 	assertOAuthError(t, doRequest(t, client, http.MethodGet, unsupportedResponseType, nil), "unsupported_response_type")
 
-	googleNonce, googleNonceErr := nonces.Issue(context.Background(), "demo")
+	googleNonce, googleNonceErr := nonces.Issue(context.Background(), testOAuthTenant)
 	if googleNonceErr != nil {
 		t.Fatalf("issue Google nonce: %v", googleNonceErr)
 	}
@@ -365,18 +362,18 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	assertStatus(t, googleTokenResponse, http.StatusOK)
 	googleTokens := decodeTokenResponse(t, googleTokenResponse)
 	googleClaims, googleValidateErr := validator.ValidateToken(context.Background(), googleTokens.AccessToken)
-	googleAccount, err := passwords.UpsertGoogleAccount(context.Background(), "demo", authkit.GoogleAccountIdentity{Subject: "google-user", UserEmail: "google@example.com"})
+	googleAccount, err := passwords.UpsertGoogleAccount(context.Background(), testOAuthTenant, authkit.GoogleAccountIdentity{Subject: "google-user", UserEmail: "google@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if googleValidateErr != nil || googleClaims.Subject != googleAccount.UserID || googleClaims.TenantID != "demo" {
+	if googleValidateErr != nil || googleClaims.Subject != googleAccount.UserID || googleClaims.TenantID != testOAuthTenant {
 		t.Fatalf("validate Google-authorized token: claims=%#v err=%v", googleClaims, googleValidateErr)
 	}
 
 	policyChangeTime := time.Now().UTC()
 	codeConsent, codeConsentErr := store.SaveConsent(context.Background(), Consent{
 		ConsentKey: ConsentKey{
-			TenantID: "demo", UserID: "policy-user", ClientID: testOAuthClient,
+			TenantID: testOAuthTenant, UserID: "policy-user", ClientID: testOAuthClient,
 			Resource: testOAuthResource, Scope: testOAuthScope,
 		},
 		CreatedAtUnix: policyChangeTime.Unix(), ExpiresAtUnix: policyChangeTime.Add(time.Hour).Unix(),
@@ -385,7 +382,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 		t.Fatalf("save policy-change code consent: %v", codeConsentErr)
 	}
 	staleCode, staleCodeErr := store.IssueAuthorizationCode(context.Background(), AuthorizationGrant{
-		ConsentID: codeConsent.ID, TenantID: "demo", UserID: "policy-user", ClientID: testOAuthClient,
+		ConsentID: codeConsent.ID, TenantID: testOAuthTenant, UserID: "policy-user", ClientID: testOAuthClient,
 		RedirectURI: testOAuthRedirect, Resource: testOAuthResource, Scope: testOAuthScope,
 		CodeChallenge: challenge, ExpiresAtUnix: policyChangeTime.Add(time.Minute).Unix(),
 	}, 0)
@@ -394,7 +391,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	}
 	refreshConsent, refreshConsentErr := store.SaveConsent(context.Background(), Consent{
 		ConsentKey: ConsentKey{
-			TenantID: "demo", UserID: "policy-user", ClientID: testOAuthClient,
+			TenantID: testOAuthTenant, UserID: "policy-user", ClientID: testOAuthClient,
 			Resource: testOAuthResource, Scope: testOAuthScope,
 		},
 		CreatedAtUnix: policyChangeTime.Unix(), ExpiresAtUnix: policyChangeTime.Add(time.Hour).Unix(),
@@ -403,7 +400,7 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 		t.Fatalf("save policy-change refresh consent: %v", refreshConsentErr)
 	}
 	staleRefreshToken, staleRefreshErr := store.IssueRefreshToken(context.Background(), RefreshGrant{
-		ConsentID: refreshConsent.ID, TenantID: "demo", UserID: "policy-user", ClientID: testOAuthClient,
+		ConsentID: refreshConsent.ID, TenantID: testOAuthTenant, UserID: "policy-user", ClientID: testOAuthClient,
 		Resource: testOAuthResource, Scope: testOAuthScope, ExpiresAtUnix: policyChangeTime.Add(time.Hour).Unix(),
 	}, 0)
 	if staleRefreshErr != nil {
@@ -411,12 +408,8 @@ func TestAuthorizationServerBrowserPKCERefreshAndRevocation(t *testing.T) {
 	}
 	currentPolicy := oauthHandler.registry.resources[testOAuthResource]
 	currentResource := currentPolicy.Resources[testOAuthResource]
-	removedScope := currentResource.Scopes[testOAuthScope]
 	delete(currentResource.Scopes, testOAuthScope)
 	assertOAuthError(t, doRequest(t, client, http.MethodPost, issuer+"/oauth/token", strings.NewReader(codeTokenForm(staleCode, verifier).Encode())), "invalid_grant")
-	currentResource.Scopes[testOAuthScope] = removedScope
-	currentClient := currentPolicy.Clients[testOAuthClient]
-	delete(currentClient.grants[testOAuthResource], testOAuthScope)
 	staleRefreshForm := url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {staleRefreshToken},
 		"client_id": {testOAuthClient}, "resource": {testOAuthResource},
@@ -460,9 +453,9 @@ oauth:
     minimum_cache_ttl: "1s"
     maximum_cache_ttl: "1h"
 tenants:
-  - id: "demo"
-    display_name: "Demo"
-    tenant_origins: ["http://127.0.0.1:9000"]
+  - id: %q
+    display_name: "LLM Proxy"
+    tenant_origins: [%q]
     google_web_client_id: %q
     password_auth:
       enabled: true
@@ -475,27 +468,20 @@ tenants:
       allow_client_metadata_documents: true
       resources:
         - identifier: %q
-          display_name: "Test Resource"
+          display_name: "LLM Proxy API"
           scopes:
             - identifier: %q
-              display_name: "Use resource"
-              description: "Use the protected test resource."
-      clients:
-        - id: %q
-          display_name: "Test Client"
-          application_type: "native"
-          redirect_uris: [%q]
-          grants:
-            - resource: %q
-              scopes: [%q]
+              display_name: "Use LLM Proxy"
+              description: "Use the LLM Proxy API."
+      clients: []
     jwt_signing_key: "test-session-signing-key-with-sufficient-entropy"
-    session_cookie_name: "app_session_demo"
-    refresh_cookie_name: "app_refresh_demo"
+    session_cookie_name: "app_session_llm_proxy"
+    refresh_cookie_name: "app_refresh_llm_proxy"
     session_ttl: "15m"
     refresh_ttl: "1h"
     nonce_ttl: "5m"
     allow_insecure_http: true
-`, listenerAddress(issuer), strings.HasPrefix(issuer, "http://"), issuer, issuer+"/oauth/authorize", issuer+"/oauth/token", issuer+"/oauth/revoke", issuer+"/oauth/jwks", issuer+"/oauth/login", issuer+"/oauth/consent", keyBase64, testGoogleClientID, testOAuthResource, testOAuthScope, testOAuthClient, testOAuthRedirect, testOAuthResource, testOAuthScope)
+`, listenerAddress(issuer), strings.HasPrefix(issuer, "http://"), issuer, issuer+"/oauth/authorize", issuer+"/oauth/token", issuer+"/oauth/revoke", issuer+"/oauth/jwks", issuer+"/oauth/login", issuer+"/oauth/consent", keyBase64, testOAuthTenant, testsupport.LLMProxyWebsite, testGoogleClientID, testOAuthResource, testOAuthScope)
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if writeErr := os.WriteFile(configPath, []byte(config), 0o600); writeErr != nil {
 		t.Fatalf("write config: %v", writeErr)
@@ -695,8 +681,8 @@ func TestSecurityOAuthPasswordSharesJSONBudget(t *testing.T) {
 	if hashErr != nil {
 		t.Fatalf("hash password: %v", hashErr)
 	}
-	if seedErr := passwords.UpsertPasswordCredential(context.Background(), "demo", authkit.PasswordCredentialSeed{
-		UserEmail: "user@example.com", DisplayName: "Demo User", PasswordHash: passwordHash,
+	if seedErr := passwords.UpsertPasswordCredential(context.Background(), testOAuthTenant, authkit.PasswordCredentialSeed{
+		UserEmail: "user@example.com", DisplayName: "LLM Proxy User", PasswordHash: passwordHash,
 	}); seedErr != nil {
 		t.Fatalf("seed password: %v", seedErr)
 	}
@@ -712,7 +698,7 @@ func TestSecurityOAuthPasswordSharesJSONBudget(t *testing.T) {
 	store := NewMemoryStore()
 	nonces := authkit.NewMemoryNonceStore(5 * time.Minute)
 	oauthHandler, handlerErr := NewServer(
-		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, fixtureMetadataResolver{},
+		appConfig.OAuthServer(), appConfig.TransportPolicy(), registry, store, signer, publishedMetadataResolver(appConfig),
 		authkit.NewOAuthBrowserSessions(tenantRegistry, users, refreshSessions, nonces, passwords),
 	)
 	if handlerErr != nil {

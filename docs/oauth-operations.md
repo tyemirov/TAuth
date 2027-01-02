@@ -2,10 +2,15 @@
 
 ## MCP resource activation
 
-The LLM Proxy production change is pending. The `llm-proxy` tenant needs
-`https://llm-proxy-api.mprlab.com/mcp` as its OAuth resource. Its scope remains
-`llm-proxy:use`. Deploy the TAuth version that supports variable native
-`localhost` callback ports before the coordinated resource change.
+Status as of 2027-01-01: active. Production revision 2 of the `llm-proxy` tenant registers
+`https://llm-proxy-api.mprlab.com/mcp` as its OAuth resource with the scope `llm-proxy:use`.
+The change used TAuth v2.2.50 and the provisioning credential in LLM Proxy's private deployment inputs.
+Claude Code and Codex authorization requests reach the login page. Sign-in, consent, and
+tenant discovery in a live client have no recorded result.
+
+The tenant record in the TAuth database holds the resource. A deployment of TAuth or LLM Proxy
+does not change it. Use this procedure when an MCP endpoint changes, and activate the tenant
+in the same operation as the deployment. Otherwise each new connection fails with `invalid_target`.
 
 1. Use the tenant owner's [provisioning client](tenant-console-operations.md#tenant-provisioning)
    with `read`, `configure`, and `activate` access. Read
@@ -27,7 +32,9 @@ The LLM Proxy production change is pending. The `llm-proxy` tenant needs
    `succeeded`, and the requested revision. FWD retains the stored tenant.
 5. Follow the Bearer challenge from an unauthenticated `POST /mcp` to
    `/.well-known/oauth-protected-resource/mcp` on the proxy. Verify the exact
-   endpoint, issuer, and scope. Start a fresh Claude Code connection, approve
+   endpoint, issuer, and scope. `make test-live-mcp-oauth` makes these checks and verifies that
+   Claude Code and Codex reach the login page. Set `MCP_ENDPOINTS` for other endpoints.
+   Run it after each deployment of either service. Start a fresh Claude Code connection, approve
    consent, and verify tenant discovery before and after refresh. A grant for
    the bare origin cannot authorize the new endpoint.
 

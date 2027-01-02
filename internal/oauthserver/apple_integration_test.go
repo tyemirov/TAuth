@@ -25,7 +25,7 @@ const (
 	testAppleOrigin     = "https://appleid.apple.com"
 	testAppleSubject    = "apple-only-person"
 	testAppleEmail      = "person@privaterelay.appleid.com"
-	testAppleWebsite    = "https://app.example.com"
+	testAppleWebsite    = testsupport.LLMProxyWebsite
 	testAppleControl    = "Continue with Apple"
 )
 
@@ -169,7 +169,7 @@ func sessionCookies(response *http.Response) int {
 func (fixture *appleOAuthFixture) websiteUserID(t *testing.T) string {
 	t.Helper()
 	browser := fixture.newBrowser(t)
-	start := fixture.issuer + "/auth/apple/start?" + url.Values{"tenant_id": {"demo"}, "return_to": {testAppleWebsite + "/home"}}.Encode()
+	start := fixture.issuer + "/auth/apple/start?" + url.Values{"tenant_id": {testOAuthTenant}, "return_to": {testAppleWebsite + "/home"}}.Encode()
 	response := doRequest(t, browser, http.MethodGet, start, nil)
 	response.Body.Close()
 	assertStatus(t, response, http.StatusFound)
@@ -362,11 +362,11 @@ func TestAppleOAuthLoginCallbackBoundaries(t *testing.T) {
 func TestAppleOAuthLoginRejectsADisabledAccount(t *testing.T) {
 	fixture := newAppleOAuthFixture(t)
 	user := fixture.websiteUserID(t)
-	account, err := fixture.accounts.ResolveAccountForUser(context.Background(), "demo", user)
+	account, err := fixture.accounts.ResolveAccountForUser(context.Background(), testOAuthTenant, user)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.accounts.BeginAccountDisable(context.Background(), "demo", account.AccountID); err != nil {
+	if _, err := fixture.accounts.BeginAccountDisable(context.Background(), testOAuthTenant, account.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	browser := fixture.newBrowser(t)

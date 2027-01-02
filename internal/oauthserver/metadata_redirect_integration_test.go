@@ -12,27 +12,27 @@ import (
 	"time"
 
 	"github.com/tyemirov/tauth/internal/tenants"
+	"github.com/tyemirov/tauth/internal/testsupport"
 	"github.com/tyemirov/tauth/pkg/oauthvalidator"
 )
 
-// documentMetadataResolver injects provider documents while retaining their real parser.
-type documentMetadataResolver map[string]clientMetadataDocument
-
-func (documents documentMetadataResolver) Resolve(_ context.Context, clientID string) (Client, error) {
-	document, exists := documents[clientID]
-	if !exists {
-		return Client{}, ErrUnknownClient
+// serveMetadata replaces the published responses with the given documents and an empty cache.
+func (fixture *githubOAuthFixture) serveMetadata(t *testing.T, documents ...clientMetadataDocument) {
+	t.Helper()
+	responses := testsupport.PublishedClientMetadata()
+	for _, document := range documents {
+		payload, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		responses[document.ClientID] = string(payload)
 	}
-	payload, err := json.Marshal(document)
-	if err != nil {
-		return Client{}, err
-	}
-	return parseClientMetadataDocument(clientID, payload)
+	fixture.server.metadataResolver = NewClientMetadataResolverWithTransport(fixture.server.config.ClientMetadata(), responses)
 }
 
 func nativeMetadataDocument(clientID string, redirects ...string) clientMetadataDocument {
 	return clientMetadataDocument{
-		ClientID: clientID, ClientName: "Native Metadata Client", ApplicationType: "native",
+		ClientID: clientID, ClientName: "Codex", ApplicationType: "native",
 		RedirectURIs: redirects, GrantTypes: []string{"authorization_code", "refresh_token"},
 		ResponseTypes: []string{"code"}, TokenEndpointAuthMethod: "none",
 	}
@@ -40,8 +40,6 @@ func nativeMetadataDocument(clientID string, redirects ...string) clientMetadata
 
 func TestMetadataRedirectAuthorization(t *testing.T) {
 	fixture := newGitHubOAuthFixture(t, "memory", false)
-	documents := documentMetadataResolver{}
-	fixture.server.metadataResolver = documents
 	for _, scenario := range []struct {
 		name, declared, requested, applicationType string
 		accepted                                   bool
@@ -97,7 +95,7 @@ func TestMetadataRedirectAuthorization(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			document := nativeMetadataDocument(testMetadataClient, scenario.declared)
 			document.ApplicationType = scenario.applicationType
-			documents[testMetadataClient] = document
+			fixture.serveMetadata(t, document)
 			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer,
 				pkceChallenge(strings.Repeat("a", 43)), "state", scenario.requested, testOAuthResource, testOAuthScope, testMetadataClient), nil)
 			if !scenario.accepted {
@@ -115,7 +113,7 @@ func TestMetadataRedirectAuthorization(t *testing.T) {
 			}
 			page := doRequest(t, fixture.client, http.MethodGet, location, nil)
 			assertStatus(t, page, http.StatusOK)
-			assertBrowserContentSafe(t, readBody(t, page), "Native Metadata Client", "Continue with GitHub")
+			assertBrowserContentSafe(t, readBody(t, page), "Codex", "Continue with GitHub")
 		})
 	}
 }
@@ -124,11 +122,9 @@ func TestMetadataNativeBrowserFlow(t *testing.T) {
 	for _, storage := range []string{"memory", "sqlite"} {
 		t.Run(storage, func(t *testing.T) {
 			fixture := newGitHubOAuthFixture(t, storage, true)
-			fixture.server.metadataResolver = documentMetadataResolver{
-				testMetadataClient: nativeMetadataDocument(testMetadataClient, "http://127.0.0.1/callback", "http://localhost/callback", "http://[::1]/callback"),
-			}
+			fixture.serveMetadata(t, nativeMetadataDocument(testMetadataClient, "http://127.0.0.1/callback", "http://localhost/callback", "http://[::1]/callback"))
 			verifier := strings.Repeat("a", 43)
-			// Establish the existing account through the registered client's provider login.
+			// Establish the existing account through another client's provider login.
 			callback, _ := fixture.begin(t, "existing-account", verifier, testOAuthClient, testOAuthRedirect)
 			fixture.approve(t, fixture.complete(t, callback))
 			profile := doRequest(t, fixture.client, http.MethodGet, fixture.issuer+"/me", nil)
@@ -166,7 +162,7 @@ func TestMetadataNativeBrowserFlow(t *testing.T) {
 				tokens := decodeTokenResponse(t, response)
 				validator := newResourceValidator(t, fixture.issuer, fixture.signer.JWKS(), time.Now)
 				claims, err := validator.ValidateToken(context.Background(), tokens.AccessToken)
-				if err != nil || claims.Subject != existing.UserID || claims.ClientID != testMetadataClient || claims.Scope != testOAuthScope || claims.TenantID != "demo" {
+				if err != nil || claims.Subject != existing.UserID || claims.ClientID != testMetadataClient || claims.Scope != testOAuthScope || claims.TenantID != testOAuthTenant {
 					t.Fatalf("account or resource grant changed: %#v %v", claims, err)
 				}
 				assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode())), "invalid_grant")
@@ -195,7 +191,7 @@ func TestMetadataNativeBrowserFlow(t *testing.T) {
 			}
 			page := doRequest(t, fixture.client, http.MethodGet, consent, nil)
 			assertStatus(t, page, http.StatusOK)
-			assertBrowserContentSafe(t, readBody(t, page), "Native Metadata Client", "verified GitHub user ID")
+			assertBrowserContentSafe(t, readBody(t, page), "Codex", "verified GitHub user ID")
 			denial := url.Values{"request": {queryValue(t, consent, "request")}, "decision": {"deny"}}
 			response = doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/consent", strings.NewReader(denial.Encode()))
 			assertStatus(t, response, http.StatusSeeOther)
@@ -208,17 +204,44 @@ func TestMetadataNativeBrowserFlow(t *testing.T) {
 	}
 }
 
+// testRegisteredClient has no production counterpart, because LLM Proxy registers no client in TAuth.
+const testRegisteredClient = "registered-client"
+
+func registeredClient(redirect string) tenants.FileOAuthClient {
+	return tenants.FileOAuthClient{
+		ID: testRegisteredClient, DisplayName: "Registered Client", ApplicationType: "native", RedirectURIs: []string{redirect},
+		Grants: []tenants.FileOAuthClientGrant{{Resource: testOAuthResource, Scopes: []string{testOAuthScope}}},
+	}
+}
+
+func TestRegisteredClientRefreshStopsAfterGrantRemoval(t *testing.T) {
+	const redirect = "http://127.0.0.1:7777/callback"
+	fixture := newGitHubOAuthFixture(t, "memory", true, func(document *tenants.FileDocument) {
+		document.Tenants[0].OAuth.Clients = []tenants.FileOAuthClient{registeredClient(redirect)}
+	})
+	verifier := strings.Repeat("a", 43)
+	callback, _ := fixture.begin(t, "registered", verifier, testRegisteredClient, redirect)
+	form := codeTokenForm(queryValue(t, fixture.approve(t, fixture.complete(t, callback)), "code"), verifier)
+	form.Set("client_id", testRegisteredClient)
+	response := doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(form.Encode()))
+	assertStatus(t, response, http.StatusOK)
+	tokens := decodeTokenResponse(t, response)
+	delete(fixture.server.registry.tenants[testOAuthTenant].Clients[testRegisteredClient].grants[testOAuthResource], testOAuthScope)
+	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens.RefreshToken}, "client_id": {testRegisteredClient}, "resource": {testOAuthResource}}
+	assertOAuthError(t, doRequest(t, fixture.client, http.MethodPost, fixture.issuer+"/oauth/token", strings.NewReader(refresh.Encode())), "invalid_grant")
+}
+
 func TestMetadataPortRulePreservesRegisteredLimits(t *testing.T) {
 	fixture := newGitHubOAuthFixture(t, "memory", false, func(document *tenants.FileDocument) {
-		client := &document.Tenants[0].OAuth.Clients[0]
-		client.RedirectURIs = []string{"http://127.0.0.1/callback"}
+		client := registeredClient("http://127.0.0.1/callback")
 		client.LoopbackPortRange = tenants.FileOAuthLoopbackPortRange{Minimum: 49152, Maximum: 51200}
+		document.Tenants[0].OAuth.Clients = []tenants.FileOAuthClient{client}
 	})
 	for _, port := range []int{49151, 49152, 51196, 51200, 51201} {
 		t.Run(fmt.Sprint(port), func(t *testing.T) {
 			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer,
 				pkceChallenge(strings.Repeat("a", 43)), "state", fmt.Sprintf("http://127.0.0.1:%d/callback", port),
-				testOAuthResource, testOAuthScope, testOAuthClient), nil)
+				testOAuthResource, testOAuthScope, testRegisteredClient), nil)
 			if port < 49152 || port > 51200 {
 				assertOAuthError(t, response, "invalid_request")
 			} else {
@@ -231,14 +254,12 @@ func TestMetadataPortRulePreservesRegisteredLimits(t *testing.T) {
 
 func TestMetadataInvalidDeclaredRedirect(t *testing.T) {
 	fixture := newGitHubOAuthFixture(t, "memory", false)
-	documents := documentMetadataResolver{}
-	fixture.server.metadataResolver = documents
 	for _, redirect := range []string{
 		"http://127.0.0.1:0/callback", "http://127.0.0.1:65536/callback", "http://127.0.0.1:/callback",
 		"http://127.0.0.1:abc/callback", "http://user@127.0.0.1/callback", "http://127.0.0.1/callback#",
 	} {
 		t.Run(redirect, func(t *testing.T) {
-			documents[testMetadataClient] = nativeMetadataDocument(testMetadataClient, redirect)
+			fixture.serveMetadata(t, nativeMetadataDocument(testMetadataClient, redirect))
 			response := doRequest(t, fixture.client, http.MethodGet, authorizationURL(fixture.issuer,
 				pkceChallenge(strings.Repeat("a", 43)), "state", redirect, testOAuthResource, testOAuthScope, testMetadataClient), nil)
 			assertOAuthError(t, response, "unauthorized_client")
@@ -247,17 +268,9 @@ func TestMetadataInvalidDeclaredRedirect(t *testing.T) {
 }
 
 func TestMetadataNativeMCPReconnect(t *testing.T) {
-	const origin = "https://api.example"
-	const endpoint = origin + "/mcp"
-	fixture := newGitHubOAuthFixture(t, "sqlite", true, func(document *tenants.FileDocument) {
-		policy := &document.Tenants[0].OAuth
-		resource := policy.Resources[0]
-		resource.Identifier = endpoint
-		policy.Resources = append(policy.Resources, resource)
-	})
-	fixture.server.metadataResolver = documentMetadataResolver{
-		testMetadataClient: nativeMetadataDocument(testMetadataClient, "http://localhost/callback", "http://127.0.0.1/callback"),
-	}
+	const origin = testOAuthOrigin
+	const endpoint = testOAuthResource
+	fixture := newGitHubOAuthFixture(t, "sqlite", true)
 	// Sign in once, then connect and reconnect the native client with independent PKCE challenges.
 	callback, _ := fixture.begin(t, "sign-in", strings.Repeat("a", 43), testOAuthClient, testOAuthRedirect)
 	fixture.approve(t, fixture.complete(t, callback))
@@ -279,7 +292,7 @@ func TestMetadataNativeMCPReconnect(t *testing.T) {
 		assertStatus(t, response, http.StatusOK)
 		tokens := decodeTokenResponse(t, response)
 		claims, err := validator.ValidateToken(t.Context(), tokens.AccessToken)
-		if err != nil || claims.ClientID != testMetadataClient || claims.TenantID != "demo" {
+		if err != nil || claims.ClientID != testMetadataClient || claims.TenantID != testOAuthTenant {
 			t.Fatalf("wrong client, tenant or MCP audience: %v", err)
 		}
 		return tokens

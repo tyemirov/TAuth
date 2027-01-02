@@ -92,12 +92,12 @@ func seedOAuthCodes(t *testing.T, store Store, count int, expiry int64) {
 	switch concrete := store.(type) {
 	case *MemoryStore:
 		for index := 0; index < count; index++ {
-			concrete.codes[fmt.Sprintf("seed-%d", index)] = memoryAuthorizationCode{grant: AuthorizationGrant{TenantID: "demo", ExpiresAtUnix: expiry}}
+			concrete.codes[fmt.Sprintf("seed-%d", index)] = memoryAuthorizationCode{grant: AuthorizationGrant{TenantID: testOAuthTenant, ExpiresAtUnix: expiry}}
 		}
 	case *DatabaseStore:
 		rows := make([]databaseAuthorizationCode, count)
 		for index := range rows {
-			rows[index] = databaseAuthorizationCode{CodeHash: fmt.Sprintf("seed-%d", index), TenantID: "demo", ExpiresAtUnix: expiry}
+			rows[index] = databaseAuthorizationCode{CodeHash: fmt.Sprintf("seed-%d", index), TenantID: testOAuthTenant, ExpiresAtUnix: expiry}
 		}
 		if err := concrete.db.CreateInBatches(rows, 200).Error; err != nil {
 			t.Fatal(err)
@@ -143,12 +143,12 @@ func seedOAuthRefresh(t *testing.T, store Store, count int, expiry int64) {
 	switch concrete := store.(type) {
 	case *MemoryStore:
 		for index := 0; index < count; index++ {
-			concrete.refreshTokens[fmt.Sprintf("seed-%d", index)] = memoryRefreshToken{grant: RefreshGrant{TenantID: "demo", ExpiresAtUnix: expiry}, status: refreshTokenStatusRotated}
+			concrete.refreshTokens[fmt.Sprintf("seed-%d", index)] = memoryRefreshToken{grant: RefreshGrant{TenantID: testOAuthTenant, ExpiresAtUnix: expiry}, status: refreshTokenStatusRotated}
 		}
 	case *DatabaseStore:
 		rows := make([]databaseOAuthRefreshToken, count)
 		for index := range rows {
-			rows[index] = databaseOAuthRefreshToken{TokenHash: fmt.Sprintf("seed-%d", index), TenantID: "demo", ExpiresAtUnix: expiry, Status: refreshTokenStatusRotated}
+			rows[index] = databaseOAuthRefreshToken{TokenHash: fmt.Sprintf("seed-%d", index), TenantID: testOAuthTenant, ExpiresAtUnix: expiry, Status: refreshTokenStatusRotated}
 		}
 		if err := concrete.db.CreateInBatches(rows, 200).Error; err != nil {
 			t.Fatal(err)
@@ -339,7 +339,7 @@ func TestOAuthRetentionGlobalCodeCapacity(t *testing.T) {
 					store.codes[digest] = record
 				}
 			case *DatabaseStore:
-				if err := store.db.Model(&databaseAuthorizationCode{}).Where("tenant_id = ?", "demo").Update("tenant_id", "other-tenant").Error; err != nil {
+				if err := store.db.Model(&databaseAuthorizationCode{}).Where("tenant_id = ?", testOAuthTenant).Update("tenant_id", "other-tenant").Error; err != nil {
 					t.Fatal(err)
 				}
 			}
