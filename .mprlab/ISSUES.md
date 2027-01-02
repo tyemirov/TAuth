@@ -205,6 +205,79 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Improvements
 
+- [ ] [I252] Revoke the grants of an MCP endpoint when an activation adds or removes it
+  Goal:
+  After an owner removes an MCP endpoint, a user must sign in and consent again before a client can use that endpoint.
+
+  Evidence:
+  - Activation of a revision without an OAuth resource leaves its consents and refresh tokens valid in the database. Only tenant suspension calls `RevokeTenantGrants`.
+  - While the endpoint is removed, a refresh fails with `invalid_target`. If the same tenant adds the endpoint again, an old refresh token works until it expires. The refresh token lifetime can be 90 days.
+  - `docs/oauth-operations.md` gives `{"oauth": {"enabled": false}}` as the procedure to remove MCP access.
+  - This defect was found by source review. No test reproduces it yet.
+
+  Requirements:
+  - Write a failing test that reproduces the defect before the fix.
+  - In `activate` and `publishConfiguration`, compare the OAuth resources of the previous active revision with those of the new revision. Revoke the grants of each resource that the activation adds or removes.
+  - Revoke consents and refresh tokens, and delete unused authorization codes, for that tenant and resource only.
+  - Revoke in the transaction that changes the active revision, and only after the new runtime builds successfully. A failed activation revokes nothing.
+  - Revoke also when a resource is added. A request on the old configuration can save a grant after the removal.
+  - Keep the grants of a resource that is in both revisions. A changed resource URL is a removal and an addition.
+  - Document that issued access tokens stay valid until they expire, for 15 minutes at most.
+  - Exclude removed scopes. TAuth revokes a grant with a removed scope at its next use, but an unused grant works again if the scope returns.
+
+  Validation:
+  - HTTP tests remove an endpoint, add it again, and verify that the old refresh token is refused and that authorization asks for consent. They cover the provider resource and provisioning contributions.
+  - A test saves a grant after the removal and verifies that the next addition revokes it.
+  - Tests verify that a retained resource keeps its grants, that other tenants keep theirs, and that a failed activation revokes nothing.
+
+- [ ] [I251] Require the tenant ID in the OAuth validator configuration
+  Goal:
+  A protected resource accepts access tokens from its own tenant only.
+
+  Evidence:
+  - All tenants share one issuer. `pkg/oauthvalidator` checks the issuer, audience, and scopes, but it checks only that the `tenant_id` claim is not empty. `Config` has no tenant ID.
+  - If another tenant claims the URL of a protected resource, the validator accepts the tokens that this tenant issues for it.
+
+  Requirements:
+  - Add a required `TenantID` to `oauthvalidator.Config`. Return `ErrInvalidConfig` when it is empty.
+  - Return `ErrInvalidToken` when the `tenant_id` claim is different from the configured tenant ID.
+  - Do not add an optional mode or a compatibility path. This is a breaking change to the Go API, and each protected resource must set its tenant ID when it updates TAuth.
+
+  Deliverables:
+  - The validator change, with updates to `pkg/oauthvalidator/README.md`, `ARCHITECTURE.md`, and `CHANGELOG.md`. The changelog identifies the breaking change.
+
+  Validation:
+  - Unit tests cover an empty tenant ID, a matching tenant, and a token from another tenant with the correct issuer, audience, and scopes.
+  - The integration tests in `internal/oauthserver` validate issued tokens with the configured tenant ID.
+  - `make test-oauth-validator` and `make lint` pass.
+
+- [ ] [I250] Require proof of hostname control before an MCP endpoint is activated
+  Goal:
+  Only an owner who controls the hostname of an MCP endpoint can activate that endpoint in a tenant.
+
+  Evidence:
+  - TAuth checks a resource identifier for its format and for uniqueness among active tenants. The first tenant that activates a URL owns it, and the activation of the real operator then fails with `422`.
+  - Authorization requests for a claimed URL go to the login of the wrong tenant. The access tokens have the audience of the real endpoint, and all tenants share one issuer.
+  - Provisioning contributions already permitted this. F034 adds a second way through the provider resource.
+  - This defect was found by source review. No test reproduces it yet.
+  - Commit `0c24dc8` removed the proof requirement for application origins on 2026-09-28. The origin-proof API remains, but it does not control activation. A proof expires after 15 minutes, belongs to one revision, and accepts only the hostnames of application origins and the customer API origin.
+
+  Requirements:
+  - Require a verified DNS TXT record at `_tauth-challenge.<hostname>` for each OAuth resource hostname. Bind its value to the tenant.
+  - Return `422` with a distinct error code when a resource hostname has no verified proof for the tenant.
+  - Apply the check in `activate` and `publishConfiguration`, so that provisioning cannot bypass it.
+  - Accept resource hostnames in the proof API. Keep a verified proof for the tenant and hostname across revisions, so that a routine deployment needs no new DNS step.
+  - Record the active endpoints as verified through a one-off migration. Give the operator a list of these endpoints to review for wrong claims.
+  - Do not add a proof requirement for application origins.
+  - Do not use the protected-resource metadata of the endpoint as proof. Its standard fields identify the shared issuer, not the tenant, and TAuth would have to request URLs that users supply.
+  - Open decision: whether loopback resource hostnames are exempt for local development. The proof API rejects them now.
+  - Open decision: whether and when TAuth checks a verified DNS record again.
+
+  Validation:
+  - HTTP tests verify that activation and provisioning fail without a proof, with a pending proof, and with the proof of another tenant. They verify that both succeed with a verified proof, and that a later revision needs no new proof.
+  - A migration test verifies that active endpoints keep working.
+  - Application origin tests verify that origins still need no proof.
+
 - [x] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
   TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. `/oauth/authorize` and the consent page accept the session cookie of this user without a check of the list, so the user can also authorize a new OAuth client. The owner must suspend and activate the tenant to end this access.
   Requirements: Decide whether activation of a shorter list revokes the sessions and OAuth grants of users outside the list, or whether each refresh checks the list. Apply one rule to application sessions, OAuth grants, and new OAuth authorizations. Refuse a new authorization also when the session cookie has not expired, because revocation of refresh credentials does not invalidate that cookie.
