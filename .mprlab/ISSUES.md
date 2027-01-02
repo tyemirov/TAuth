@@ -200,9 +200,9 @@ Planning and recurring entries stay in this tracker with unresolved work.
 ## Improvements
 
 - [ ] [I249] (P2) {B174} End existing access when a user leaves the `allowed_users` list
-  TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. The owner must suspend and activate the tenant to end this access.
-  Requirements: Decide whether activation of a shorter list revokes the sessions and OAuth grants of users outside the list, or whether each refresh checks the list. Apply one rule to application sessions and OAuth grants.
-  Validation: Sign in a user, activate a list without this user, and verify that the session refresh and the OAuth refresh are refused. Verify that listed users keep their access.
+  TAuth checks `allowed_users` at sign-in only. A user who signed in before the list changed can still refresh the session. The OAuth refresh path also checks only the account state. `/oauth/authorize` and the consent page accept the session cookie of this user without a check of the list, so the user can also authorize a new OAuth client. The owner must suspend and activate the tenant to end this access.
+  Requirements: Decide whether activation of a shorter list revokes the sessions and OAuth grants of users outside the list, or whether each refresh checks the list. Apply one rule to application sessions, OAuth grants, and new OAuth authorizations. Refuse a new authorization also when the session cookie has not expired, because revocation of refresh credentials does not invalidate that cookie.
+  Validation: Sign in a user, activate a list without this user, and verify that the session refresh and the OAuth refresh are refused. With the session cookie of this user, verify that `/oauth/authorize` and consent approval issue no authorization code. Verify that listed users keep their access.
 
 - [x] [I247] (P1) {B171} Test MCP authorization with the production LLM Proxy contract
   The OAuth tests used an invented tenant, resource, and client, and no check compared the deployed MCP endpoint with the deployed tenant.
