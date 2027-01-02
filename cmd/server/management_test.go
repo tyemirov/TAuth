@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"google.golang.org/api/idtoken"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -124,7 +125,7 @@ func TestConsoleTenantManagement(t *testing.T) {
 				}
 				owner.request("GET", "/api/management/tenants?limit=1&cursor="+page["next_cursor"].(string), nil, 200)
 				_, header = owner.request("GET", tenantPath+"/configuration", nil, 200)
-				draft := map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{"http://localhost:9191"}, "api_base_url": "http://localhost:9192", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
+				draft := map[string]any{"google_web_client_id": "app-client", "frontend_origins": []string{"http://localhost:9191"}, "api_base_url": "https://localhost:9192", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
 				saved, updated := owner.request("PUT", tenantPath+"/configuration", draft, 200, "If-Match", header.Get("ETag"))
 				owner.request("PUT", tenantPath+"/configuration", draft, 412, "If-Match", header.Get("ETag"))
 				activation, _ := owner.request("POST", tenantPath+"/activations", map[string]any{"revision": saved["revision"]}, 201, "Idempotency-Key", "activate-first", "If-Match", updated.Get("ETag"))
@@ -302,6 +303,14 @@ func TestConsoleAutomaticPublicationAndDomainConflicts(t *testing.T) {
 		input := map[string]any{"google_web_client_id": "production-client", "frontend_origins": []string{"https://customer.example"}, "api_base_url": "https://api.customer.example", "local_development": false, "session_ttl": "10m", "refresh_ttl": "720h"}
 		owner.request("PUT", path+"/configuration", input, 428)
 		owner.request("PUT", path+"/configuration", input, 403, "If-Match", headers.Get("ETag"), "X-TAuth-CSRF", "")
+		for _, address := range []string{"http://localhost:9192", "http://127.0.0.1:9192"} {
+			local := maps.Clone(input)
+			local["local_development"], local["api_base_url"] = true, address
+			rejected, _ := owner.request("PUT", path+"/configuration", local, 422, "If-Match", headers.Get("ETag"))
+			if rejected["code"] != "management.api_base_url_https_required" {
+				t.Fatalf("HTTP customer API = %v", rejected["code"])
+			}
+		}
 		saved, headers := owner.request("PUT", path+"/configuration", input, 200, "If-Match", headers.Get("ETag"))
 
 		for _, hostname := range []string{"customer.example", "api.customer.example"} {
@@ -356,7 +365,7 @@ func TestConsoleRequestRetainsRuntimeRevision(t *testing.T) {
 		tenant, headers := owner.request("POST", controlplane.TenantsPath, owner.tenantInput("Concurrent"), 201, "Idempotency-Key", "new")
 		path := headers.Get("Location")
 		_, headers = owner.request("GET", path+"/configuration", nil, 200)
-		input := map[string]any{"google_web_client_id": "old-client", "frontend_origins": []string{"http://localhost:8181"}, "api_base_url": "http://localhost:8182", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
+		input := map[string]any{"google_web_client_id": "old-client", "frontend_origins": []string{"http://localhost:8181"}, "api_base_url": "https://localhost:8182", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}
 		saved, headers := owner.request("PUT", path+"/configuration", input, 200, "If-Match", headers.Get("ETag"))
 		owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "old")
 		app := owner

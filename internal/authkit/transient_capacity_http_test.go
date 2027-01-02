@@ -43,7 +43,7 @@ func TestTransientNonceCapacityHTTP(t *testing.T) {
 			}
 			router := gin.New()
 			MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nonces, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-			server := httptest.NewServer(router)
+			server := httptest.NewTLSServer(router)
 			defer server.Close()
 			for index, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
 				response, err := server.Client().Post(server.URL+"/auth/nonce", "application/json", nil)
@@ -260,7 +260,7 @@ func TestTransientNonceCapacityMultipleDatabasesHTTP(t *testing.T) {
 	for index, store := range []*DatabaseNonceStore{first, second} {
 		router := gin.New()
 		MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), store, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-		servers[index] = httptest.NewServer(router)
+		servers[index] = httptest.NewTLSServer(router)
 		defer servers[index].Close()
 	}
 	statuses := make(chan int, 8)

@@ -120,12 +120,6 @@ func (policy Policy) IsHTTPS(request *http.Request) bool {
 	return false
 }
 
-// IsLoopbackPeer identifies a direct loopback connection from RemoteAddr.
-func (policy Policy) IsLoopbackPeer(request *http.Request) bool {
-	peer, ok := peerAddress(request)
-	return ok && peer.IsLoopback()
-}
-
 func peerAddress(request *http.Request) (netip.Addr, bool) {
 	peer, err := netip.ParseAddrPort(request.RemoteAddr)
 	if err != nil || peer.Addr().Zone() != "" {

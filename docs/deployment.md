@@ -104,7 +104,8 @@ proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
 Credential routes require this transport contract before they read credentials or change state.
-The explicit tenant `allow_insecure_http` setting disables the tenant HTTPS requirement. Use this setting for development. OAuth local HTTP requires its loopback issuer and a loopback connection peer.
+No setting disables this contract. Local stacks also terminate HTTPS in front of TAuth.
+A registered native OAuth client can still receive its callback on `http://localhost` or a loopback address ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)). That callback goes to the application, not to TAuth.
 
 For a standalone service with fixed proxy addresses, use this configuration fragment:
 
@@ -176,6 +177,10 @@ Before the first schema migration, the service drops the per-store schema versio
 The second schema migration removes the orphaned `deployment_migrations` table.
 The third schema migration, `202612190000_refresh_rotation`, adds `refresh_tokens.rotated_at_unix`. It keeps existing sessions and changes no row.
 The fourth schema migration, `202612200000_application_invitations`, adds issuer grants and delivery attempts. It adds the current delivery attempt ID and release time to `password_invitations`. Existing invitation links keep their tokens and expiration times. Every tenant starts with application invitations off. The owner can [authorize a backend](application-invitations.md#authorize-the-backend) after deployment.
+The fifth schema migration, `202701020000_require_https`, changes no table. It decrypts each stored tenant configuration and removes the `allow_insecure_http` setting.
+For a tenant that had the setting on, it also changes that tenant's `http://` URLs to `https://`. Other tenants keep their URLs.
+After this change, the service loads each active tenant before it commits. If a tenant is not valid, the transaction rolls back and the error names the tenant.
+A tenant with an Apple callback on `localhost` is an example. Before the upgrade, run the release against a copy of the database.
 A database from v2.2.38 that does not have the production schema fails the baseline check. A local database is an example.
 
 To change the schema, add a schema migration at the end of the sequence:
@@ -191,15 +196,30 @@ Fold schema migrations into a new baseline only after each database in the inven
 
 ## Local development
 
-Run `make up` from the repository root. Docker Compose builds the current source and starts the service and browser frontend.
+Run `make up` from the repository root. Docker Compose builds the current source and starts the service, the browser frontend, and a Caddy edge that terminates HTTPS.
 The launcher selects the frontend image platform from the Docker daemon.
-Open `http://localhost:8081/app/` for the tenant console. The API address is `http://localhost:8082`.
+Open `https://localhost:8081/app/` for the tenant console. The API address is `https://localhost:8082`.
 
 Both ports bind to `127.0.0.1`.
 Run `make down` to stop the containers. This command keeps the database volume and local keys for the next start.
 
+### Local certificate
+
+The certificate covers `localhost`, `127.0.0.1`, and `::1`. It is valid for 820 days, and `make up` replaces it in its last 7 days.
+Each certificate has its own local authority. `make up` deletes the authority key, so the authority cannot issue another certificate.
+Trust `.cache/tauth-local/tls/local-ca.pem` in the browser or the operating system. On macOS, this command trusts it for your user:
+
+```sh
+security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db .cache/tauth-local/tls/local-ca.pem
+```
+
+For a command-line client, pass the file as its certificate authority, for example with `curl --cacert`.
+
+### Local keys and database
+
 The first start creates random keys in `.cache/tauth-local/runtime.env` and initializes the reserved console tenant.
 Later starts, including starts after a source update, use the same keys and database. Keep the key file with the database.
+A database that an earlier release started over HTTP changes to the HTTPS addresses at the next `make up`.
 A local database from v2.2.38 or earlier stops `make up` with `pending schema migrations` or a `schema mismatch`. Remove that database with `docker compose --file local/compose.yml down --volumes`, then run `make up`.
 
 The local stack uses the same public Google client ID as the Ledger demo.
@@ -207,7 +227,7 @@ For another Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first `
 After the first start, use the [console client replacement procedure](tenant-console-operations.md#console-google-client-replacement).
 
 The database retains the console client ID. A later environment override does not change that ID.
-Authorize `http://localhost:8081` in that client's Google configuration before login.
+Authorize `https://localhost:8081` in that client's Google configuration before login.
 
 Every verified Google user can enroll, regardless of login order.
 The local `admin.emails` configuration controls access to the account directory.

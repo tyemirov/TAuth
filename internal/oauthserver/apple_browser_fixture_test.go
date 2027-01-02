@@ -25,7 +25,6 @@ func TestAppleOAuthBrowserFixture(t *testing.T) {
 	}
 	const resourceID = testOAuthResource
 	fixture := newAppleOAuthHostFixture(t, "auth.example.com", func(document *tenants.FileDocument) {
-		document.Tenants[0].AllowInsecureHTTP = false
 	})
 	provider := fixture.apple.Server.Config.Handler
 	fixture.apple.Server.Config.Handler = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {

@@ -77,7 +77,7 @@ func TestConsoleLinkAuthorizationBindsOwnerMethodAndTarget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := httptest.NewRequest(http.MethodPost, origin+path, bytes.NewReader(encoded))
+		request := newHTTPSRequest(http.MethodPost, origin+path, bytes.NewReader(encoded))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Origin", requestOrigin)
 		if csrf != "" {

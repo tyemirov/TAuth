@@ -19,7 +19,7 @@ func TestExpectedUserHeaderPassesPreflight(t *testing.T) {
 	}
 	router := gin.New()
 	router.Use(middleware)
-	server := httptest.NewServer(router)
+	server := httptest.NewTLSServer(router)
 	defer server.Close()
 	request, err := http.NewRequest(http.MethodOptions, server.URL+"/auth/account/disable", nil)
 	if err != nil {

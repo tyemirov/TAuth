@@ -3,11 +3,13 @@ package databaseschema
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	sqliteDialector "github.com/glebarez/sqlite"
+	"github.com/go-gormigrate/gormigrate/v2"
 	"github.com/tyemirov/tauth/internal/schemamigration"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -74,9 +76,10 @@ func currentBaselineModels() []interface{} {
 
 func TestApplicationInvitationMigrationPreservesManualLinks(t *testing.T) {
 	database := openSchemaTestDatabase(t)
-	sequence := Migrations()
+	sequence := Migrations("")
+	before := slices.IndexFunc(sequence, func(migration *gormigrate.Migration) bool { return migration.ID == applicationInvitationsID })
 	if err := database.Transaction(func(tx *gorm.DB) error {
-		return schemamigration.ApplyMigrations(tx, sequence[:len(sequence)-1])
+		return schemamigration.ApplyMigrations(tx, sequence[:before])
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +94,7 @@ func TestApplicationInvitationMigrationPreservesManualLinks(t *testing.T) {
 	}
 	for range 2 {
 		if err := database.Transaction(func(tx *gorm.DB) error {
-			return MigrateAndCheck(tx, currentBaselineModels())
+			return MigrateAndCheck(tx, "", currentBaselineModels())
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +157,7 @@ func recordedMigrations(t *testing.T, database *gorm.DB) []string {
 func TestMigrateMakesTheBaselineOnANewDatabase(t *testing.T) {
 	database := openSchemaTestDatabase(t)
 	if err := database.Transaction(func(transaction *gorm.DB) error {
-		return MigrateAndCheck(transaction, currentBaselineModels())
+		return MigrateAndCheck(transaction, "", currentBaselineModels())
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +174,7 @@ func TestMigrateAdoptsAV2238Database(t *testing.T) {
 	seedV2238Database(t, database)
 	for range 2 {
 		if err := database.Transaction(func(transaction *gorm.DB) error {
-			return MigrateAndCheck(transaction, currentBaselineModels())
+			return MigrateAndCheck(transaction, "", currentBaselineModels())
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +209,7 @@ func TestMigrateKeepsHistoryAfterAV2238StartAttempt(t *testing.T) {
 	seedV2238Database(t, database)
 	migrate := func() error {
 		return database.Transaction(func(transaction *gorm.DB) error {
-			return MigrateAndCheck(transaction, currentBaselineModels())
+			return MigrateAndCheck(transaction, "", currentBaselineModels())
 		})
 	}
 	if err := migrate(); err != nil {
@@ -233,7 +236,7 @@ func TestMigrateRollsBackWhenTheBaselineDiffers(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := database.Transaction(func(transaction *gorm.DB) error {
-		return MigrateAndCheck(transaction, currentBaselineModels())
+		return MigrateAndCheck(transaction, "", currentBaselineModels())
 	})
 	if !errors.Is(err, schemamigration.ErrSchemaMismatch) || !strings.Contains(err.Error(), baselineMigrationID) || !strings.Contains(err.Error(), "owner_accounts: undeclared column note") {
 		t.Fatalf("MigrateAndCheck() = %v", err)

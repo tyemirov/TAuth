@@ -74,10 +74,7 @@ func newGitHubOAuthHostFixture(t *testing.T, host, storage string, disclose bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := authkit.BuildTenantRegistry(authkit.ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, authkit.NewSameSiteResolver(false))
-	if err != nil {
-		t.Fatal(err)
-	}
+	registry := authkit.BuildTenantRegistry(authkit.ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, authkit.CookieSameSiteMode(false))
 	var users authkit.UserStore = web.NewInMemoryUsers()
 	var refresh authkit.RefreshTokenStore = authkit.NewMemoryRefreshTokenStore()
 	nonces := authkit.NewMemoryNonceStore(time.Minute)
@@ -132,6 +129,10 @@ func newGitHubOAuthHostFixture(t *testing.T, host, storage string, disclose bool
 	listener.StartTLS()
 	t.Cleanup(listener.Close)
 	client := listener.Client()
+	// The issuer host name has no public address, so every connection goes to the listener.
+	client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, listener.Listener.Addr().String())
+	}
 	client.Jar, err = cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)

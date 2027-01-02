@@ -63,6 +63,7 @@ test('Configuration names the field that an edit still needs', async () => {
     ['frontend-origins', { frontend_origins: ['https://two.example.com'] }, { invitationURL: 'https://app.example.com/join' }],
     ['frontend-origins', { frontend_origins: ['https://two.example.com'] }, { resetURL: 'https://app.example.com/reset' }],
     ['api-base', { api_base_url: 'https://api.example.com/v1' }],
+    ['api-base', { local_development: true, api_base_url: 'http://localhost:8080' }],
     ['api-base', { api_base_url: '' }, { appleNeedsOrigin: true }],
     ['api-base', { api_base_url: '' }, { googleRedirectConfigured: true }],
     ['google-client', { google_web_client_id: '' }],
@@ -73,7 +74,7 @@ test('Configuration names the field that an edit still needs', async () => {
   ])) assert.equal(need(change, facts)?.field, field, JSON.stringify(change));
   assert.equal(need({ google_web_client_id: '' }, {}, true), null);
   // An origin that TAuth already accepted does not block an unrelated edit.
-  const provisioned = { ...stored, frontend_origins: ['http://legacy'], api_base_url: 'http://legacy-api' };
+  const provisioned = { ...stored, frontend_origins: ['http://legacy'], api_base_url: 'https://legacy-api' };
   assert.equal(configurationNeed({ ...provisioned, session_ttl: '20m' }, provisioned, noFacts, false), null);
 });
 
@@ -93,8 +94,8 @@ test('local development stays on while an origin needs it', async () => {
   const { localDevelopmentNeed } = await requirements();
   const local = { ...stored, local_development: true };
   assert.equal(localDevelopmentNeed(local), '');
-  assert.match(localDevelopmentNeed({ ...local, api_base_url: 'http://localhost:8080' }), /Replace the localhost origins/);
-  assert.equal(localDevelopmentNeed({ ...stored, api_base_url: 'http://localhost:8080' }), '');
+  assert.match(localDevelopmentNeed({ ...local, api_base_url: 'https://localhost:8080' }), /Replace the localhost origins/);
+  assert.equal(localDevelopmentNeed({ ...stored, api_base_url: 'https://localhost:8080' }), '');
 });
 
 test('dialogs and invitations name the next missing value', async () => {

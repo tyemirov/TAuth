@@ -75,7 +75,7 @@ func TestConsoleTenantCreationRequiresCompleteInput(t *testing.T) {
 }
 
 func consoleTenantInput(name string) map[string]any {
-	return map[string]any{"name": name, "application_origin": "http://localhost:19091", "google_web_client_id": "fixture-client.apps.googleusercontent.com"}
+	return map[string]any{"name": name, "application_origin": "https://localhost:19091", "google_web_client_id": "fixture-client.apps.googleusercontent.com"}
 }
 
 func (owner consoleHTTP) fixtureApp() string {

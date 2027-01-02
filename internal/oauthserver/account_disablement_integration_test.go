@@ -78,6 +78,7 @@ type accountOAuthFixture struct {
 	accounts    *accountLookupStore
 	refresh     *applicationRevocationStore
 	databaseURL string
+	transport   http.RoundTripper
 }
 
 func newAccountOAuthFixture(t *testing.T, storage string) accountOAuthFixture {
@@ -86,13 +87,9 @@ func newAccountOAuthFixture(t *testing.T, storage string) accountOAuthFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = listener.Close() })
-	issuer := "http://" + listener.Addr().String()
+	issuer := "https://" + listener.Addr().String()
 	config, tenantConfig := loadOAuthTestConfig(t, issuer)
-	registry, err := authkit.BuildTenantRegistry(authkit.ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, authkit.NewSameSiteResolver(false))
-	if err != nil {
-		t.Fatal(err)
-	}
+	registry := authkit.BuildTenantRegistry(authkit.ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, authkit.CookieSameSiteMode(false))
 	accountConfig := registry.DefaultConfig()
 	accountConfig.AccountManagementEnabled = true
 	registry = authkit.NewSingleTenantRegistry(accountConfig)
@@ -148,10 +145,8 @@ func newAccountOAuthFixture(t *testing.T, storage string) accountOAuthFixture {
 		t.Fatal(err)
 	}
 	authkit.MountAuthRoutesWithPassword(router, registry, users, refresh, nonces, accounts, newTestPasswordResetDispatcher(t), nil, store)
-	httpServer := &http.Server{Handler: router, ReadHeaderTimeout: time.Second}
-	go func() { _ = httpServer.Serve(listener) }()
-	t.Cleanup(func() { _ = httpServer.Shutdown(context.Background()) })
-	return accountOAuthFixture{issuer: issuer, store: store, accounts: accounts, refresh: refresh, databaseURL: databaseURL}
+	transport := serveHTTPS(t, listener, router)
+	return accountOAuthFixture{issuer: issuer, store: store, accounts: accounts, refresh: refresh, databaseURL: databaseURL, transport: transport}
 }
 
 func (fixture accountOAuthFixture) browser(t *testing.T) *http.Client {
@@ -160,7 +155,7 @@ func (fixture accountOAuthFixture) browser(t *testing.T) *http.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: fixture.transport, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response := doRequest(t, client, http.MethodGet, fixture.authorizeURL(), nil)
 	assertStatus(t, response, http.StatusSeeOther)
 	requestToken := queryValue(t, response.Header.Get("Location"), "request")

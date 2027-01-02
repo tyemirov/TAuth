@@ -30,10 +30,11 @@ import (
 	"github.com/tyemirov/tauth/internal/controlplane"
 	"github.com/tyemirov/tauth/internal/databasemigration"
 	"github.com/tyemirov/tauth/internal/tenants"
+	"github.com/tyemirov/tauth/internal/transportsecurity"
 	"gopkg.in/yaml.v3"
 )
 
-const schema = "tauth.test-fixture.v1"
+const schema = "tauth.test-fixture.v2"
 const mountPath = "/tauth-fixture"
 const databaseName = "tauth.db"
 
@@ -71,6 +72,8 @@ type fixtureRequest struct {
 	PasswordRecovery   *fixturePasswordRecovery       `json:"password_recovery"`
 	Server             struct {
 		ListenAddr string `json:"listen_addr"`
+		// TrustedProxyCIDRs contain the HTTPS proxy that the consumer puts before the service.
+		TrustedProxyCIDRs []string `json:"trusted_proxy_cidrs"`
 	} `json:"server"`
 	Tenant struct {
 		ID                   string `json:"id"`
@@ -158,7 +161,7 @@ func run(args []string) error {
 
 func validateRequest(request fixtureRequest) (tenants.FileTenant, error) {
 	if request.Schema != schema || !request.TestOnly {
-		return tenants.FileTenant{}, errors.New("schema tauth.test-fixture.v1 and test_only true are required")
+		return tenants.FileTenant{}, errors.New("schema tauth.test-fixture.v2 and test_only true are required")
 	}
 	required := []struct{ name, value string }{
 		{"app_id", request.AppID}, {"server.listen_addr", request.Server.ListenAddr}, {"tenant.id", request.Tenant.ID}, {"tenant.display_name", request.Tenant.DisplayName}, {"tenant.origin", request.Tenant.Origin}, {"tenant.google_web_client_id", request.Tenant.GoogleWebClientID}, {"tenant.google_native_client_id", request.Tenant.GoogleNativeClientID}, {"tenant.jwt_signing_key", request.Tenant.JWTSigningKey}, {"tenant.session_cookie_name", request.Tenant.SessionCookieName}, {"tenant.refresh_cookie_name", request.Tenant.RefreshCookieName}, {"tenant.session_ttl", request.Tenant.SessionTTL}, {"tenant.refresh_ttl", request.Tenant.RefreshTTL}, {"tenant.nonce_ttl", request.Tenant.NonceTTL},
@@ -176,12 +179,12 @@ func validateRequest(request fixtureRequest) (tenants.FileTenant, error) {
 	}
 	origin, err := url.Parse(request.Tenant.Origin)
 	if err != nil {
-		return tenants.FileTenant{}, errors.New("tenant.origin must be a loopback HTTP origin")
+		return tenants.FileTenant{}, errors.New("tenant.origin must be a loopback HTTPS origin")
 	}
 	host := origin.Hostname()
 	ip := net.ParseIP(host)
-	if (origin.Scheme != "http" && origin.Scheme != "https") || (host != "localhost" && (ip == nil || !ip.IsLoopback())) || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
-		return tenants.FileTenant{}, errors.New("tenant.origin must be a loopback HTTP origin")
+	if origin.Scheme != "https" || (host != "localhost" && (ip == nil || !ip.IsLoopback())) || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+		return tenants.FileTenant{}, errors.New("tenant.origin must be a loopback HTTPS origin")
 	}
 	if port := origin.Port(); port != "" {
 		number, err := strconv.Atoi(port)
@@ -196,6 +199,12 @@ func validateRequest(request fixtureRequest) (tenants.FileTenant, error) {
 	number, err := strconv.Atoi(port)
 	if err != nil || number < 1 || number > 65535 {
 		return tenants.FileTenant{}, errors.New("server.listen_addr port is invalid")
+	}
+	if len(request.Server.TrustedProxyCIDRs) == 0 {
+		return tenants.FileTenant{}, errors.New("server.trusted_proxy_cidrs is required")
+	}
+	if _, err := transportsecurity.NewPolicy(transportsecurity.ProxyConfig{CIDRs: request.Server.TrustedProxyCIDRs}, nil); err != nil {
+		return tenants.FileTenant{}, fmt.Errorf("server.trusted_proxy_cidrs: %w", err)
 	}
 	aliases := regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	subjects := map[string]bool{}
@@ -231,7 +240,7 @@ func validateRequest(request fixtureRequest) (tenants.FileTenant, error) {
 		}
 	}
 
-	application := tenants.FileTenant{ID: request.Tenant.ID, DisplayName: request.Tenant.DisplayName, TenantOrigins: []string{request.Tenant.Origin}, GoogleWebClientID: request.Tenant.GoogleWebClientID, GoogleNativeClientID: request.Tenant.GoogleNativeClientID, JWTSigningKey: request.Tenant.JWTSigningKey, SessionCookieName: request.Tenant.SessionCookieName, RefreshCookieName: request.Tenant.RefreshCookieName, SessionTTL: request.Tenant.SessionTTL, RefreshTTL: request.Tenant.RefreshTTL, NonceTTL: request.Tenant.NonceTTL, AllowInsecureHTTP: true}
+	application := tenants.FileTenant{ID: request.Tenant.ID, DisplayName: request.Tenant.DisplayName, TenantOrigins: []string{request.Tenant.Origin}, GoogleWebClientID: request.Tenant.GoogleWebClientID, GoogleNativeClientID: request.Tenant.GoogleNativeClientID, JWTSigningKey: request.Tenant.JWTSigningKey, SessionCookieName: request.Tenant.SessionCookieName, RefreshCookieName: request.Tenant.RefreshCookieName, SessionTTL: request.Tenant.SessionTTL, RefreshTTL: request.Tenant.RefreshTTL, NonceTTL: request.Tenant.NonceTTL}
 	if err := addPasswordUsers(request, &application, emails); err != nil {
 		return tenants.FileTenant{}, err
 	}
@@ -369,7 +378,7 @@ func prepare(request fixtureRequest, application tenants.FileTenant, payload []b
 	if closeErr != nil {
 		return fmt.Errorf("close fixture store: %w", closeErr)
 	}
-	service := appconfig.ApplicationConfig{Server: appconfig.ServerSettings{ListenAddr: request.Server.ListenAddr, DatabaseURL: "sqlite://" + filepath.Join(mountPath, databaseName), TenantEncryptionKey: key, EnableCORS: true, CORSAllowedOrigins: []string{request.Tenant.Origin}, EnableTenantHeaderOverride: true}, EmailDelivery: fixtureEmailDelivery(request)}
+	service := appconfig.ApplicationConfig{Server: appconfig.ServerSettings{TrustedProxyCIDRs: request.Server.TrustedProxyCIDRs, ListenAddr: request.Server.ListenAddr, DatabaseURL: "sqlite://" + filepath.Join(mountPath, databaseName), TenantEncryptionKey: key, EnableCORS: true, CORSAllowedOrigins: []string{request.Tenant.Origin}, EnableTenantHeaderOverride: true}, EmailDelivery: fixtureEmailDelivery(request)}
 	serviceYAML, err := yaml.Marshal(service)
 	if err != nil {
 		return err

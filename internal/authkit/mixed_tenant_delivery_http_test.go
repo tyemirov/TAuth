@@ -46,7 +46,6 @@ func TestHTTPMixedTenantChallengeDelivery(t *testing.T) {
     session_ttl: 15m
     refresh_ttl: 1440h
     nonce_ttl: 5m
-    allow_insecure_http: true
     password_auth:
       enabled: true
     account_management:
@@ -64,10 +63,7 @@ func TestHTTPMixedTenantChallengeDelivery(t *testing.T) {
 		}
 	}
 	tenantConfig := mustLoadTenantsConfigFromString(t, document.String())
-	registry, registryErr := BuildTenantRegistry(newTestServerConfig(), tenantConfig, NewSameSiteResolver(false))
-	if registryErr != nil {
-		t.Fatalf("build mixed tenant registry: %v", registryErr)
-	}
+	registry := BuildTenantRegistry(newTestServerConfig(), tenantConfig, CookieSameSiteMode(false))
 	resolver, resolverErr := tenants.NewResolver(tenantConfig, tenants.WithHeaderOverride(""))
 	if resolverErr != nil {
 		t.Fatalf("build tenant resolver: %v", resolverErr)
@@ -91,7 +87,7 @@ func TestHTTPMixedTenantChallengeDelivery(t *testing.T) {
 				router := gin.New()
 				router.Use(tenants.TenantMiddleware(resolver, http.StatusNotFound))
 				MountAuthRoutesWithPassword(router, registry, newTestUserStore(), NewMemoryRefreshTokenStore(), nil, accountStore, newTestPasswordResetDispatcher(t), sender, nil)
-				server := httptest.NewServer(router)
+				server := httptest.NewTLSServer(router)
 				defer server.Close()
 				client := server.Client()
 

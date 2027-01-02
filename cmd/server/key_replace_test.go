@@ -71,7 +71,7 @@ func TestConsoleSessionKeyReplacement(t *testing.T) {
 				tenantPath = headers.Get("Location")
 				tenantID = tenant["id"].(string)
 				_, headers = owner.request("GET", tenantPath+"/configuration", nil, 200)
-				saved, headers := owner.request("PUT", tenantPath+"/configuration", map[string]any{"google_web_client_id": "app-google", "frontend_origins": []string{"http://localhost:9891"}, "api_base_url": "http://localhost:9892", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, 200, "If-Match", headers.Get("ETag"))
+				saved, headers := owner.request("PUT", tenantPath+"/configuration", map[string]any{"google_web_client_id": "app-google", "frontend_origins": []string{"http://localhost:9891"}, "api_base_url": "https://localhost:9892", "local_development": true, "session_ttl": "15m", "refresh_ttl": "720h"}, 200, "If-Match", headers.Get("ETag"))
 				owner.request("POST", tenantPath+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", headers.Get("ETag"), "Idempotency-Key", "active")
 				app := owner
 				app.origin = "http://localhost:9891"

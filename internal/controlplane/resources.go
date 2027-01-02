@@ -235,10 +235,7 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			file.GoogleWebClientID = body.GoogleWebClientID
 			address, _ := canonicalAddress(body.ApplicationOrigin, true)
 			local := isLocalHostname(address.Hostname())
-			if local {
-				file.AllowInsecureHTTP = true
-				file.RequireTenantHeader = true
-			}
+			file.RequireTenantHeader = local
 			if err := store.saveConfiguration(ctx.Request.Context(), file, 1, "owner-configuration"); err != nil {
 				return result, nil, "", err
 			}
@@ -392,11 +389,6 @@ func (management *Management) write(ctx *gin.Context, store *Store, owner string
 			file.TenantOrigins = input.FrontendOrigins
 			file.SessionTTL = input.SessionTTL
 			file.RefreshTTL = input.RefreshTTL
-			if input.LocalDevelopment {
-				file.AllowInsecureHTTP = true
-			} else {
-				file.AllowInsecureHTTP = false
-			}
 			file.DisplayName = row.Name
 			// The customer API forwards the Apple callback, so the callback follows a changed origin.
 			// Other edits keep the registered callback. A provisioning contribution owns the

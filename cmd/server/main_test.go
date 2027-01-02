@@ -207,9 +207,6 @@ func TestRunServerProtectedIdentityTransport(t *testing.T) {
 	restoreValidator := withGoogleValidatorBuilderStub(func(context.Context) (authkit.GoogleTokenValidator, error) { return noopGoogleValidator{}, nil })
 	defer restoreValidator()
 	config := sampleApplicationConfig()
-	for index := range config.Tenants {
-		config.Tenants[index].AllowInsecureHTTP = false
-	}
 	command := &cobra.Command{}
 	command.SetContext(context.WithValue(context.Background(), appConfigContextKey, testconfig.Prepare(t, config)))
 	if err := runServer(command, nil); err != nil {
@@ -339,9 +336,9 @@ func TestRunServerQueuesPasswordSignupVerificationEmail(testingHandle *testing.T
 
 	restoreServe := withServeHTTPStub(func(server *http.Server) error {
 		signupRecorder := httptest.NewRecorder()
-		signupRequest := httptest.NewRequest(http.MethodPost, "/auth/password/signup", bytes.NewBufferString(`{"email":"new@example.com","password":"correct horse battery staple"}`))
+		signupRequest := httptest.NewRequest(http.MethodPost, "https://alpha.localhost/auth/password/signup", bytes.NewBufferString(`{"email":"new@example.com","password":"correct horse battery staple"}`))
 		signupRequest.Header.Set("Content-Type", "application/json")
-		signupRequest.Header.Set("Origin", "http://alpha.localhost")
+		signupRequest.Header.Set("Origin", "https://alpha.localhost")
 		server.Handler.ServeHTTP(signupRecorder, signupRequest)
 		if signupRecorder.Code != http.StatusAccepted {
 			testingHandle.Fatalf("expected password signup 202, got %d: %s", signupRecorder.Code, signupRecorder.Body.String())
@@ -364,16 +361,16 @@ func TestRunServerQueuesPasswordSignupVerificationEmail(testingHandle *testing.T
 	defer restoreValidator()
 
 	config := sampleApplicationConfig()
-	config.Tenants[0].TenantOrigins = []string{"http://alpha.localhost"}
+	config.Tenants[0].TenantOrigins = []string{"https://alpha.localhost"}
 	config.Tenants[0].PasswordAuth = tenants.FilePasswordAuth{Enabled: true}
 	config.Tenants[0].AccountManagement = tenants.FileAccountManagement{
 		Enabled:        true,
 		PasswordSignup: tenants.FilePasswordSignup{Enabled: true},
 		EmailDelivery: tenants.FileEmailDelivery{
 			APIKey:               "test-api-key",
-			EmailVerificationURL: "http://alpha.localhost/verify-email",
-			PasswordResetURL:     "http://alpha.localhost/reset-password",
-			PasswordLinkURL:      "http://alpha.localhost/link-password",
+			EmailVerificationURL: "https://alpha.localhost/verify-email",
+			PasswordResetURL:     "https://alpha.localhost/reset-password",
+			PasswordLinkURL:      "https://alpha.localhost/link-password",
 		},
 	}
 	// The service, not the tenant, names the Pingwin address.
@@ -557,7 +554,6 @@ func TestBuildTenantRegistryUsesTenantSettings(t *testing.T) {
     session_ttl: "20m"
     refresh_ttl: "480h"
     nonce_ttl: "3m"
-    allow_insecure_http: true
 
   - id: "beta"
     display_name: "Beta"
@@ -570,7 +566,6 @@ func TestBuildTenantRegistryUsesTenantSettings(t *testing.T) {
     session_ttl: "10m"
     refresh_ttl: "240h"
     nonce_ttl: "5m"
-    allow_insecure_http: false
 `
 
 	configPath := writeTenantsFileContents(t, tenantDocument)
@@ -586,11 +581,7 @@ func TestBuildTenantRegistryUsesTenantSettings(t *testing.T) {
 		RefreshCookieName: refreshCookieName,
 	}
 
-	sameSiteResolver := authkit.NewSameSiteResolver(true)
-	registry, err := authkit.BuildTenantRegistry(base, tenantConfig, sameSiteResolver)
-	if err != nil {
-		t.Fatalf("expected registry build to succeed, got %v", err)
-	}
+	registry := authkit.BuildTenantRegistry(base, tenantConfig, authkit.CookieSameSiteMode(true))
 
 	alpha := registry.Config("alpha")
 	if alpha.TenantID != "alpha" {
@@ -605,16 +596,13 @@ func TestBuildTenantRegistryUsesTenantSettings(t *testing.T) {
 	if alpha.NonceTTL != 3*time.Minute {
 		t.Fatalf("expected nonce ttl 3m, got %s", alpha.NonceTTL)
 	}
-	if alpha.SameSiteMode != http.SameSiteLaxMode {
-		t.Fatalf("expected SameSite Lax when CORS enabled but insecure HTTP allowed")
+	if alpha.SameSiteMode != http.SameSiteNoneMode {
+		t.Fatalf("expected SameSite None for a tenant behind CORS")
 	}
 
 	beta := registry.Config("beta")
-	if beta.AllowInsecureHTTP {
-		t.Fatalf("expected beta to disallow insecure HTTP")
-	}
 	if beta.SameSiteMode != http.SameSiteNoneMode {
-		t.Fatalf("expected SameSite None for secure tenant behind CORS")
+		t.Fatalf("expected SameSite None for a tenant behind CORS")
 	}
 	if beta.SessionTTL != 10*time.Minute {
 		t.Fatalf("unexpected session ttl: %s", beta.SessionTTL)
@@ -666,11 +654,7 @@ func TestBuildTenantRegistryUsesTenantSpecificCookieNames(t *testing.T) {
 		t.Fatalf("load tenant config: %v", err)
 	}
 
-	sameSiteResolver := authkit.NewSameSiteResolver(false)
-	registry, err := authkit.BuildTenantRegistry(base, tenantConfig, sameSiteResolver)
-	if err != nil {
-		t.Fatalf("build registry: %v", err)
-	}
+	registry := authkit.BuildTenantRegistry(base, tenantConfig, authkit.CookieSameSiteMode(false))
 	alpha := registry.Config("alpha")
 	if alpha.SessionCookieName != "app_session_alpha" || alpha.RefreshCookieName != "app_refresh_alpha" {
 		t.Fatalf("expected alpha cookies to be tenant-specific, got %s / %s", alpha.SessionCookieName, alpha.RefreshCookieName)
@@ -881,7 +865,6 @@ func TestSeedPasswordUsersLoadsConfiguredCredentials(testingHandle *testing.T) {
 		SessionTTL:        "20m",
 		RefreshTTL:        "480h",
 		NonceTTL:          "3m",
-		AllowInsecureHTTP: true,
 		PasswordAuth: tenants.FilePasswordAuth{
 			Enabled: true,
 			Users: []tenants.FilePasswordUser{
@@ -998,7 +981,6 @@ func loadPasswordSeedTestConfig(testingHandle *testing.T, users []tenants.FilePa
 		SessionTTL:        "20m",
 		RefreshTTL:        "480h",
 		NonceTTL:          "3m",
-		AllowInsecureHTTP: true,
 		PasswordAuth: tenants.FilePasswordAuth{
 			Enabled: true,
 			Users:   users,
@@ -1065,7 +1047,6 @@ func sampleApplicationConfig() appconfig.ApplicationConfig {
 				SessionTTL:        "20m",
 				RefreshTTL:        "480h",
 				NonceTTL:          "3m",
-				AllowInsecureHTTP: true,
 			},
 			{
 				ID:                "beta",
@@ -1078,7 +1059,6 @@ func sampleApplicationConfig() appconfig.ApplicationConfig {
 				RefreshCookieName: "app_refresh_beta",
 				SessionTTL:        "10m",
 				RefreshTTL:        "240h",
-				AllowInsecureHTTP: true,
 				NonceTTL:          "5m",
 			},
 		},
@@ -1154,16 +1134,10 @@ func TestOriginAllowedRequiresOverrideWhenOriginMissing(testingHandle *testing.T
 
 func TestDeriveSameSite(t *testing.T) {
 	t.Parallel()
-	if mode := authkit.NewSameSiteResolver(true)(true); mode != http.SameSiteLaxMode {
-		t.Fatalf("expected SameSiteLax when CORS enabled but HTTP is allowed, got %v", mode)
-	}
-	if mode := authkit.NewSameSiteResolver(true)(false); mode != http.SameSiteNoneMode {
+	if mode := authkit.CookieSameSiteMode(true); mode != http.SameSiteNoneMode {
 		t.Fatalf("expected SameSiteNone when CORS enabled, got %v", mode)
 	}
-	if mode := authkit.NewSameSiteResolver(false)(true); mode != http.SameSiteLaxMode {
-		t.Fatalf("expected SameSiteLax when insecure allowed, got %v", mode)
-	}
-	if mode := authkit.NewSameSiteResolver(false)(false); mode != http.SameSiteStrictMode {
+	if mode := authkit.CookieSameSiteMode(false); mode != http.SameSiteStrictMode {
 		t.Fatalf("expected SameSiteStrict for default, got %v", mode)
 	}
 }

@@ -63,21 +63,21 @@ The stack includes a persistent SQLite database and a separate static frontend.
 
 1. Clone this repository and open its root directory.
 2. For your own Google client, set `TAUTH_LOCAL_GOOGLE_CLIENT_ID` before the first start.
-3. Authorize `http://localhost:8081` in that Google client's JavaScript origins.
+3. Authorize `https://localhost:8081` in that Google client's JavaScript origins.
 4. Start the stack:
 
    ```sh
    make up
    ```
 
-5. Open the console at <http://localhost:8081/app/>.
+5. Trust the [local certificate](docs/deployment.md#local-certificate), then open the console at <https://localhost:8081/app/>.
 6. Sign in with Google and create an App.
 7. Create a tenant with its name, application origin, and Google Web client ID.
 8. Set the customer API origin in Configuration, on the same cookie site as the application frontend.
 9. Wait for the valid edit to apply automatically.
 10. Expand **Browser and backend integration** in Configuration for the browser example and backend settings.
 
-The API is at `http://localhost:8082`.
+The API is at `https://localhost:8082`.
 Both published ports bind to `127.0.0.1`.
 The default console client is the public Google client used by the Ledger demo.
 Each verified Google user can enroll as an owner.

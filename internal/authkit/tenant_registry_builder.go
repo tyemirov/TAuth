@@ -1,42 +1,22 @@
 package authkit
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/tyemirov/tauth/internal/tenants"
 )
 
-// SameSiteResolver maps tenant settings to cookie SameSite modes.
-type SameSiteResolver func(allowInsecureHTTP bool) http.SameSite
-
-// ErrTenantRegistryConfig indicates a registry could not be built from the tenant config.
-var ErrTenantRegistryConfig = errors.New("tenantregistry.invalid")
-
-const (
-	errorCodeMissingSameSiteResolver = "tenantregistry.missing_same_site_resolver"
-)
-
-// NewSameSiteResolver returns a resolver that matches the default TAuth cookie policy.
-func NewSameSiteResolver(enableCORS bool) SameSiteResolver {
-	return func(allowInsecureHTTP bool) http.SameSite {
-		if allowInsecureHTTP {
-			return http.SameSiteLaxMode
-		}
-		if enableCORS {
-			return http.SameSiteNoneMode
-		}
-		return http.SameSiteStrictMode
+// CookieSameSiteMode returns the SameSite mode of every TAuth cookie.
+func CookieSameSiteMode(enableCORS bool) http.SameSite {
+	if enableCORS {
+		return http.SameSiteNoneMode
 	}
+	return http.SameSiteStrictMode
 }
 
 // BuildTenantRegistry constructs a tenant registry from validated tenant config.
-func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSiteResolver SameSiteResolver) (TenantRegistry, error) {
+func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSiteMode http.SameSite) TenantRegistry {
 	tenantList := tenantConfig.Tenants()
-	if sameSiteResolver == nil {
-		return TenantRegistry{}, fmt.Errorf("%w: %s", ErrTenantRegistryConfig, errorCodeMissingSameSiteResolver)
-	}
 	configs := make(map[string]ServerConfig, len(tenantList))
 	for _, tenant := range tenantList {
 		tenantServerConfig := base
@@ -69,15 +49,14 @@ func BuildTenantRegistry(base ServerConfig, tenantConfig tenants.Config, sameSit
 		tenantServerConfig.PasswordResetURL = accountManagement.EmailDelivery().PasswordResetURL()
 		tenantServerConfig.PasswordLinkURL = accountManagement.EmailDelivery().PasswordLinkURL()
 		tenantServerConfig.PasswordInvitationURL = accountManagement.EmailDelivery().PasswordInvitationURL()
-		tenantServerConfig.AllowInsecureHTTP = tenant.AllowInsecureHTTP()
-		tenantServerConfig.SameSiteMode = sameSiteResolver(tenant.AllowInsecureHTTP())
+		tenantServerConfig.SameSiteMode = sameSiteMode
 		configs[tenantServerConfig.TenantID] = tenantServerConfig
 	}
 	defaultTenantID := ""
 	if len(tenantList) > 0 {
 		defaultTenantID = string(tenantList[0].ID())
 	}
-	return NewTenantRegistryFromMap(defaultTenantID, configs), nil
+	return NewTenantRegistryFromMap(defaultTenantID, configs)
 }
 
 // AppleOAuthConfigFromSettings converts the canonical Apple settings for provider operations.

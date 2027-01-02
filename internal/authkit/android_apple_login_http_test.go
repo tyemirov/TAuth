@@ -80,7 +80,6 @@ func newAndroidAppleFixture(t *testing.T) *androidAppleFixture {
 	t.Cleanup(func() { ProvideClock(nil) })
 
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.TenantOrigins = []string{redirectOrigin}
 	config.AppleOAuth = AppleOAuthConfig{
 		Enabled: true, ClientID: "com.example.shop.web", NativeClientIDs: []string{"com.example.shop.ios"},
@@ -173,7 +172,7 @@ func (fixture *androidAppleFixture) post(t *testing.T, target string, body any) 
 		t.Fatal(err)
 	}
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, target, strings.NewReader(string(payload)))
+	request := newHTTPSRequest(http.MethodPost, target, strings.NewReader(string(payload)))
 	request.Header.Set("Content-Type", "application/json")
 	fixture.router.ServeHTTP(recorder, request)
 	response := recorder.Result()
@@ -209,7 +208,7 @@ func TestAndroidAppleLoginCreatesTheSameAccountSession(t *testing.T) {
 	}
 	fixture.expectExchange(t, androidExchange(code), http.StatusUnauthorized, "invalid_authorization_code")
 
-	session := httptest.NewRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
+	session := newHTTPSRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
 	addCookies(session, cookies, "app_session")
 	recorder := httptest.NewRecorder()
 	fixture.router.ServeHTTP(recorder, session)
@@ -230,7 +229,7 @@ func TestAndroidAppleLoginCreatesTheSameAccountSession(t *testing.T) {
 	if web.Header.Get("Location") != redirectDestination || webSession == nil {
 		t.Fatalf("web login = %d %q", web.StatusCode, web.Header.Get("Location"))
 	}
-	request := httptest.NewRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
+	request := newHTTPSRequest(http.MethodGet, redirectAPI+"/auth/session", nil)
 	request.AddCookie(webSession)
 	claims, err := validateSessionRequest(request, fixture.registry.DefaultConfig())
 	if err != nil || claims.GetUserID() != android["user_id"] {

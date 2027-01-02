@@ -12,7 +12,7 @@ import (
 func TestSecurityAuthBodyLimits(t *testing.T) {
 	router := gin.New()
 	MountAuthRoutes(router, NewSingleTenantRegistry(newTestServerConfig()), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-	server := httptest.NewServer(router)
+	server := httptest.NewTLSServer(router)
 	defer server.Close()
 	for _, path := range []string{"/auth/google", "/auth/google/native", "/auth/apple/callback", "/auth/password/login"} {
 		for _, chunked := range []bool{false, true} {

@@ -82,9 +82,6 @@ function inputValue(id) {
   return node.type === "checkbox" ? String(node.checked) : node.value;
 }
 
-/** TAuth accepts http and loopback addresses only for local development. */
-const local = () => Boolean(selection?.config.local_development);
-
 /** @param {ProviderForm} form @param {ProviderView} current */
 function fillFields(form, current) {
   for (const [id, value] of Object.entries(form.stored(current)))
@@ -236,7 +233,6 @@ const delivery = {
         apiKey: secret,
       },
       selection ? selection.config.frontend_origins : [],
-      local(),
     );
   },
   stored: ({ delivery: stored }) => ({

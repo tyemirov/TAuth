@@ -89,6 +89,36 @@ func OpenExisting(ctx context.Context, databaseURL, encodedKey string) (*Store, 
 }
 
 func connect(ctx context.Context, databaseURL, encodedKey string, writable bool) (*Store, error) {
+	store, err := newStore(encodedKey)
+	if err != nil {
+		return nil, err
+	}
+	store.db, err = authkit.OpenControlDatabase(ctx, databaseURL, writable)
+	if err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
+// CheckTenants loads the console and every active tenant. A database without a console has no tenants.
+func CheckTenants(ctx context.Context, transaction *gorm.DB, encodedKey string) error {
+	var consoles int64
+	if err := transaction.WithContext(ctx).Model(&consoleBootstrap{}).Count(&consoles).Error; err != nil {
+		return fmt.Errorf("management.count_consoles: %w", err)
+	}
+	if consoles == 0 {
+		return nil
+	}
+	store, err := newStore(encodedKey)
+	if err != nil {
+		return err
+	}
+	store.db = transaction
+	_, err = store.RuntimeTenants(ctx)
+	return err
+}
+
+func newStore(encodedKey string) (*Store, error) {
 	key, err := base64.StdEncoding.DecodeString(encodedKey)
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("management.encryption_key: require base64 encoded 32 bytes")
@@ -101,11 +131,7 @@ func connect(ctx context.Context, databaseURL, encodedKey string, writable bool)
 	if err != nil {
 		return nil, fmt.Errorf("management.cipher: %w", err)
 	}
-	db, err := authkit.OpenControlDatabase(ctx, databaseURL, writable)
-	if err != nil {
-		return nil, err
-	}
-	return &Store{db: db, cipher: aead, keyID: fmt.Sprintf("%x", sha256.Sum256(key)), digestKey: key}, nil
+	return &Store{cipher: aead, keyID: fmt.Sprintf("%x", sha256.Sum256(key)), digestKey: key}, nil
 }
 
 // Close releases the database connection.

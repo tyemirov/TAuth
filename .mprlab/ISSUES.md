@@ -191,6 +191,14 @@ Planning and recurring entries stay in this tracker with unresolved work.
 
 ## Improvements
 
+- [x] [I248] (P1) Accept credentials over HTTPS only
+  Two `allow_insecure_http` settings and the detection of `localhost` let TAuth issue cookies without `Secure`. HTTPS is a transport concern, and a local proxy can terminate it.
+  Requirements: Remove both settings and the loopback exception. Remove the setting from stored tenants once. Permit account email pages on any HTTPS origin of the tenant. Keep loopback HTTP callbacks of native OAuth clients. Serve the local stack over HTTPS.
+  Resolution: The transport policy accepts direct TLS or a trusted proxy only, and cookies always use `Secure`. The `202701020000_require_https` migration removes the setting and changes the URLs of the tenants that used it. Startup loads every active tenant before it commits the migration. The customer API origin requires HTTPS. The test fixture contract is version 2. The local stack and the examples use a Caddy edge.
+  Release this change only after the local stacks of the other MPR Lab repositories terminate HTTPS.
+  Validation: `go test ./...`, `npm test`, `make lint`, `make verify-js`, `make test-console-browser`, `make test-console-pages`, `make test-local-lifecycle`, `make test-test-fixture-runtime`, `make test-managed-proxy-trust`, `make test-installed-gateway`, `make test-llm-proxy-release`, and both bootstrap runtime targets passed. A local stack from the previous release kept its database after the upgrade to HTTPS.
+  Changed files include `internal/databaseschema/https_transport.go`, `internal/databasemigration/databasemigration.go`, `internal/transportsecurity/policy.go`, `internal/tenants/config.go`, `cmd/testfixture/main.go`, `local/stack.sh`, and `docs/deployment.md`.
+
 - [x] [I247] (P1) {B171} Test MCP authorization with the production LLM Proxy contract
   The OAuth tests used an invented tenant, resource, and client, and no check compared the deployed MCP endpoint with the deployed tenant.
   Requirements: Use the production tenant, resource, scope, and client documents. Replace only the responses of external services. Check deployed endpoints against deployed tenants.

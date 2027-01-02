@@ -226,7 +226,6 @@ type nativeTenant struct {
 	SessionTTL          string                   `yaml:"session_ttl"`
 	RefreshTTL          string                   `yaml:"refresh_ttl"`
 	NonceTTL            string                   `yaml:"nonce_ttl"`
-	AllowInsecureHTTP   bool                     `yaml:"allow_insecure_http"`
 }
 
 type nativeGoogleClient struct {
@@ -328,7 +327,6 @@ func buildTenant(item contribution) (nativeTenant, error) {
 		SessionTTL:          "15m",
 		RefreshTTL:          "1440h",
 		NonceTTL:            "5m",
-		AllowInsecureHTTP:   false,
 	}
 	if resource.Tenant.GitHubOAuth != nil {
 		settings := resource.Tenant.GitHubOAuth

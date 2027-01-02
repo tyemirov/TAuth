@@ -41,10 +41,7 @@ func TestPasswordRecoveryOnlyRoutes(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := mustLoadTenantsConfigFromString(t, document+test.settings)
-			registry, err := BuildTenantRegistry(base, config, NewSameSiteResolver(false))
-			if err != nil {
-				t.Fatal(err)
-			}
+			registry := BuildTenantRegistry(base, config, CookieSameSiteMode(false))
 			runtime := registry.DefaultConfig()
 			if runtime.AccountManagementEnabled || runtime.PasswordSignupEnabled || !runtime.EmailDeliveryEnabled || runtime.PasswordResetURL != resetURL || runtime.PasswordResetTTL != 12*time.Minute {
 				t.Fatal("unexpected runtime permissions or reset delivery")

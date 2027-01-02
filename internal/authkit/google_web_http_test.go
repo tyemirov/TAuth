@@ -54,7 +54,6 @@ func newGoogleWebFixture(t *testing.T) *googleWebFixture {
 	t.Helper()
 	config := newTestServerConfig()
 	config.TenantOrigins = []string{redirectOrigin}
-	config.AllowInsecureHTTP = false
 	config.GoogleWebClientSecret = "fixture-secret"
 	config.GoogleWebRedirectURI = googleCallback
 	config.AllowedUsers = map[string]struct{}{"member@example.com": {}}

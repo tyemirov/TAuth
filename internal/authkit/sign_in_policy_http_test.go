@@ -65,17 +65,14 @@ func TestSignInPolicyEnforcesApplicationRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		registry, err := BuildTenantRegistry(base, config, NewSameSiteResolver(false))
-		if err != nil {
-			t.Fatal(err)
-		}
+		registry := BuildTenantRegistry(base, config, CookieSameSiteMode(false))
 		router := gin.New()
 		MountAuthRoutesWithPassword(router, registry, users, refreshTokens, nonces, credentials, newTestPasswordResetDispatcher(t), &recordingEmailChallengeSender{}, nil)
 		return router, registry
 	}
 	request := func(router *gin.Engine, method, path, body string, cookies []*http.Cookie, expected int) *httptest.ResponseRecorder {
 		t.Helper()
-		request := httptest.NewRequest(method, "https://tauth.example.com"+path, strings.NewReader(body))
+		request := newHTTPSRequest(method, "https://tauth.example.com"+path, strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		for _, cookie := range cookies {
 			request.AddCookie(cookie)

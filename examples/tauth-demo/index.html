@@ -12,7 +12,7 @@
     <header
       id="demo-header"
       class="demo-header"
-      data-base-url="http://localhost:8082"
+      data-base-url="https://localhost:8082"
       data-google-client-id="212947889486-vr99ionvvoie1ke2ee8qelv34oglseoj.apps.googleusercontent.com"
       data-tenant-id="demo"
     >
@@ -40,7 +40,7 @@
         <h2 id="profile-status-title">Current session</h2>
         <p>
           Google sign-in requests are exchanged with
-          <code>http://localhost:8082</code>. The helper script provided by
+          <code>https://localhost:8082</code>. The helper script provided by
           TAuth monitors <code>/auth/session</code> and
           <code>/auth/refresh</code> to keep a valid browser session without
           storing tokens in localStorage.
@@ -53,7 +53,7 @@
       <section aria-labelledby="instructions-title">
         <h2 id="instructions-title">How it works</h2>
         <ol>
-          <li>The frontend is served over <code>http://localhost:8000</code>.</li>
+          <li>The frontend is served over <code>https://localhost:8000</code>.</li>
           <li>
             TAuth listens on port 8082, issuing HttpOnly session cookies scoped
             to <code>localhost</code>.

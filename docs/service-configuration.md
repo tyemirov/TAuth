@@ -94,12 +94,11 @@ See the [application subject contract](application-subjects.md).
 
 ### Cookie modes
 
-The tenant's `allow_insecure_http` setting selects local HTTP behavior.
-With this setting enabled, cookies use `SameSite=Lax` without `Secure`, including when CORS is enabled.
-Otherwise, CORS selects `SameSite=None`.
+TAuth accepts credentials over HTTPS only, and every cookie uses `Secure`.
+No setting changes this rule for a loopback host.
 
-With insecure HTTP disabled, a service without CORS selects `SameSite=Strict`.
-Production cookies use `Secure`.
+A service with CORS selects `SameSite=None`.
+A service without CORS selects `SameSite=Strict`.
 Browser site rules still control whether requests carry cookies.
 
 For local integration, keep the browser and API on one hostname with different ports.
@@ -127,7 +126,6 @@ See [MCP resource activation](oauth-operations.md#mcp-resource-activation) for e
 ```yaml
 oauth:
   enabled: true
-  allow_insecure_http: false
   issuer: "https://auth.example.com"
   authorization_endpoint: "https://auth.example.com/oauth/authorize"
   token_endpoint: "https://auth.example.com/oauth/token"
@@ -269,7 +267,6 @@ tenants:
     session_ttl: "30m"
     refresh_ttl: "720h"
     nonce_ttl: "10m"
-    allow_insecure_http: true
 ```
 
 Each native Google client accepts optional `acquisition_flow`: `authorization_code` (the default on every platform) or `google_credential_manager`. Authorization-code clients retain their configured native audiences and redirect URIs, including Android. Credential Manager requires `platform: "android"`, a server/Web audience, and no redirects. All audiences for one normalized platform must select the same flow; conflicting flows are rejected before storage. Discovery and provider-management responses always include the effective flow.
@@ -279,7 +276,7 @@ Rules enforced at the tenant configuration boundary:
 
 - IDs must use lowercase letters, digits, underscores, or hyphens (`demo`, `customer_b`).
 - `display_name` is required so operators can distinguish tenants in logs.
-- `tenant_origins` entries are validated and normalized as origins (scheme + host + optional port). Add every browser origin for this tenant, such as `https://app.example.com` or `http://localhost:8000`. If multiple tenants share the same origin, enable the header override and send `X-TAuth-Tenant`.
+- `tenant_origins` entries are validated and normalized as origins (scheme + host + optional port). Add every browser origin for this tenant, such as `https://app.example.com` or `https://localhost:8000`. If multiple tenants share the same origin, enable the header override and send `X-TAuth-Tenant`.
 - `allowed_users` is optional. An absent list permits all emails. An empty list denies all logins.
   A populated list permits only the listed emails.
 - Login rejects an email outside `allowed_users`. Google and Apple browser redirects return `auth_error=user_not_allowed` to the verified frontend. JSON sign-in requests return `403` with `error: "user_not_allowed"`.
@@ -300,14 +297,16 @@ Rules enforced at the tenant configuration boundary:
 - `account_management.enabled` enables the complete account lifecycle. `password_signup.enabled` requires account management.
 - Owners can update native Google, Apple, password, and email-delivery settings through the [provider draft resource](tenant-console-operations.md#native-providers-and-email-delivery). Omitted fields preserve stored settings. Activate the configuration as a separate operation.
 - `email_delivery` configures Pingwin for signup verification, password reset, password linking, and owner invitations. TAuth sends through the service's Pingwin endpoint. The API key selects the Pingwin tenant that supplies the sender and its SMTP relay, so an owner can use any SMTP relay through their own Pingwin tenant. A tenant cannot name a Pingwin address or deadline. TAuth adds the single-use token to the URL fragment of the matching public page.
-- Set `email_delivery.password_invitation_url` to enable owner invitations for a password-enabled tenant. Select an exact configured frontend origin and use HTTPS in production. The setup URL can contain a fixed query and must omit user information and fragments. The tenant frontend must serve the recipient page at that URL; TAuth does not host it. A version of the shared `mpr-password-auth` component with `mode="invitation-complete"` handles the token fragment and uses `POST /auth/password/invitation-acceptances`. A custom page can use the [`tauth.js` acceptance helper](usage.md#55-emailpassword-accounts).
+- Set `email_delivery.password_invitation_url` to enable owner invitations for a password-enabled tenant. Select an exact configured HTTPS frontend origin. The setup URL can contain a fixed query and must omit user information and fragments. The tenant frontend must serve the recipient page at that URL; TAuth does not host it. A version of the shared `mpr-password-auth` component with `mode="invitation-complete"` handles the token fragment and uses `POST /auth/password/invitation-acceptances`. A custom page can use the [`tauth.js` acceptance helper](usage.md#55-emailpassword-accounts).
 - For invitation-only password access, set `password_auth.enabled: true` and `account_management.enabled: false`. Configure the invitation setup URL and Pingwin API key.
 - To let existing password users reset a password independently, set `account_management.password_recovery_enabled: true`. This option defaults to false. It requires a Pingwin API key and a `password_reset_url` on an allowed frontend origin, with the same URL rules as an invitation. The verification and linking URLs are required for full account management. Public signup and authenticated account changes keep their own policy checks.
 - The official Pingwin client is resolved through `go get github.com/tyemirov/pingwin@latest`. Its canonical send method is `/pingwin.NotificationService/SendNotification`; the integration test checks this literal wire path independently of generated server registration. Pingwin uses plaintext gRPC, so select a private network or approved tunnel and apply the operation deadline to each send.
 - Pingwin delivers challenge tokens by email. Remove the obsolete `return_challenge_tokens` field from configuration.
 - `session_cookie_name` / `refresh_cookie_name` must be specified for every tenant. Choose distinct cookie names for tenants that share a cookie domain, such as `app_session_notes` and `app_refresh_notes`.
-- `nonce_ttl` defaults to `5m`. The `allow_insecure_http` default is `false`.
-  Enable local HTTP only for development. With that flag enabled, cookies downgrade to `SameSite=Lax` and omit the `Secure` bit so browsers accept them over HTTP.
+- `nonce_ttl` defaults to `5m`.
+- Configuration rejects the removed `allow_insecure_http` field. [The upgrade](deployment.md#schema-migrations) removes it from stored tenants.
+- Each account email page (`email_verification_url`, `password_reset_url`, `password_link_url`) must use HTTPS. Its host must be a public domain or one of the tenant's origins, such as `https://localhost:8081`.
+- The Apple callback must use HTTPS on a public domain, because Apple does not accept `localhost`.
 - The former bounded import expanded environment references such as `${TENANT_COOKIE_DOMAIN}` and `$TENANT_COOKIE_DOMAIN`.
   Runtime database reads do not expand tenant environment inputs.
   The native parser preserves Argon2id and bcrypt hashes as literal text.

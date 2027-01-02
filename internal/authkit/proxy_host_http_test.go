@@ -49,7 +49,6 @@ func TestManagedProxyCredentialHTTPResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.TransportPolicy = policy
 	router := gin.New()
 	MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))

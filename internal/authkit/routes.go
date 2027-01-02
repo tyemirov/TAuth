@@ -2543,28 +2543,26 @@ func writeAppleCallbackSuccess(contextGin *gin.Context, statePayload appleOAuthS
 }
 
 func writeSessionCookie(contextGin *gin.Context, configuration ServerConfig, sessionToken string, expiresAt time.Time) {
-	secure := !configuration.AllowInsecureHTTP
 	http.SetCookie(contextGin.Writer, &http.Cookie{
 		Name:     configuration.SessionCookieName,
 		Value:    sessionToken,
 		Path:     "/",
 		Domain:   configuration.CookieDomain,
 		Expires:  expiresAt,
-		Secure:   secure,
+		Secure:   true,
 		HttpOnly: true,
 		SameSite: configuration.SameSiteMode,
 	})
 }
 
 func writeRefreshCookie(contextGin *gin.Context, configuration ServerConfig, opaque string, expiresAt time.Time) {
-	secure := !configuration.AllowInsecureHTTP
 	http.SetCookie(contextGin.Writer, &http.Cookie{
 		Name:     configuration.RefreshCookieName,
 		Value:    opaque,
 		Path:     "/auth",
 		Domain:   configuration.CookieDomain,
 		Expires:  expiresAt,
-		Secure:   secure,
+		Secure:   true,
 		HttpOnly: true,
 		SameSite: configuration.SameSiteMode,
 	})
@@ -2575,7 +2573,6 @@ func clearCookie(contextGin *gin.Context, configuration ServerConfig, name strin
 }
 
 func clearCookieVariants(contextGin *gin.Context, configuration ServerConfig, name string, path string) {
-	secure := !configuration.AllowInsecureHTTP
 	domains := []string{configuration.CookieDomain}
 	if configuration.CookieDomain != "" {
 		domains = append(domains, "")
@@ -2587,7 +2584,7 @@ func clearCookieVariants(contextGin *gin.Context, configuration ServerConfig, na
 			Path:     path,
 			Domain:   domain,
 			MaxAge:   -1,
-			Secure:   secure,
+			Secure:   true,
 			HttpOnly: true,
 			SameSite: configuration.SameSiteMode,
 		})

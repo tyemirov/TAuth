@@ -29,7 +29,7 @@ func TestSecurityChallengeResponsesContainNoSecret(t *testing.T) {
 	sender := &recordingEmailChallengeSender{}
 	router := gin.New()
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, accounts, newTestPasswordResetDispatcher(t), sender, nil)
-	server := httptest.NewServer(router)
+	server := httptest.NewTLSServer(router)
 	defer server.Close()
 	response, err := server.Client().Post(server.URL+"/auth/password/reset/start", "application/json", strings.NewReader(`{"email":"known@example.com"}`))
 	if err != nil {

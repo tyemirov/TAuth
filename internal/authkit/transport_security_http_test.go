@@ -16,7 +16,6 @@ import (
 func TestCredentialRoutesRejectForgedTransport(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	router := gin.New()
 	MountAuthRoutes(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
 	server := httptest.NewServer(router)
@@ -68,7 +67,6 @@ func TestCredentialRoutesRejectForgedTransport(t *testing.T) {
 
 func TestPasswordResetTransportPreservesChallenge(t *testing.T) {
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.AccountManagementEnabled = true
 	config.PasswordAuthEnabled = true
 	accounts := NewMemoryPasswordCredentialStore()
@@ -117,18 +115,16 @@ func TestPasswordResetTransportPreservesChallenge(t *testing.T) {
 
 func TestCredentialTransportControls(t *testing.T) {
 	for _, scenario := range []struct {
-		name                       string
-		trustProxy, localHTTP, tls bool
-		status                     int
+		name            string
+		trustProxy, tls bool
+		status          int
 	}{
-		{"strict plaintext", false, false, false, 400},
-		{"trusted proxy", true, false, false, 200},
-		{"tenant local HTTP", false, true, false, 200},
-		{"direct TLS", false, false, true, 200},
+		{"strict plaintext", false, false, 400},
+		{"trusted proxy", true, false, 200},
+		{"direct TLS", false, true, 200},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			config := newTestServerConfig()
-			config.AllowInsecureHTTP = scenario.localHTTP
 			if scenario.trustProxy {
 				policy, err := transportsecurity.NewPolicy(transportsecurity.ProxyConfig{CIDRs: []string{"127.0.0.1/32", "::1/128"}}, nil)
 				if err != nil {

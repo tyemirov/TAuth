@@ -20,13 +20,12 @@ import (
 )
 
 const (
-	reportSchemaVersion        = "tauth.preflight.v8"
+	reportSchemaVersion        = "tauth.preflight.v9"
 	endpointContractVersion    = "tauth.http.v4"
 	errorCodeLoadConfig        = "preflight.load_config"
 	errorCodeLoadTenants       = "preflight.load_tenants"
 	errorCodeValidateCORS      = "preflight.validate_cors"
 	errorCodeValidateOAuth     = "preflight.validate_oauth"
-	errorCodeBuildRegistry     = "preflight.build_registry"
 	errorCodeRefreshStoreCheck = "preflight.refresh_store"
 	errorCodeBuildServiceInfo  = "preflight.build_service_info"
 	errorCodeBuildReport       = "preflight.build_report"
@@ -122,7 +121,6 @@ type tenantPayload struct {
 	SessionTTL                 string                      `json:"session_ttl"`
 	RefreshTTL                 string                      `json:"refresh_ttl"`
 	NonceTTL                   string                      `json:"nonce_ttl"`
-	AllowInsecureHTTP          bool                        `json:"allow_insecure_http"`
 	SameSiteMode               string                      `json:"same_site_mode"`
 	JWTIssuer                  string                      `json:"jwt_issuer"`
 	JWTSigningKeyFingerprint   string                      `json:"jwt_signing_key_fingerprint"`
@@ -181,10 +179,7 @@ func buildReport(configPath string, mode preflight.RedactionMode) ([]byte, error
 	if oauthErr := validateOAuth(config.OAuthServer(), tenantConfig); oauthErr != nil {
 		return nil, fmt.Errorf("%w: %s: %w", errPreflight, errorCodeValidateOAuth, oauthErr)
 	}
-	registry, registryErr := buildTenantRegistry(config, tenantConfig)
-	if registryErr != nil {
-		return nil, fmt.Errorf("%w: %s: %w", errPreflight, errorCodeBuildRegistry, registryErr)
-	}
+	registry := buildTenantRegistry(config, tenantConfig)
 
 	serviceInfo, serviceErr := preflight.NewServiceInfo(
 		buildinfo.ServiceName,
@@ -226,12 +221,11 @@ func validateOAuth(serverConfig appconfig.OAuthServerConfig, tenantConfig tenant
 	return signerErr
 }
 
-func buildTenantRegistry(config *appconfig.ApplicationConfig, tenantConfig tenants.Config) (authkit.TenantRegistry, error) {
+func buildTenantRegistry(config *appconfig.ApplicationConfig, tenantConfig tenants.Config) authkit.TenantRegistry {
 	baseConfig := authkit.ServerConfig{
 		AppJWTIssuer: appconfig.DefaultJWTIssuer,
 	}
-	sameSiteResolver := authkit.NewSameSiteResolver(bool(config.Server.EnableCORS))
-	return authkit.BuildTenantRegistry(baseConfig, tenantConfig, sameSiteResolver)
+	return authkit.BuildTenantRegistry(baseConfig, tenantConfig, authkit.CookieSameSiteMode(bool(config.Server.EnableCORS)))
 }
 
 type configReporter struct {
@@ -316,7 +310,6 @@ func buildTenantPayloads(config tenants.Config, registry authkit.TenantRegistry,
 			SessionTTL:                 tenant.SessionTTL().String(),
 			RefreshTTL:                 tenant.RefreshTTL().String(),
 			NonceTTL:                   tenant.NonceTTL().String(),
-			AllowInsecureHTTP:          tenant.AllowInsecureHTTP(),
 			SameSiteMode:               formatSameSiteMode(serverConfig.SameSiteMode),
 			JWTIssuer:                  serverConfig.AppJWTIssuer,
 			JWTSigningKeyFingerprint:   preflight.HashSHA256Hex(tenant.SigningKey()),

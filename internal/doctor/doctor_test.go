@@ -185,30 +185,6 @@ func TestFormatSummaryProducesReadableOutput(testingHandle *testing.T) {
 	}
 }
 
-func TestWarningForInsecureHTTP(testingHandle *testing.T) {
-	tempDir := testingHandle.TempDir()
-	configPath := filepath.Join(tempDir, "config.yaml")
-	writeTestConfig(testingHandle, configPath, validConfigYAML)
-
-	report, err := Run(context.Background(), Options{
-		ConfigPaths: []string{configPath},
-	})
-	if err != nil {
-		testingHandle.Fatalf("expected no error, got %v", err)
-	}
-
-	foundWarning := false
-	for _, warn := range report.Diagnostics[0].Warnings {
-		if contains(warn, "allow_insecure_http") {
-			foundWarning = true
-			break
-		}
-	}
-	if !foundWarning {
-		testingHandle.Fatalf("expected warning for allow_insecure_http")
-	}
-}
-
 func TestRunCheckDatabaseDoesNotMutateRefreshStore(testingHandle *testing.T) {
 	tempDir := testingHandle.TempDir()
 	databasePath := filepath.Join(tempDir, "tauth.db")
@@ -303,7 +279,6 @@ tenants:
     session_ttl: 30m
     refresh_ttl: 720h
     nonce_ttl: 5m
-    allow_insecure_http: true
 `
 
 const validConfig2YAML = `
@@ -324,7 +299,6 @@ tenants:
     session_ttl: 30m
     refresh_ttl: 720h
     nonce_ttl: 5m
-    allow_insecure_http: true
 `
 
 const conflictingOriginConfigYAML = `
@@ -345,7 +319,6 @@ tenants:
     session_ttl: 30m
     refresh_ttl: 720h
     nonce_ttl: 5m
-    allow_insecure_http: true
 `
 
 const invalidConfigYAML = `
@@ -378,5 +351,4 @@ tenants:
     session_ttl: 30m
     refresh_ttl: 720h
     nonce_ttl: 5m
-    allow_insecure_http: false
 `

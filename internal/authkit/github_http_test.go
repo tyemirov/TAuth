@@ -34,10 +34,7 @@ func TestGitHubHTTPStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := BuildTenantRegistry(ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, NewSameSiteResolver(true))
-	if err != nil {
-		t.Fatal(err)
-	}
+	registry := BuildTenantRegistry(ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, CookieSameSiteMode(true))
 	router := gin.New()
 	users := web.NewInMemoryUsers()
 	refresh := NewMemoryRefreshTokenStore()
@@ -102,10 +99,7 @@ func newGitHubHTTPFixture(t *testing.T, database bool, accountManaged bool) *git
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := BuildTenantRegistry(ServerConfig{AppJWTIssuer: "tauth"}, config, NewSameSiteResolver(true))
-	if err != nil {
-		t.Fatal(err)
-	}
+	registry := BuildTenantRegistry(ServerConfig{AppJWTIssuer: "tauth"}, config, CookieSameSiteMode(true))
 	var users UserStore = web.NewInMemoryUsers()
 	var passwords PasswordCredentialStore = NewMemoryPasswordCredentialStore()
 	var refresh RefreshTokenStore = NewMemoryRefreshTokenStore()

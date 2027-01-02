@@ -81,7 +81,7 @@ func TestRunServerConfiguredAccountDisablementRestart(t *testing.T) {
 			starts := 0
 			restoreServe := withServeHTTPStub(func(server *http.Server) error {
 				starts++
-				listener := httptest.NewServer(server.Handler)
+				listener := httptest.NewTLSServer(server.Handler)
 				defer listener.Close()
 				if starts == 1 {
 					response, body := accountLifecycleRequest(t, listener, http.MethodPost, "/auth/password/login", `{"email":"disabled@example.com","password":"correct horse battery staple"}`, nil)

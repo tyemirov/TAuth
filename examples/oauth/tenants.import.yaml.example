@@ -51,4 +51,3 @@ tenants:
     session_ttl: "15m"
     refresh_ttl: "720h"
     nonce_ttl: "5m"
-    allow_insecure_http: false

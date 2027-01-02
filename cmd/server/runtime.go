@@ -200,11 +200,7 @@ func (deps *runtimeDependencies) build(ctx context.Context, tenantConfig tenants
 		corsAllowedOrigins = append(corsAllowedOrigins, tenant.Origins()...)
 	}
 
-	sameSiteResolver := authkit.NewSameSiteResolver(enableCORS)
-	registry, registryErr := authkit.BuildTenantRegistry(baseServerConfig, tenantConfig, sameSiteResolver)
-	if registryErr != nil {
-		return nil, registryErr
-	}
+	registry := authkit.BuildTenantRegistry(baseServerConfig, tenantConfig, authkit.CookieSameSiteMode(enableCORS))
 	var emailChallengeSender authkit.EmailChallengeSender
 	pinguinConfigs := buildPinguinTenantConfigs(tenantConfig, appConfig.EmailDelivery)
 	if len(pinguinConfigs) > 0 {

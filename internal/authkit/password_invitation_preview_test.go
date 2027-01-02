@@ -141,7 +141,6 @@ func TestPasswordInvitationPreviewTenantBudget(t *testing.T) {
 
 func TestPasswordInvitationPreviewTransportNoStore(t *testing.T) {
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	router := gin.New()
 	MountAuthRoutesWithPassword(router, NewSingleTenantRegistry(config), newTestUserStore(), NewMemoryRefreshTokenStore(), nil, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t), nil, nil)
 	server := httptest.NewServer(router)

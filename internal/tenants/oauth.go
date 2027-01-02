@@ -256,7 +256,7 @@ func (client OAuthClient) clone() OAuthClient {
 	return client
 }
 
-func parseOAuthAuthorization(raw FileOAuthAuthorization, tenantID TenantID, allowInsecureHTTP bool) (OAuthAuthorization, error) {
+func parseOAuthAuthorization(raw FileOAuthAuthorization, tenantID TenantID) (OAuthAuthorization, error) {
 	if !bool(raw.Enabled) {
 		if fileOAuthAuthorizationHasValues(raw) {
 			return OAuthAuthorization{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeOAuthDisabled, tenantID)
@@ -275,7 +275,7 @@ func parseOAuthAuthorization(raw FileOAuthAuthorization, tenantID TenantID, allo
 	if consentErr != nil {
 		return OAuthAuthorization{}, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeOAuthInvalidConsentTTL, tenantID)
 	}
-	resources, resourceIndex, resourcesErr := parseOAuthResources(raw.Resources, tenantID, allowInsecureHTTP)
+	resources, resourceIndex, resourcesErr := parseOAuthResources(raw.Resources, tenantID)
 	if resourcesErr != nil {
 		return OAuthAuthorization{}, resourcesErr
 	}
@@ -305,14 +305,14 @@ func parseOAuthTenantTTL(raw string, minimum time.Duration, maximum time.Duratio
 	return duration, nil
 }
 
-func parseOAuthResources(rawResources []FileOAuthResource, tenantID TenantID, allowInsecureHTTP bool) ([]OAuthResource, map[string]map[string]struct{}, error) {
+func parseOAuthResources(rawResources []FileOAuthResource, tenantID TenantID) ([]OAuthResource, map[string]map[string]struct{}, error) {
 	if len(rawResources) == 0 {
 		return nil, nil, fmt.Errorf("%w: %s tenant=%s", ErrInvalidTenantConfig, errorCodeOAuthMissingResource, tenantID)
 	}
 	resources := make([]OAuthResource, 0, len(rawResources))
 	resourceIndex := make(map[string]map[string]struct{}, len(rawResources))
 	for _, rawResource := range rawResources {
-		identifier, identifierErr := normalizeOAuthResourceIdentifier(rawResource.Identifier, allowInsecureHTTP)
+		identifier, identifierErr := normalizeOAuthResourceIdentifier(rawResource.Identifier)
 		if identifierErr != nil {
 			return nil, nil, fmt.Errorf("%w: %s tenant=%s resource=%s", ErrInvalidTenantConfig, errorCodeOAuthInvalidResource, tenantID, strings.TrimSpace(rawResource.Identifier))
 		}
@@ -512,16 +512,13 @@ func parseOAuthClientGrants(rawGrants []FileOAuthClientGrant, tenantID TenantID,
 	return grants, nil
 }
 
-func normalizeOAuthResourceIdentifier(raw string, allowInsecureHTTP bool) (string, error) {
+func normalizeOAuthResourceIdentifier(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	parsed, parseErr := url.Parse(trimmed)
 	if parseErr != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return "", fmt.Errorf("invalid resource identifier")
 	}
 	if parsed.Scheme == "https" {
-		return trimmed, nil
-	}
-	if allowInsecureHTTP && parsed.Scheme == "http" && isOAuthLoopbackHost(parsed.Hostname()) {
 		return trimmed, nil
 	}
 	return "", fmt.Errorf("resource identifier must use HTTPS")

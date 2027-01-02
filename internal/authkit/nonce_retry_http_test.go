@@ -180,7 +180,7 @@ func newNonceRetryHTTPServer(t *testing.T, nonces NonceStore) *httptest.Server {
 	t.Helper()
 	router := gin.New()
 	MountAuthRoutes(router, NewSingleTenantRegistry(newTestServerConfig()), newTestUserStore(), NewMemoryRefreshTokenStore(), nonces, NewMemoryPasswordCredentialStore(), newTestPasswordResetDispatcher(t))
-	server := httptest.NewServer(router)
+	server := httptest.NewTLSServer(router)
 	t.Cleanup(server.Close)
 	return server
 }

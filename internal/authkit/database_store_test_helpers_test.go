@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tyemirov/tauth/internal/databaseschema"
+	"gorm.io/gorm"
 )
 
 // sqliteDatabaseURL returns a new SQLite database with the TAuth schema migrations applied.
@@ -22,7 +23,7 @@ func migrateTestDatabase(testContext testing.TB, databaseURL string) {
 	if err != nil {
 		testContext.Fatal(err)
 	}
-	if err := database.Transaction(databaseschema.Migrate); err != nil {
+	if err := database.Transaction(func(transaction *gorm.DB) error { return databaseschema.Migrate(transaction, "") }); err != nil {
 		testContext.Fatal(err)
 	}
 	connection, err := database.DB()

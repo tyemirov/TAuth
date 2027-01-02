@@ -41,10 +41,7 @@ func testAccountErasureHTTPOAuthActualPurge(t *testing.T, migrated bool) {
 		t.Fatal(err)
 	}
 	_, tenantConfig := loadOAuthTestConfig(t, "https://auth.example.com")
-	registry, err := authkit.BuildTenantRegistry(authkit.ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, authkit.NewSameSiteResolver(false))
-	if err != nil {
-		t.Fatal(err)
-	}
+	registry := authkit.BuildTenantRegistry(authkit.ServerConfig{AppJWTIssuer: "tauth"}, tenantConfig, authkit.CookieSameSiteMode(false))
 	config := registry.DefaultConfig()
 	config.AccountManagementEnabled = true
 	config.PasswordAuthEnabled = true

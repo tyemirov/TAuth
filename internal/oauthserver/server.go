@@ -105,7 +105,7 @@ func (server *Server) Mount(router gin.IRouter) error {
 		handler := route.handler
 		if route.address != authorizationServerMetadataPath && route.address != endpointPath(server.config.JWKSURI()) {
 			handler = func(response http.ResponseWriter, request *http.Request) {
-				if !server.transportPolicy.IsHTTPS(request) && !(server.config.AllowInsecureHTTP() && server.transportPolicy.IsLoopbackPeer(request)) {
+				if !server.transportPolicy.IsHTTPS(request) {
 					writeOAuthError(response, http.StatusBadRequest, "https_required")
 					return
 				}

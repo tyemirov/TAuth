@@ -28,7 +28,7 @@ func redirectHTTP(t *testing.T, router http.Handler, target, origin, form string
 	if form != "" {
 		method = http.MethodPost
 	}
-	req := httptest.NewRequest(method, target, strings.NewReader(form))
+	req := newHTTPSRequest(method, target, strings.NewReader(form))
 	if form != "" {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
@@ -78,7 +78,6 @@ func expectRedirectError(t *testing.T, response *http.Response, code string) {
 func newAppleRedirectFixture(t *testing.T) (*gin.Engine, TenantRegistry) {
 	t.Helper()
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.TenantOrigins = []string{redirectOrigin}
 	config.AppleOAuth = AppleOAuthConfig{Enabled: true, ClientID: "com.example.shop", RedirectURI: redirectAPI + AppleCallbackPath, AuthorizationEndpoint: "https://appleid.apple.com/auth/authorize"}
 	router := gin.New()
@@ -143,7 +142,6 @@ func TestAppleRedirectBoundaries(t *testing.T) {
 func TestAppleRedirectStartHost(t *testing.T) {
 	router, registry := newAppleRedirectFixture(t)
 	config := registry.DefaultConfig()
-	config.AllowInsecureHTTP = true
 	registry.configs[config.TenantID] = config
 	for _, origin := range []string{"https://other.example.com", "http://api.example.com"} {
 		t.Run(origin, func(t *testing.T) {
@@ -286,7 +284,6 @@ func (failingNonceConsumption) Consume(context.Context, string, string) error {
 
 func TestAppleCallbackFailureDiagnostics(t *testing.T) {
 	config := newTestServerConfig()
-	config.AllowInsecureHTTP = false
 	config.TenantOrigins = []string{redirectOrigin}
 	config.AppleOAuth = AppleOAuthConfig{Enabled: true, ClientID: "com.example.shop", RedirectURI: redirectAPI + AppleCallbackPath, AuthorizationEndpoint: "https://appleid.apple.com/auth/authorize"}
 	router := gin.New()

@@ -1153,7 +1153,7 @@ test(
     await page.$eval("#frontend-origins", (node) => {
       node.value = "http://localhost:9391";
     });
-    await page.type("#api-base", "http://localhost:9392");
+    await page.type("#api-base", "https://localhost:9392");
     await page.$eval("#configuration", (node) =>
       node.dispatchEvent(new Event("input", { bubbles: true })),
     );
@@ -1376,7 +1376,7 @@ test(
       await page.$eval("#frontend-origins", (node) => node.value),
       "http://localhost:9491",
     );
-    await page.type("#api-base", "http://localhost:9492");
+    await page.type("#api-base", "https://localhost:9492");
     await page.screenshot({
       path: "/tmp/tauth-console-workspace.png",
       fullPage: true,
@@ -1587,6 +1587,10 @@ test(
         "Use an HTTPS origin with a public host name, such as https://app.example.com.",
       ],
       [
+        "http://localhost:9492",
+        "Use an HTTPS origin. TAuth accepts credentials over HTTPS only.",
+      ],
+      [
         "https://customer-api.example.com/v1",
         "Enter the origin only, such as https://app.example.com, without a path.",
       ],
@@ -1594,7 +1598,7 @@ test(
       await enter("api-base", value);
       await waitForNeed("api-base", message);
     }
-    await enter("api-base", "http://localhost:9492");
+    await enter("api-base", "https://localhost:9492");
     // Local development stays on while a saved origin needs it.
     assert.deepEqual(
       await page.evaluate(() => [

@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### Breaking Changes
+- TAuth accepts credentials over HTTPS only, and its cookies always use `Secure`. The tenant and OAuth `allow_insecure_http` settings are removed, and configuration rejects them. At startup, the `202701020000_require_https` migration removes the setting from stored tenants and changes the `http://` URLs of the tenants that used it to `https://`. Put an HTTPS proxy in front of each local service before this upgrade.
+- The customer API origin must use HTTPS. Account email pages must use HTTPS on a public domain or on one of the tenant's origins, such as `https://localhost:8081`. Apple callbacks need a public domain.
+- The test fixture contract is `tauth.test-fixture.v2`. It requires a loopback HTTPS origin and `server.trusted_proxy_cidrs`.
+- `make up` serves the local console and API over HTTPS at the same ports. It creates the certificate and prints the path of the authority to trust.
+
 ### Features
 - Added Apple sign-in to the OAuth login page for tenants whose Apple return URL uses the login page origin. The token subject is the website user ID.
 - Added the optional `X-TAuth-Expected-User` request header for `/auth/account` and `/auth/account/*`. TAuth returns `412` with `expected_user_mismatch` and changes no account when the session belongs to another user. The `tauth.js` password change, unlink, and disable helpers send the displayed user ID.

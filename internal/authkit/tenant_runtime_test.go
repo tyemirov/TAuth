@@ -72,7 +72,6 @@ func TestResolveTenantIDUsesResolvedTenantFromContext(t *testing.T) {
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
 				NonceTTL:          "5m",
-				AllowInsecureHTTP: true,
 			},
 		},
 	}
@@ -100,7 +99,7 @@ func TestResolveTenantIDUsesResolvedTenantFromContext(t *testing.T) {
 	})
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/resolved", nil)
+	request := newHTTPSRequest(http.MethodGet, "/resolved", nil)
 	request.Header.Set("Origin", "https://context.localhost")
 	router.ServeHTTP(recorder, request)
 

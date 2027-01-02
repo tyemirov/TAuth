@@ -43,7 +43,6 @@ type ServerConfig struct {
 	PasswordLinkURL          string
 	PasswordInvitationURL    string
 	SameSiteMode             http.SameSite
-	AllowInsecureHTTP        bool
 }
 
 // EmailChallengeKind identifies one password-account email challenge.

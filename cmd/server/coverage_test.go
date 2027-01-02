@@ -14,49 +14,6 @@ import (
 	"github.com/tyemirov/tauth/internal/tenants"
 )
 
-func TestSameSiteResolverCoversCombinations(t *testing.T) {
-	testCases := []struct {
-		name          string
-		enableCORS    bool
-		allowInsecure bool
-		expected      http.SameSite
-	}{
-		{
-			name:          "cors_secure",
-			enableCORS:    true,
-			allowInsecure: false,
-			expected:      http.SameSiteNoneMode,
-		},
-		{
-			name:          "cors_insecure",
-			enableCORS:    true,
-			allowInsecure: true,
-			expected:      http.SameSiteLaxMode,
-		},
-		{
-			name:          "no_cors_insecure",
-			enableCORS:    false,
-			allowInsecure: true,
-			expected:      http.SameSiteLaxMode,
-		},
-		{
-			name:          "no_cors_secure",
-			enableCORS:    false,
-			allowInsecure: false,
-			expected:      http.SameSiteStrictMode,
-		},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			resolver := authkit.NewSameSiteResolver(testCase.enableCORS)
-			if got := resolver(testCase.allowInsecure); got != testCase.expected {
-				t.Fatalf("expected %v, got %v", testCase.expected, got)
-			}
-		})
-	}
-}
-
 func TestHostAllowedHandlesAmbiguity(testingHandle *testing.T) {
 	document := tenants.FileDocument{
 		Tenants: []tenants.FileTenant{
@@ -72,7 +29,6 @@ func TestHostAllowedHandlesAmbiguity(testingHandle *testing.T) {
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
 				NonceTTL:          "5m",
-				AllowInsecureHTTP: true,
 			},
 			{
 				ID:                "beta",
@@ -86,7 +42,6 @@ func TestHostAllowedHandlesAmbiguity(testingHandle *testing.T) {
 				SessionTTL:        "15m",
 				RefreshTTL:        "720h",
 				NonceTTL:          "5m",
-				AllowInsecureHTTP: true,
 			},
 		},
 	}

@@ -63,9 +63,9 @@ func TestServerResumesPersistedAccountDisablement(t *testing.T) {
 		if _, _, _, err := refresh.Validate(ctx, "alpha", applicationToken); err == nil {
 			t.Fatal("restart retained application refresh token")
 		}
-		listener := httptest.NewServer(server.Handler)
+		listener := httptest.NewTLSServer(server.Handler)
 		defer listener.Close()
-		response, err := http.Get(listener.URL + "/healthz")
+		response, err := listener.Client().Get(listener.URL + "/healthz")
 		if err != nil {
 			t.Fatal(err)
 		}

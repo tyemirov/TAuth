@@ -118,7 +118,7 @@ func TestConsoleOwnerAuthorizationUsesVerifiedGoogleBinding(t *testing.T) {
 			_, headers := owner.request("POST", controlplane.TenantsPath, owner.tenantInput("Retained application"), 201, "Idempotency-Key", "retained-application")
 			path := headers.Get("Location")
 			_, headers = owner.request("GET", path+"/configuration", nil, 200)
-			saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "http://localhost:9592", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}, 200, "If-Match", headers.Get("ETag"))
+			saved, headers := owner.request("PUT", path+"/configuration", map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "https://localhost:9592", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}, 200, "If-Match", headers.Get("ETag"))
 			etag := headers.Get("ETag")
 			owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", etag, "Idempotency-Key", "retained-activation")
 			challenge, _ := owner.request("POST", path+"/reauthentications", map[string]any{"revision": saved["revision"], "operation": "session-key-export"}, 201, "If-Match", etag, "Idempotency-Key", "retained-challenge")
@@ -250,7 +250,7 @@ func TestConsoleLinkedPasswordKeyExport(t *testing.T) {
 		_, headers := owner.request("POST", controlplane.TenantsPath, owner.tenantInput("Password exports"), 201, "Idempotency-Key", "password-application")
 		path := headers.Get("Location")
 		_, headers = owner.request("GET", path+"/configuration", nil, 200)
-		tenantConfiguration := map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "http://localhost:9592", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}
+		tenantConfiguration := map[string]any{"google_web_client_id": "customer-google", "frontend_origins": []string{"http://localhost:9591"}, "api_base_url": "https://localhost:9592", "local_development": true, "session_ttl": "1m", "refresh_ttl": "1h"}
 		saved, headers := owner.request("PUT", path+"/configuration", tenantConfiguration, 200, "If-Match", headers.Get("ETag"))
 		etag := headers.Get("ETag")
 		owner.request("POST", path+"/activations", map[string]any{"revision": saved["revision"]}, 201, "If-Match", etag, "Idempotency-Key", "password-activation")

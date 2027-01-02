@@ -52,7 +52,7 @@ func TestConsoleConfiguredPasswordsSeedWhileSignInPaused(t *testing.T) {
 		ID: "managed-passwords", DisplayName: "Managed passwords", TenantOrigins: []string{origin},
 		GoogleWebClientID: "customer-client", JWTSigningKey: "customer-signing-key",
 		SessionCookieName: "customer_session", RefreshCookieName: "customer_refresh",
-		SessionTTL: "15m", RefreshTTL: "720h", AllowInsecureHTTP: true,
+		SessionTTL: "15m", RefreshTTL: "720h",
 		PasswordAuth: tenants.FilePasswordAuth{Enabled: true, Users: []tenants.FilePasswordUser{{Email: email, DisplayName: "Managed customer", PasswordHash: hash}}},
 		SignInPolicy: tenants.SignInPolicy{Password: &paused},
 	}
